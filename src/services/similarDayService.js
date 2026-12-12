@@ -1,4 +1,4 @@
-import { getDayType } from '../utils/holidays';
+import { getDayType, isSameDecemberPool } from '../utils/holidays';
 
 function safeNum(n, fallback = 0) {
   const v = Number(n);
@@ -53,26 +53,35 @@ export function findSimilarDays(historyDays, todayMail, routeConfig, targetDate 
   const routeType = getRouteType(routeConfig);
   const weights = getWeights(routeType);
 
-  const targetDayType = getDayType(
-    typeof targetDate === 'string'
-      ? targetDate
-      : `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}-${String(targetDate.getDate()).padStart(2, '0')}`
-  );
+  const targetDateStr = typeof targetDate === 'string'
+    ? targetDate
+    : `${targetDate.getFullYear()}-${String(targetDate.getMonth() + 1).padStart(2, '0')}-${String(targetDate.getDate()).padStart(2, '0')}`;
+
+  const targetDayType = getDayType(targetDateStr);
 
   const clean = (historyDays || []).filter((d) => {
     const aux = !!(d.auxiliaryAssistance ?? d.auxiliary_assistance);
-    const mnd = !!(d.mailNotDelivered ?? d.mail_not_delivered);
+    const mnd = !!(d.mailNotDelivered ?? d.mail_notDelivered);
     const ns = !!(d.isNsDay ?? d.is_ns_day);
     return !aux && !mnd && !ns;
   });
 
+  // Dana's December rule (Dec 12, 2026): volume-similarity matching uses the
+  // same December pool as the street-time prediction — a December target is
+  // matched only against December days (so package counts and mail volumes
+  // are compared against December days), and December days are not
+  // candidates for the rest of the year. If the December pool is too small
+  // to score, fall back to all clean days (pre-rule behavior).
+  const decemberPool = clean.filter((d) => isSameDecemberPool(d.date, targetDateStr));
+  const scoped = decemberPool.length >= minDays ? decemberPool : clean;
+
   // Prefer same day type, else fall back to all clean.
-  const sameType = clean.filter((d) => {
+  const sameType = scoped.filter((d) => {
     const dt = d.dayType || getDayType(d.date);
     return dt === targetDayType;
   });
 
-  const pool = (sameType.length >= minDays ? sameType : clean)
+  const pool = (sameType.length >= minDays ? sameType : scoped)
     .filter((d) => d.date)
     .slice(0, maxCandidates);
 
