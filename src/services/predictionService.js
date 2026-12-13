@@ -3,6 +3,7 @@ import { USPS_STANDARDS } from '../utils/uspsConstants';
 import { parseTime, addMinutes, timeDifference } from '../utils/time';
 import { getDayType, canExceedStreetTimeLimit, isSameDecemberPool } from '../utils/holidays';
 import { findSimilarDays } from './similarDayService';
+import { calculatePerRouteModelPrediction } from './perRouteModelService';
 import { estimateReturnTime, predictWaypointTimes } from './waypointPredictionService';
 
 function getStreetTime(day) {
@@ -160,6 +161,19 @@ function calculateVolumeWeightedPrediction(days, todayMail, dayType, routeConfig
 }
 
 export function calculateSmartPrediction(todayMail, history, routeConfig) {
+  // TEST BUILD (per-route-model-test branch): per-route model first.
+  // The prediction is fitted from THIS route's own clean history (its own
+  // DPS / pieces / boxholder / day-type weights, December pool blended by
+  // pool size). When the route does not have enough clean history yet, the
+  // model returns null and the original similar-day logic below runs
+  // unchanged.
+  try {
+    const modelPrediction = calculatePerRouteModelPrediction(todayMail, history, toDateString());
+    if (modelPrediction) return modelPrediction;
+  } catch (err) {
+    console.warn('[PREDICTION] Per-route model failed, falling back to similar-day matching:', err);
+  }
+
   const todayDayType = detectDayType();
 
   const validHistory = filterValidHistory(history);
