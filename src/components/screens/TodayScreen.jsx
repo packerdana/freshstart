@@ -1267,9 +1267,9 @@ export default function TodayScreen() {
   }, [clockOutSanity?.time, confidenceMinutes]);
 
   return (
-    <div className="p-4 pb-20 max-w-4xl mx-auto">
+    <div className="px-4 pt-6 pb-24 max-w-4xl mx-auto space-y-5">
       {volumesSaveError ? (
-        <div className="mb-4 p-4 rounded-lg border-2 border-red-500 bg-red-50 text-red-900 text-sm font-semibold">
+        <div className="p-4 rounded-xl border-2 border-red-500 bg-red-50 text-red-900 text-sm font-semibold">
           <div className="flex items-start gap-3">
             <div className="text-2xl">🚨</div>
             <div className="flex-1">
@@ -1308,15 +1308,15 @@ export default function TodayScreen() {
           </div>
         </div>
       ) : null}
-      <div className="mb-6">
-        <div className="flex items-center justify-between mb-2">
+      <div>
+        <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-3xl font-bold text-gray-900">Today</h1>
-            <p className="text-sm text-gray-500">{format(date, 'EEEE, MMMM d, yyyy')}</p>
+            <h1 className="text-3xl font-bold tracking-tight text-gray-900">Today</h1>
+            <p className="text-sm text-gray-500 mt-1">{format(date, 'EEEE, MMMM d, yyyy')}</p>
           </div>
           <div className="text-right">
-            <p className="text-3xl font-bold text-gray-900">{format(date, 'h:mm')}</p>
-            <p className="text-sm text-gray-500">{format(date, 'a')}</p>
+            <p className="text-3xl font-bold tracking-tight text-gray-900 tabular-nums leading-none">{format(date, 'h:mm')}</p>
+            <p className="text-xs font-medium uppercase tracking-widest text-gray-400 mt-1.5">{format(date, 'a')}</p>
           </div>
         </div>
 
@@ -1335,7 +1335,7 @@ export default function TodayScreen() {
                   switchToRoute(nextId);
                 }
               }}
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              className="w-full px-4 py-3 border border-gray-300 rounded-lg bg-white text-base focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             >
               {routeOptions.map(option => (
                 <option key={option.value} value={option.value}>
@@ -1348,7 +1348,7 @@ export default function TodayScreen() {
       </div>
 
       {prediction?.clockOutTime && !routeStarted && (
-        <Card className="mb-4 bg-gradient-to-br from-emerald-50 to-green-50 border-2 border-emerald-200">
+        <Card className="bg-gradient-to-br from-emerald-50 to-green-50 border-2 border-emerald-200 shadow-sm">
           <div className="flex items-start justify-between gap-3 mb-2">
             <div>
               <h3 className="text-lg font-bold text-gray-900">Go-around Estimate</h3>
@@ -1378,7 +1378,7 @@ export default function TodayScreen() {
           <div className="bg-white/70 rounded-lg p-4 mb-3 border border-emerald-100">
             <div className="flex items-center justify-between gap-3 mb-2">
               <div>
-                <p className="text-xs text-gray-600">Confidence</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Confidence</p>
                 <p className="text-sm font-semibold text-gray-900">
                   {confidenceMeter.label}
                   <span className="text-xs font-normal text-gray-600"> · {confidenceMeter.days} day(s) learned</span>
@@ -1404,9 +1404,9 @@ export default function TodayScreen() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div className="bg-white/70 rounded-lg p-4">
-              <p className="text-xs text-gray-600">Projected return</p>
-              <p className="text-3xl font-extrabold text-gray-900 tracking-tight">
+            <div className="bg-white/70 rounded-lg p-4 border border-emerald-100">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Projected return</p>
+              <p className="text-4xl font-extrabold text-gray-900 tracking-tight tabular-nums mt-1">
                 {clockOutSanity?.time ? clockOutSanity.time.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '—'}
               </p>
               {rangeText && (
@@ -1415,8 +1415,8 @@ export default function TodayScreen() {
               <p className="text-xs text-gray-500 mt-1">Updates as you complete waypoints.</p>
             </div>
 
-            <div className="bg-white/70 rounded-lg p-4">
-              <p className="text-xs text-gray-600">What’s driving it</p>
+            <div className="bg-white/70 rounded-lg p-4 border border-emerald-100">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">What’s driving it</p>
               <ul className="text-xs text-gray-800 mt-2 space-y-1">
                 {(drivers.length ? drivers : ['Using your recent history + today’s inputs.']).slice(0, 4).map((d, i) => (
                   <li key={i}>• {d}</li>
@@ -1431,7 +1431,7 @@ export default function TodayScreen() {
         </Card>
       )}
 
-      <Card className="mb-6">
+      <Card>
         <h3 className="text-lg font-bold text-gray-900 mb-4">Start Time (Today)</h3>
         <Input
           label="Optional override"
@@ -1441,7 +1441,7 @@ export default function TodayScreen() {
           helperText={`Route default: ${currentRoute?.startTime || '07:30'}`}
         />
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-3">
           <Button
             variant="secondary"
             className="w-full"
@@ -1464,7 +1464,7 @@ export default function TodayScreen() {
         </p>
       </Card>
 
-      <Card className="mb-6">
+      <Card>
         <div className="flex items-center justify-between mb-1">
           <h3 className="text-lg font-bold text-gray-900">Morning Inputs</h3>
           <Button
@@ -1526,22 +1526,22 @@ export default function TodayScreen() {
           />
           
           {todayInputs.scannerTotal > 0 && (
-            <div className="mt-2 bg-blue-50 border border-blue-200 rounded-lg p-3">
+            <div className="mt-3 bg-blue-50 border border-blue-200 rounded-xl p-4">
               <p className="text-xs text-blue-800 font-medium mb-2">
                 📊 {todayInputs.packagesManuallyUpdated ? 'Manual Split (SPRs = Total − Parcels)' : 'Auto-Split: 56% SPRs / 44% Parcels'}
               </p>
               <div className="grid grid-cols-3 gap-2 text-center">
                 <div>
-                  <p className="text-xs text-gray-600">Total</p>
-                  <p className="text-lg font-bold text-gray-900">{todayInputs.scannerTotal}</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Total</p>
+                  <p className="text-xl font-extrabold text-gray-900 tabular-nums mt-0.5">{todayInputs.scannerTotal}</p>
                 </div>
                 <div>
-                  <p className="text-xs text-gray-600">SPRs</p>
-                  <p className="text-lg font-bold text-green-600">{todayInputs.sprs || 0}</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">SPRs</p>
+                  <p className="text-xl font-extrabold text-green-600 tabular-nums mt-0.5">{todayInputs.sprs || 0}</p>
                 </div>
                 <div>
-                  <p className="text-xs text-gray-600">Parcels</p>
-                  <p className="text-lg font-bold text-blue-600">{todayInputs.parcels || 0}</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Parcels</p>
+                  <p className="text-xl font-extrabold text-blue-600 tabular-nums mt-0.5">{todayInputs.parcels || 0}</p>
                 </div>
               </div>
               <p className="text-xs text-gray-500 mt-2">
@@ -1619,7 +1619,7 @@ export default function TodayScreen() {
           />
           <div className="flex flex-col">
             <label className="text-sm font-medium text-gray-700 mb-2">SPRs (auto)</label>
-            <div className="px-3 py-2 border border-gray-200 rounded-lg bg-gray-50 text-gray-600">
+            <div className="px-3 py-2 border border-gray-200 rounded-lg bg-gray-50 text-gray-700 font-semibold tabular-nums">
               {todayInputs.scannerTotal > 0 ? (todayInputs.sprs || 0) : 0}
             </div>
             <p className="text-xs text-gray-500 mt-1">Calculated as Total Packages − Parcels</p>
@@ -1633,7 +1633,7 @@ export default function TodayScreen() {
           />
         </div>
         <div className="mt-4 space-y-2">
-          <label className="flex items-center gap-2 cursor-pointer">
+          <label className="flex items-center gap-3 cursor-pointer py-1">
             <input
               type="checkbox"
               checked={todayInputs.hasBoxholder || false}
@@ -1642,7 +1642,7 @@ export default function TodayScreen() {
                 updateTodayInputs({ hasBoxholder: e.target.checked });
                 scheduleVolumesAutosave(nextInputs);
               }}
-              className="w-4 h-4 text-blue-600"
+              className="w-5 h-5 shrink-0 text-blue-600"
             />
             <span className="text-sm text-gray-700">Boxholder/EDDM</span>
           </label>
@@ -1652,7 +1652,7 @@ export default function TodayScreen() {
 
           {Number(getCurrentRouteConfig()?.stops || 0) > 0 ? (
             <div className="pl-6">
-              <label className="flex items-center gap-2 cursor-pointer">
+              <label className="flex items-center gap-3 cursor-pointer py-1">
                 <input
                   type="checkbox"
                   checked={todayInputs.casedBoxholder || false}
@@ -1668,7 +1668,7 @@ export default function TodayScreen() {
                     updateTodayInputs(patch);
                     scheduleVolumesAutosave(nextInputs);
                   }}
-                  className="w-4 h-4 text-blue-600"
+                  className="w-5 h-5 shrink-0 text-blue-600"
                 />
                 <span className="text-sm text-gray-700">Cased boxholder?</span>
               </label>
@@ -1716,7 +1716,7 @@ export default function TodayScreen() {
       )}
 
       {showBannerNudge && prediction && prediction.clockOutTime && (
-        <Card className="bg-yellow-50 border-2 border-yellow-400 mb-4">
+        <Card className="bg-yellow-50 border-2 border-yellow-400 shadow-sm">
           <div className="flex items-center gap-3 mb-3">
             <span className="text-3xl">⚠️</span>
             <div className="flex-1">
@@ -1742,7 +1742,7 @@ export default function TodayScreen() {
       )}
 
       {streetTimeSession && !streetTimeSession.end_time && (
-        <Card className="bg-gradient-to-br from-blue-50 to-cyan-50 border-2 border-blue-300">
+        <Card className="bg-gradient-to-br from-blue-50 to-cyan-50 border-2 border-blue-300 shadow-sm">
           <div className="flex items-center gap-3 mb-4">
             <div className="w-12 h-12 bg-blue-600 rounded-full flex items-center justify-center animate-pulse">
               <Navigation className="w-6 h-6 text-white" />
@@ -1759,7 +1759,7 @@ export default function TodayScreen() {
 
           <div className="bg-white/70 rounded-lg p-6 mb-4">
             <div className="text-center">
-              <div className="text-5xl font-bold text-blue-600 mb-2 font-mono">
+              <div className="text-5xl font-bold text-blue-600 mb-2 font-mono tabular-nums tracking-tight">
                 {streetTimeService.formatDuration(streetTime)}
               </div>
               <p className="text-sm text-gray-600">
@@ -1775,7 +1775,7 @@ export default function TodayScreen() {
       )}
 
       {offRouteSession && (
-        <Card className="bg-gradient-to-br from-orange-50 to-yellow-50 border-2 border-orange-300">
+        <Card className="bg-gradient-to-br from-orange-50 to-yellow-50 border-2 border-orange-300 shadow-sm">
           <div className="flex items-center gap-3 mb-4">
             <div className="w-12 h-12 bg-orange-600 rounded-full flex items-center justify-center animate-pulse">
               {offRouteSession.code === '732' ? '📬' : '📦'}
@@ -1792,7 +1792,7 @@ export default function TodayScreen() {
 
           <div className="bg-white/70 rounded-lg p-6 mb-4">
             <div className="text-center">
-              <div className="text-5xl font-bold text-orange-600 mb-2 font-mono">
+              <div className="text-5xl font-bold text-orange-600 mb-2 font-mono tabular-nums tracking-tight">
                 {offRouteService.formatDuration(offRouteTime)}
               </div>
               <p className="text-sm text-gray-600">
@@ -1837,7 +1837,7 @@ export default function TodayScreen() {
       )}
 
       {pmOfficeSession && (
-        <Card className="bg-gradient-to-br from-green-50 to-emerald-50 border-2 border-green-300">
+        <Card className="bg-gradient-to-br from-green-50 to-emerald-50 border-2 border-green-300 shadow-sm">
           <div className="flex items-center gap-3 mb-4">
             <div className={`w-12 h-12 bg-green-600 rounded-full flex items-center justify-center ${!pmOfficeSession.is_paused && 'animate-pulse'}`}>
               <Clock className="w-6 h-6 text-white" />
@@ -1854,7 +1854,7 @@ export default function TodayScreen() {
 
           <div className="bg-white/70 rounded-lg p-6 mb-4">
             <div className="text-center">
-              <div className="text-5xl font-bold text-green-600 mb-2 font-mono">
+              <div className="text-5xl font-bold text-green-600 mb-2 font-mono tabular-nums tracking-tight">
                 {formatPmOfficeTime(pmOfficeTime)}
               </div>
               <p className="text-sm text-gray-600">
@@ -1948,7 +1948,7 @@ export default function TodayScreen() {
           <div className="space-y-3">
             {/* After Start Route (721), show predicted vs actual leave time + actual 722 minutes */}
             {streetTimeSession?.start_time && (
-              <div className="bg-white/70 rounded-lg p-3">
+              <div className="bg-gray-50 border border-gray-200 rounded-xl p-4">
                 <p className="text-sm font-semibold text-gray-700 mb-2">Leave Office</p>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -2032,15 +2032,16 @@ export default function TodayScreen() {
         )}
       </Card>
 
-      <Card className="mb-6">
+      <Card>
         <div className="flex items-center justify-between mb-4">
           <h3 className="text-lg font-bold text-gray-900">Daily Log (Quick)</h3>
         </div>
 
-        <div className="space-y-3">
-          <label className="flex items-center gap-2 text-sm text-gray-700">
+        <div className="space-y-4">
+          <label className="flex items-center gap-3 text-sm text-gray-700 cursor-pointer">
             <input
               type="checkbox"
+              className="w-5 h-5 shrink-0 text-blue-600"
               checked={todayInputs.dailyLog?.lateMail || false}
               onChange={(e) => updateTodayInputs({
                 dailyLog: {
@@ -2052,9 +2053,10 @@ export default function TodayScreen() {
             Late mail
           </label>
 
-          <label className="flex items-center gap-2 text-sm text-gray-700">
+          <label className="flex items-center gap-3 text-sm text-gray-700 cursor-pointer">
             <input
               type="checkbox"
+              className="w-5 h-5 shrink-0 text-blue-600"
               checked={todayInputs.dailyLog?.lateParcels || false}
               onChange={(e) => updateTodayInputs({
                 dailyLog: {
