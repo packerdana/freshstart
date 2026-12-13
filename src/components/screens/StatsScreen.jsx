@@ -12,6 +12,7 @@ import { calculateRecordDays, formatRecordValue, formatRecordDate } from '../../
 // Office Performance (% to Standard) removed (was confusing/inaccurate)
 // import { calculateAveragePerformance } from '../../utils/percentToStandard';
 import { calculateFullDayPrediction } from '../../services/predictionService';
+import { getRouteImpactSummary } from '../../services/perRouteModelService';
 import { ensureRouteHistoryDay, updateRouteHistory, moveDayToRoute } from '../../services/routeHistoryService';
 import { getStreetTimeSummaryByDate, getOperationCodesForDate } from '../../services/streetTimeHistoryService';
 import { syncPmOfficeToHistory } from '../../services/pmOfficeSyncService';
@@ -66,6 +67,10 @@ export default function StatsScreen() {
   const [daySummaries, setDaySummaries] = useState([]);
   const [dayDetails, setDayDetails] = useState({});
   const [expandedDay, setExpandedDay] = useState(null);
+  // TEST BUILD (per-route-model-test): the old stats page stacked ~14 cards.
+  // The redesign leads with what matters in the morning (per-route impacts,
+  // Today, Day History) and tucks the rest behind this toggle.
+  const [showMoreStats, setShowMoreStats] = useState(false);
 
 
   // Daily Volume Log (debugging volumes saved to Supabase)
@@ -182,6 +187,15 @@ export default function StatsScreen() {
     }
   };
 
+
+  // TEST BUILD: per-route impact summary from this route's own fitted model.
+  const routeImpact = useMemo(() => {
+    try {
+      return getRouteImpactSummary(history || []);
+    } catch {
+      return null;
+    }
+  }, [history]);
 
   const volumeRows = useMemo(() => {
     // routeStore.loadRouteHistory loads ~90 days by default
@@ -675,6 +689,57 @@ export default function StatsScreen() {
         </div>
       </div>
 
+      {/* TEST BUILD: what moves street time on THIS route — plain language,
+          computed from this route's own history by the per-route model. */}
+      <Card className="mb-4 bg-gradient-to-br from-indigo-50 to-blue-50 border-2 border-indigo-300">
+        <div className="flex items-center justify-between mb-2">
+          <h3 className="text-lg font-bold text-gray-900">What moves your street time</h3>
+          <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">TEST</span>
+        </div>
+        {routeImpact && !routeImpact.insufficient ? (
+          <>
+            <p className="text-base font-semibold text-indigo-900 mb-3">
+              On this route, {routeImpact.biggestDriver.label} moves street time the most.
+            </p>
+            <div className="space-y-1.5 mb-4">
+              {routeImpact.lines.map((l) => (
+                <p key={l.key} className="text-sm text-gray-800 bg-white/70 rounded-lg px-3 py-2">{l.text}</p>
+              ))}
+              {routeImpact.lines.length === 0 && (
+                <p className="text-sm text-gray-700">No single factor stands out yet on this route — most days run close to its average.</p>
+              )}
+            </div>
+            <div className="grid grid-cols-4 gap-2 text-center">
+              <div className="bg-white/70 rounded-lg p-2">
+                <p className="text-[11px] text-gray-600">Typical DPS</p>
+                <p className="text-base font-bold text-gray-900">{routeImpact.averages.dps}</p>
+              </div>
+              <div className="bg-white/70 rounded-lg p-2">
+                <p className="text-[11px] text-gray-600">Typical parcels</p>
+                <p className="text-base font-bold text-gray-900">{routeImpact.averages.parcels}</p>
+              </div>
+              <div className="bg-white/70 rounded-lg p-2">
+                <p className="text-[11px] text-gray-600">Typical SPRs</p>
+                <p className="text-base font-bold text-gray-900">{routeImpact.averages.sprs}</p>
+              </div>
+              <div className="bg-white/70 rounded-lg p-2">
+                <p className="text-[11px] text-gray-600">Typical street</p>
+                <p className="text-base font-bold text-gray-900">{formatMinutesAsTime(routeImpact.averages.streetTime)}</p>
+              </div>
+            </div>
+            <p className="text-xs text-gray-500 mt-3">
+              From {routeImpact.cleanDays} days of this route's own history (days with assistance left out).
+              Letters and flats don't move street time on any route with enough data — they're office time.
+            </p>
+          </>
+        ) : (
+          <p className="text-sm text-gray-700">
+            The test model is still learning this route — it needs {routeImpact?.daysNeeded ?? 15} clean
+            days of history and has {routeImpact?.cleanDays ?? 0} so far. The numbers below still work as before.
+          </p>
+        )}
+      </Card>
+
       <Card className="mb-4 bg-gradient-to-br from-slate-50 to-blue-50 border-2 border-slate-200">
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
@@ -765,7 +830,7 @@ export default function StatsScreen() {
         </div>
       </Card>
 
-      <Card className="mb-4 bg-gradient-to-br from-emerald-50 to-teal-50 border-2 border-emerald-200">
+      <Card className={`mb-4 bg-gradient-to-br from-emerald-50 to-teal-50 border-2 border-emerald-200 ${showMoreStats ? '' : 'hidden'}`}>
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <Target className="w-5 h-5 text-emerald-700" />
@@ -875,7 +940,7 @@ export default function StatsScreen() {
         )}
       </Card>
 
-      <Card className="mb-4 bg-gradient-to-br from-indigo-50 to-slate-50 border-2 border-indigo-200">
+      <Card className={`mb-4 bg-gradient-to-br from-indigo-50 to-slate-50 border-2 border-indigo-200 ${showMoreStats ? '' : 'hidden'}`}>
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <Calendar className="w-5 h-5 text-indigo-700" />
@@ -1015,7 +1080,7 @@ export default function StatsScreen() {
       </Card>
 
       {protectionStatus?.needsAttention && (
-        <Card className="mb-4 bg-gradient-to-br from-orange-50 to-red-50 border-2 border-orange-300">
+        <Card className={`mb-4 bg-gradient-to-br from-orange-50 to-red-50 border-2 border-orange-300 ${showMoreStats ? '' : 'hidden'}`}>
           <div className="flex items-start gap-3">
             <AlertTriangle className="w-6 h-6 text-orange-600 flex-shrink-0 mt-1" />
             <div className="flex-1">
@@ -1039,7 +1104,7 @@ export default function StatsScreen() {
       )}
 
       {averageTimes && (
-        <Card className="mb-4 bg-gradient-to-br from-slate-50 to-indigo-50 border-2 border-slate-200">
+        <Card className={`mb-4 bg-gradient-to-br from-slate-50 to-indigo-50 border-2 border-slate-200 ${showMoreStats ? '' : 'hidden'}`}>
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2">
               <Timer className="w-5 h-5 text-indigo-600" />
@@ -1320,8 +1385,19 @@ export default function StatsScreen() {
         </Card>
       )}
 
+      {/* TEST BUILD: everything that used to stack up on this page —
+          prediction accuracy, averages, workweek, volume log, trends —
+          now lives behind this one toggle. */}
+      <button
+        type="button"
+        onClick={() => setShowMoreStats((v) => !v)}
+        className="mb-4 w-full rounded-xl border-2 border-dashed border-gray-300 bg-white px-4 py-3 text-sm font-semibold text-gray-700"
+      >
+        {showMoreStats ? 'Hide the extra numbers ↑' : 'Show more numbers (averages, workweek, accuracy, volume log…) ↓'}
+      </button>
+
       {weeklyStats && (
-        <Card className="mb-4">
+        <Card className={`mb-4 ${showMoreStats ? '' : 'hidden'}`}>
           <div className="flex items-center gap-3 mb-3">
             <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center">
               <Calendar className="w-5 h-5 text-blue-600" />
@@ -1362,7 +1438,7 @@ export default function StatsScreen() {
 
 
       {hasActiveRoute && (
-        <Card className="bg-gradient-to-br from-green-50 to-emerald-50 border-2 border-green-200">
+        <Card className={`bg-gradient-to-br from-green-50 to-emerald-50 border-2 border-green-200 ${showMoreStats ? '' : 'hidden'}`}>
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-lg font-bold text-gray-900">Today's Route Active</h3>
             <Activity className="w-6 h-6 text-green-600 animate-pulse" />
@@ -1399,7 +1475,7 @@ export default function StatsScreen() {
       {/* 744 PM Office Time removed */}
 
       {casingStats && (
-        <Card className="bg-gradient-to-br from-violet-50 to-purple-50 border-2 border-violet-200">
+        <Card className={`bg-gradient-to-br from-violet-50 to-purple-50 border-2 border-violet-200 ${showMoreStats ? '' : 'hidden'}`}>
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
@@ -1524,7 +1600,7 @@ export default function StatsScreen() {
           performanceMetrics.improving
             ? 'from-green-50 to-emerald-50 border-2 border-green-200'
             : 'from-orange-50 to-amber-50 border-2 border-orange-200'
-        }`}>
+        } ${showMoreStats ? '' : 'hidden'}`}>
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
               <TrendingUp className={`w-5 h-5 ${performanceMetrics.improving ? 'text-green-600' : 'text-orange-600'}`} />
@@ -1545,7 +1621,7 @@ export default function StatsScreen() {
       )}
 
       {stats.bestDay && (
-        <Card className="bg-gradient-to-br from-amber-50 to-yellow-50 border-2 border-amber-200">
+        <Card className={`bg-gradient-to-br from-amber-50 to-yellow-50 border-2 border-amber-200 ${showMoreStats ? '' : 'hidden'}`}>
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
               <Award className="w-5 h-5 text-amber-600" />
@@ -1574,7 +1650,7 @@ export default function StatsScreen() {
         </Card>
       )}
 
-      <Card className="bg-gradient-to-br from-blue-50 to-sky-50 border-2 border-blue-200">
+      <Card className={`bg-gradient-to-br from-blue-50 to-sky-50 border-2 border-blue-200 ${showMoreStats ? '' : 'hidden'}`}>
         <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
           <Clock className="w-5 h-5 text-blue-600" />
           Average Times
@@ -1621,7 +1697,7 @@ export default function StatsScreen() {
         </div>
       </Card>
 
-      <Card>
+      <Card className={showMoreStats ? '' : 'hidden'}>
         <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
           <Target className="w-5 h-5" />
           Overview
@@ -1651,7 +1727,7 @@ export default function StatsScreen() {
       </Card>
 
       {suspiciousDays.length > 0 && (
-        <Card className="bg-gradient-to-br from-amber-50 to-yellow-50 border-2 border-amber-200">
+        <Card className={`bg-gradient-to-br from-amber-50 to-yellow-50 border-2 border-amber-200 ${showMoreStats ? '' : 'hidden'}`}>
           <h3 className="text-lg font-bold text-gray-900 mb-2 flex items-center gap-2">
             <AlertTriangle className="w-5 h-5 text-amber-700" />
             Data Quality
@@ -1684,7 +1760,7 @@ export default function StatsScreen() {
         </Card>
       )}
 
-      <Card>
+      <Card className={showMoreStats ? '' : 'hidden'}>
         <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
           <Package className="w-5 h-5" />
           Average Mail Volume
@@ -1706,7 +1782,7 @@ export default function StatsScreen() {
       </Card>
 
       {recordDays && (
-        <Card className="bg-gradient-to-br from-purple-50 to-pink-50 border-2 border-purple-200">
+        <Card className={`bg-gradient-to-br from-purple-50 to-pink-50 border-2 border-purple-200 ${showMoreStats ? '' : 'hidden'}`}>
           <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
             <Trophy className="w-5 h-5 text-purple-600" />
             Record Day Performance
