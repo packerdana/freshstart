@@ -12,6 +12,7 @@ function hhmmFromDate(date) {
   return `${h}:${m}`;
 }
 import AddWaypointModal from '../shared/AddWaypointModal';
+import VoiceWaypointButton from '../shared/VoiceWaypointButton';
 import DatePicker from '../shared/DatePicker';
 import WaypointDebugModal from '../shared/WaypointDebugModal';
 import EndOfTourPredictionCard from '../shared/EndOfTourPredictionCard';
@@ -1060,6 +1061,14 @@ export default function WaypointsScreen() {
             className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           />
         </div>
+
+        {viewMode === 'today' && (
+          <VoiceWaypointButton
+            waypoints={waypoints}
+            disabled={!currentRouteId}
+            onCompleteWaypoint={(waypoint) => handleMarkCompleted(waypoint.id)}
+          />
+        )}
       </Card>
 
       <div className="flex gap-2 mb-4 overflow-x-auto">
