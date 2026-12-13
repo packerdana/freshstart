@@ -33,6 +33,10 @@ const useAuthStore = create((set, get) => ({
   user: null,
   session: null,
 
+  // True when the app was opened from a password-recovery email link
+  // (Supabase fires PASSWORD_RECOVERY). App.tsx routes to the reset screen.
+  passwordRecovery: false,
+
   // initializing: app startup auth/session check
   initializing: true,
   // loading: user-initiated auth actions (sign in/out/up)
@@ -222,6 +226,46 @@ const useAuthStore = create((set, get) => ({
     }
   },
 
+  // Send a password-reset email. The link lands on /reset-password in this
+  // build (that path must be in the Supabase project's redirect allowlist).
+  resetPassword: async (email) => {
+    if (!supabaseEnvOk || !supabase) {
+      return { data: null, error: new Error(missingEnvMessage) };
+    }
+
+    try {
+      const { data, error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
+
+      if (error) throw error;
+
+      return { data, error: null };
+    } catch (error) {
+      return { data: null, error };
+    }
+  },
+
+  // Set a new password for the currently authenticated user. Used by the
+  // reset screen, where the session comes from the recovery email link.
+  updatePassword: async (newPassword) => {
+    if (!supabaseEnvOk || !supabase) {
+      return { data: null, error: new Error(missingEnvMessage) };
+    }
+
+    try {
+      const { data, error } = await supabase.auth.updateUser({ password: newPassword });
+
+      if (error) throw error;
+
+      set({ passwordRecovery: false });
+
+      return { data, error: null };
+    } catch (error) {
+      return { data: null, error };
+    }
+  },
+
   signOut: async () => {
     set({ loading: true });
 
@@ -282,7 +326,11 @@ const useAuthStore = create((set, get) => ({
 
         // Update store FIRST so the UI can proceed even if cleanup hangs.
         if (event === 'SIGNED_OUT') {
-          set({ session: null, user: null, initializing: false, loading: false });
+          set({ session: null, user: null, passwordRecovery: false, initializing: false, loading: false });
+        } else if (event === 'PASSWORD_RECOVERY') {
+          // Recovery email link landed: keep the session and flag it so
+          // App.tsx shows the set-new-password screen instead of the app.
+          set({ session, user: session?.user ?? null, passwordRecovery: true, initializing: false, loading: false });
         } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') {
           set({ session, user: session?.user ?? null, initializing: false, loading: false });
         } else if (event === 'USER_UPDATED') {
