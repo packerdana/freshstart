@@ -149,15 +149,25 @@ export default function PredictionExplanation({ prediction, todayInputs }) {
           </div>
         )}
 
-        {pool.blended && (
+        {(pool.usingDecember || pool.decemberFallback) && (
           <div className="flex items-start gap-2 text-indigo-800">
             <span>🗓️</span>
             <span>
-              {pool.poolName === 'December' ? 'December' : 'Rest-of-year'} pool:{' '}
-              {pool.poolDays} day(s) so far, counted at{' '}
-              {Math.round((pool.poolWeight || 0) * 100)}% against this route's
-              full history. The more {pool.poolName === 'December' ? 'December' : ''} days
-              logged, the more the estimate follows that pattern.
+              {pool.usingDecember ? (
+                <>
+                  December estimate: based on all {pool.decemberDays} of this
+                  route's own December days. Other months and other routes
+                  are not counted.
+                </>
+              ) : (
+                <>
+                  December estimate: this route has {pool.decemberDays} of the{' '}
+                  {pool.minDecemberDays} December days needed, so for now the
+                  estimate still comes from previous months ({pool.daysUsed}{' '}
+                  days). Once it reaches {pool.minDecemberDays} December days,
+                  the estimate switches to December days only.
+                </>
+              )}
             </span>
           </div>
         )}

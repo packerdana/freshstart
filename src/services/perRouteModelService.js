@@ -28,14 +28,15 @@ import { getDayType, isDecemberDate } from '../utils/holidays';
  *     are blended with the pooled weights by w = n / (n + ROUTE_SHRINKAGE_K),
  *     so a thin route borrows the pooled pattern and a deep route stands
  *     on its own numbers. No invented weights.
- *  4. December pool rule (from the december-street-time branch) with
- *     gradual blending: the prediction is computed from the target date's
- *     pool (December days for a December target, non-December days
- *     otherwise) AND from all clean days, then blended by
- *     w = poolDays / (poolDays + POOL_SHRINKAGE_K). A route with zero
- *     December days predicts December from its rest-of-year pattern; as
- *     December days accumulate the prediction shifts gradually to the
- *     December pattern. The same blending applies per pool generally.
+ *  4. December pool rule (Dana, Dec 13, 2026): a route needs a minimum
+ *     of 4 of its OWN December days before December street times are
+ *     used for that route. Once it has 4 or more, ALL of its December
+ *     days are used (more days = better average) and nothing else: the
+ *     pool is that route's own days only, never routes combined, and
+ *     no blending against full history. Before 4 December days, a
+ *     December prediction falls back to the route's previous-months
+ *     (non-December) days. December days likewise never leak into a
+ *     rest-of-year prediction.
  *  5. The prediction is expressed against the route's own averages:
  *       prediction = route average street time
  *                  + day-type adjustment
@@ -61,9 +62,10 @@ export const POOLED_WEIGHTS = {
   dayAfterHolidayMin: 42.9,
 };
 
-// Pool blending: pool weight = poolDays / (poolDays + POOL_SHRINKAGE_K).
-// At 10 pool days the pool pattern counts for half; at 40 days, 80%.
-export const POOL_SHRINKAGE_K = 10;
+// December pool rule (Dana, Dec 13, 2026): minimum of this route's own
+// December days before December street times are used for the route.
+// At or above the minimum, all of the route's December days are used.
+export const MIN_DECEMBER_DAYS = 4;
 
 // Route-vs-pooled weight blending: route weight = n / (n + ROUTE_SHRINKAGE_K).
 export const ROUTE_SHRINKAGE_K = 30;
@@ -71,9 +73,6 @@ export const ROUTE_SHRINKAGE_K = 30;
 // Minimum clean days before the per-route model is used at all. Below this
 // the caller falls back to the existing similar-day prediction.
 export const MIN_DAYS_FOR_MODEL = 15;
-
-// Minimum pool days before a pool-specific fit is attempted.
-export const MIN_DAYS_FOR_POOL_FIT = 8;
 
 // Street-time validity floor — matches filterValidHistory() in
 // predictionService.js and the broken-row rule from the Dec 12 analysis
@@ -411,17 +410,6 @@ export function getRouteImpactSummary(history) {
   };
 }
 
-function blendLines(a, b, w) {
-  // Blend two breakdown line sets (same keys) with weight w on `a`.
-  if (!a) return b;
-  if (!b) return a;
-  const bByKey = Object.fromEntries(b.map((l) => [l.key, l]));
-  return a.map((l) => ({
-    ...l,
-    minutes: w * l.minutes + (1 - w) * (bByKey[l.key]?.minutes ?? 0),
-  }));
-}
-
 /**
  * Per-route model prediction.
  *
@@ -438,40 +426,33 @@ export function calculatePerRouteModelPrediction(todayMail, history, targetDateS
   const dayType = getDayType(targetDateStr);
   const targetIsDecember = isDecemberDate(targetDateStr);
 
-  const overallFit = fitRouteModel(clean);
-  if (!overallFit) return null;
-  const overall = predictFromFit(overallFit, todayMail, dayType);
+  // December pool rule (Dana, Dec 13, 2026): December street times are
+  // used only once this route has MIN_DECEMBER_DAYS of its own December
+  // days, and then ALL of its December days are used, with no blending
+  // against full history and no other route's days. Before that minimum,
+  // a December target falls back to this route's previous-months
+  // (non-December) days. A rest-of-year target always uses non-December
+  // days only, so December days never leak into the rest of the year.
+  const decemberDays = clean.filter((d) => d.isDecember);
+  const previousMonthsDays = clean.filter((d) => !d.isDecember);
+  const usingDecember = targetIsDecember && decemberDays.length >= MIN_DECEMBER_DAYS;
+  const daysUsed = usingDecember ? decemberDays : previousMonthsDays;
 
-  // December pool rule with gradual blending: fit the target's own pool
-  // (December days for a December target, non-December otherwise) and blend
-  // pool prediction with the all-history prediction by pool size.
-  const poolDays = clean.filter((d) => d.isDecember === targetIsDecember);
-  let final = overall;
-  let poolInfo = {
-    poolName: targetIsDecember ? 'December' : 'rest-of-year',
-    poolDays: poolDays.length,
-    poolWeight: 1,
-    blended: false,
+  const fit = fitRouteModel(daysUsed);
+  if (!fit) return null;
+  const final = predictFromFit(fit, todayMail, dayType);
+
+  const poolInfo = {
+    poolName: usingDecember ? 'December' : 'previous-months',
+    decemberDays: decemberDays.length,
+    minDecemberDays: MIN_DECEMBER_DAYS,
+    daysUsed: daysUsed.length,
+    usingDecember,
+    // True when the target is in December but the route has not yet
+    // reached the December minimum, so the estimate is still based on
+    // previous months.
+    decemberFallback: targetIsDecember && !usingDecember,
   };
-
-  if (poolDays.length >= MIN_DAYS_FOR_POOL_FIT && poolDays.length < clean.length) {
-    const poolFit = fitRouteModel(poolDays);
-    if (poolFit) {
-      const poolPred = predictFromFit(poolFit, todayMail, dayType);
-      const w = poolDays.length / (poolDays.length + POOL_SHRINKAGE_K);
-      final = {
-        streetTime: w * poolPred.streetTime + (1 - w) * overall.streetTime,
-        lines: blendLines(poolPred.lines, overall.lines, w),
-        splitDetail: poolPred.splitDetail || overall.splitDetail,
-      };
-      poolInfo = {
-        poolName: targetIsDecember ? 'December' : 'rest-of-year',
-        poolDays: poolDays.length,
-        poolWeight: w,
-        blended: true,
-      };
-    }
-  }
 
   const n = clean.length;
   const confidence = n >= 60 ? 'high' : n >= 30 ? 'good' : 'medium';
@@ -479,7 +460,7 @@ export function calculatePerRouteModelPrediction(todayMail, history, targetDateS
   return {
     streetTime: Math.round(final.streetTime),
     dayType,
-    matchesUsed: n,
+    matchesUsed: daysUsed.length,
     confidence,
     badge: '📐',
     method: 'per-route-model',
@@ -487,7 +468,7 @@ export function calculatePerRouteModelPrediction(todayMail, history, targetDateS
     modelSplitDetail: final.splitDetail
       ? final.splitDetail.map((l) => ({ ...l, minutes: Math.round(l.minutes) }))
       : null,
-    modelWeights: overallFit.weights,
+    modelWeights: fit.weights,
     poolInfo,
     boxholderMatched: !!todayMail.hasBoxholder,
   };

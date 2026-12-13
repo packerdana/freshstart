@@ -1,9 +1,9 @@
 import { TIME_CONSTANTS } from '../utils/constants';
 import { USPS_STANDARDS } from '../utils/uspsConstants';
 import { parseTime, addMinutes, timeDifference } from '../utils/time';
-import { getDayType, canExceedStreetTimeLimit, isSameDecemberPool } from '../utils/holidays';
+import { getDayType, canExceedStreetTimeLimit, isDecemberDate } from '../utils/holidays';
 import { findSimilarDays } from './similarDayService';
-import { calculatePerRouteModelPrediction } from './perRouteModelService';
+import { calculatePerRouteModelPrediction, MIN_DECEMBER_DAYS } from './perRouteModelService';
 import { estimateReturnTime, predictWaypointTimes } from './waypointPredictionService';
 
 function getStreetTime(day) {
@@ -163,8 +163,9 @@ function calculateVolumeWeightedPrediction(days, todayMail, dayType, routeConfig
 export function calculateSmartPrediction(todayMail, history, routeConfig) {
   // TEST BUILD (per-route-model-test branch): per-route model first.
   // The prediction is fitted from THIS route's own clean history (its own
-  // DPS / pieces / boxholder / day-type weights, December pool blended by
-  // pool size). When the route does not have enough clean history yet, the
+  // DPS / pieces / boxholder / day-type weights, December pool per the
+  // Dec 13, 2026 rule below). When the route does not have enough clean
+  // history yet, the
   // model returns null and the original similar-day logic below runs
   // unchanged.
   try {
@@ -191,14 +192,19 @@ export function calculateSmartPrediction(todayMail, history, routeConfig) {
     || todayDayType === 'saturday'
     || todayDayType === 'monday';
 
-  // Dana's December rule (Dec 12, 2026): December is its own history pool.
-  // A December prediction draws only on past December days of the same day
-  // type, and December days are kept out of predictions for the rest of the
-  // year. If the December pool does not have enough same-type days yet (e.g.
-  // the first December Monday of the season), degrade gracefully to the
-  // existing all-history matching below instead of producing no prediction.
+  // Dana's December rule (Dec 13, 2026): a route needs a minimum of
+  // MIN_DECEMBER_DAYS of its own December days before December street
+  // times are used for that route; at or above the minimum, all of its
+  // December days are the pool. Before the minimum, a December
+  // prediction falls back to previous months (non-December days).
+  // December days never leak into rest-of-year predictions. This is the
+  // similar-day fallback path; the per-route model above applies the
+  // same rule when the route has enough clean history for the model.
   const todayStr = toDateString();
-  const decemberPool = historyToUse.filter(day => isSameDecemberPool(day.date, todayStr));
+  const decemberDays = historyToUse.filter(day => isDecemberDate(day.date));
+  const previousMonthsDays = historyToUse.filter(day => !isDecemberDate(day.date));
+  const usingDecember = isDecemberDate(todayStr) && decemberDays.length >= MIN_DECEMBER_DAYS;
+  const predictionSource = usingDecember ? decemberDays : previousMonthsDays;
 
   const pickSameType = (source) => source
     .filter(day => {
@@ -207,15 +213,7 @@ export function calculateSmartPrediction(todayMail, history, routeConfig) {
     })
     .filter(day => isRareDayType ? true : isWithinLast30Days(new Date(day.date)));
 
-  let predictionSource = decemberPool;
-  let similarDayTypes = pickSameType(decemberPool);
-
-  if (similarDayTypes.length < 2 && decemberPool.length !== historyToUse.length) {
-    // Pool too thin (early December, or early January for the mirror rule) —
-    // fall back to the pre-rule all-history matching.
-    predictionSource = historyToUse;
-    similarDayTypes = pickSameType(historyToUse);
-  }
+  let similarDayTypes = pickSameType(predictionSource);
 
   if (similarDayTypes.length < 2) {
     // Not enough same-type history — fall back to recent days of any type.
@@ -226,7 +224,7 @@ export function calculateSmartPrediction(todayMail, history, routeConfig) {
       .slice(0, 15);
 
     if (recentDays.length < 3) {
-      return calculateSimplePrediction(history);
+      return calculateSimplePrediction(predictionSource);
     }
 
     const weighted = calculateVolumeWeightedPrediction(recentDays, todayMail, todayDayType, routeConfig);
