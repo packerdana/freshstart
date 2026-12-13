@@ -660,6 +660,17 @@ export default function WaypointsScreen() {
     }
   };
 
+  // TEST UX: tapping the main waypoint row toggles completion (same actions
+  // as the small Complete/Uncomplete buttons, which remain in place).
+  const handleToggleWaypoint = (waypoint) => {
+    if (viewMode !== 'today') return;
+    if (waypoint.status === 'completed') {
+      handleMarkPending(waypoint.id);
+    } else {
+      handleMarkCompleted(waypoint.id);
+    }
+  };
+
   const loadHistoricalWaypoints = async (date) => {
     if (!currentRouteId) return;
 
@@ -1151,7 +1162,7 @@ export default function WaypointsScreen() {
 
               return (
                 <Card key={waypoint.id}>
-                  <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start justify-between gap-3 cursor-pointer" onClick={() => handleToggleWaypoint(waypoint)} title={viewMode === 'today' ? (waypoint.status === 'completed' ? 'Tap to mark not completed' : 'Tap to mark completed') : undefined}>
                     <div className="flex-1">
                       <div className="flex items-center gap-2 mb-1">
                         {waypoint.status === 'completed' ? (
@@ -1229,7 +1240,7 @@ export default function WaypointsScreen() {
                       </div>
                     </div>
                     {viewMode === 'today' && (
-                      <div className="flex flex-col gap-1">
+                      <div className="flex flex-col gap-1" onClick={(e) => e.stopPropagation()}>
                         {waypoint.status === 'completed' ? (
                           <button
                             onClick={() => handleMarkPending(waypoint.id)}
