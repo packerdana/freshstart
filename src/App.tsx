@@ -308,6 +308,7 @@ function AppContent() {
             />
             <p className="text-sm text-blue-100 truncate">
               {requireRouteSetup ? 'Set up a route to get started' : `Route ${currentRoute}`}
+              <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white align-middle">TEST</span>
             </p>
           </div>
           <div className="text-right">
@@ -323,6 +324,12 @@ function AppContent() {
           </div>
         </div>
       </header>
+      {/* TEST BUILD banner (per-route-model-test branch only): this build
+          reads and writes the SAME data as the live app, so the marker has
+          to be impossible to miss. */}
+      <div className="bg-red-700 text-white text-center text-xs font-semibold px-4 py-1.5">
+        TEST VERSION — new prediction model. Same data as the live app.
+      </div>
       <main className="flex-1 overflow-auto">
         {reportOpen && <ReportProblemModal onClose={() => setReportOpen(false)} />}
         {breakNudgeVisible && breakType && (

@@ -338,6 +338,79 @@ function predictFromFit(fit, todayMail, dayType) {
   return { streetTime, lines, splitDetail };
 }
 
+function stdDev(values, avg) {
+  if (values.length < 2) return 0;
+  const v = values.reduce((s, x) => s + (x - avg) * (x - avg), 0) / values.length;
+  return Math.sqrt(v);
+}
+
+const fmtMin = (mins) => {
+  const r = Math.round(mins);
+  return `${r > 0 ? '+' : r < 0 ? '−' : ''}${Math.abs(r)} min`;
+};
+
+/**
+ * Plain-language impact summary for the Stats page (test build): what
+ * actually moves street time on THIS route, computed from the route's own
+ * fitted weights and averages. Returns { insufficient: true, cleanDays }
+ * when the route does not have enough clean history yet.
+ */
+export function getRouteImpactSummary(history) {
+  const clean = cleanHistoryForModel(history);
+  if (clean.length < MIN_DAYS_FOR_MODEL) {
+    return { insufficient: true, cleanDays: clean.length, daysNeeded: MIN_DAYS_FOR_MODEL };
+  }
+  const fit = fitRouteModel(clean);
+  if (!fit) return { insufficient: true, cleanDays: clean.length, daysNeeded: MIN_DAYS_FOR_MODEL };
+  const { averages, weights } = fit;
+
+  const lines = [];
+  const dpsMin = weights.dpsPer100 * 5; // per +500 pieces
+  if (dpsMin >= 2) {
+    lines.push({ key: 'dps', text: `Heavy DPS: +500 pieces ≈ ${fmtMin(dpsMin)} on this route` });
+  }
+  const piecesMin = weights.piecesPerPiece * 50; // per +50 pieces
+  if (piecesMin >= 2) {
+    lines.push({ key: 'pieces', text: `Parcels & SPRs: +50 pieces ≈ ${fmtMin(piecesMin)}` });
+  }
+  if (weights.boxholderMin >= 2) {
+    lines.push({ key: 'boxholder', text: `Boxholder day: ${fmtMin(weights.boxholderMin)} on this route` });
+  }
+  if (Math.abs(weights.mondayMin) >= 3) {
+    lines.push({ key: 'monday', text: `Mondays: ${fmtMin(weights.mondayMin)} vs a normal day` });
+  }
+  if (Math.abs(weights.saturdayMin) >= 3) {
+    lines.push({ key: 'saturday', text: `Saturdays: ${fmtMin(weights.saturdayMin)} vs a normal day` });
+  }
+  if (weights.dayAfterHolidayMin >= 5) {
+    lines.push({ key: 'dayAfterHoliday', text: `Day after a holiday: ${fmtMin(weights.dayAfterHolidayMin)} vs a normal day` });
+  }
+
+  // Biggest driver = the input whose typical day-to-day swing (its standard
+  // deviation across this route's own days) moves street time the most.
+  const swings = [
+    { key: 'dps', label: 'DPS', minutes: Math.abs(weights.dpsPer100 / 100) * stdDev(clean.map((d) => d.dps), averages.dps) },
+    { key: 'pieces', label: 'Parcels & SPRs', minutes: Math.abs(weights.piecesPerPiece) * stdDev(clean.map((d) => d.pieces), averages.pieces) },
+    { key: 'boxholder', label: 'Boxholder days', minutes: Math.abs(weights.boxholderMin) * stdDev(clean.map((d) => (d.hasBoxholder ? 1 : 0)), averages.boxholderShare) },
+    { key: 'monday', label: 'Mondays', minutes: Math.abs(weights.mondayMin) * stdDev(clean.map((d) => (d.dayType === 'monday' ? 1 : 0)), averages.dayTypeShare.monday) },
+  ].sort((a, b) => b.minutes - a.minutes);
+
+  return {
+    insufficient: false,
+    cleanDays: clean.length,
+    biggestDriver: swings[0],
+    swings,
+    lines,
+    averages: {
+      dps: Math.round(averages.dps),
+      parcels: Math.round(averages.parcels),
+      sprs: Math.round(averages.sprs),
+      streetTime: Math.round(averages.streetTime),
+    },
+    weights,
+  };
+}
+
 function blendLines(a, b, w) {
   // Blend two breakdown line sets (same keys) with weight w on `a`.
   if (!a) return b;
