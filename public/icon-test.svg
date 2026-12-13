@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="RouteWise TEST">
+  <rect x="0" y="0" width="512" height="512" rx="92" fill="#2563eb"/>
+  <text x="256" y="215" font-family="Arial, Helvetica, sans-serif" font-size="170" font-weight="bold" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">RW</text>
+  <path d="M0 379 h512 v41 a92 92 0 0 1 -92 92 h-328 a92 92 0 0 1 -92 -92 z" fill="#dc2626"/>
+  <text x="256" y="447" font-family="Arial, Helvetica, sans-serif" font-size="84" font-weight="bold" fill="#ffffff" text-anchor="middle" dominant-baseline="middle">TEST</text>
+</svg>
