@@ -660,8 +660,8 @@ export default function WaypointsScreen() {
     }
   };
 
-  // TEST UX: tapping the main waypoint row toggles completion (same actions
-  // as the small Complete/Uncomplete buttons, which remain in place).
+  // TEST UX: tapping the main waypoint row toggles completion. (The old
+  // Complete/Uncomplete button was removed; the row tap is the only toggle.)
   const handleToggleWaypoint = (waypoint) => {
     if (viewMode !== 'today') return;
     if (waypoint.status === 'completed') {
@@ -1241,21 +1241,6 @@ export default function WaypointsScreen() {
                     </div>
                     {viewMode === 'today' && (
                       <div className="flex flex-col gap-2 min-w-[92px]" onClick={(e) => e.stopPropagation()}>
-                        {waypoint.status === 'completed' ? (
-                          <button
-                            onClick={() => handleMarkPending(waypoint.id)}
-                            className="px-3 py-2.5 rounded-lg border-2 border-amber-500 bg-white text-amber-700 text-sm font-semibold text-center active:bg-amber-100"
-                          >
-                            Uncomplete
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => handleMarkCompleted(waypoint.id)}
-                            className="px-3 py-2.5 rounded-lg border border-green-300 bg-green-50 text-green-700 text-sm font-semibold text-center active:bg-green-100"
-                          >
-                            Complete
-                          </button>
-                        )}
                         {waypoint.status !== 'completed' && (
                           <button
                             onClick={() => handleForgotWaypoint(waypoint, prediction)}
