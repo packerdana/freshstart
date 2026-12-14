@@ -708,15 +708,34 @@ const useBreakStore = create(
   },
 
   getExpectedLoadTime: async (packageCount) => {
-    const averageLoadTime = await smartLoadMonitor.getAverageLoadTime(packageCount);
+    const info = await get().getExpectedLoadTimeInfo(packageCount);
+    return info.seconds;
+  },
 
-    if (averageLoadTime !== null) {
-      return Math.round(averageLoadTime / 1000);
+  // Expected load time in seconds, plus where the estimate came from,
+  // so the Load Truck screen can label a December-pool estimate
+  // (Dana, Dec 14, 2026: December loads are their own pool, and the
+  // estimate is calculated from today's package count).
+  getExpectedLoadTimeInfo: async (packageCount) => {
+    const estimate = smartLoadMonitor.estimateLoadTime(packageCount);
+
+    if (estimate) {
+      return {
+        seconds: Math.round(estimate.minutes * 60),
+        pool: estimate.pool,
+        decemberCount: estimate.decemberCount,
+        usedFit: estimate.usedFit,
+      };
     }
 
     const baseTime = 300;
     const timePerPackage = 6;
-    return baseTime + (packageCount * timePerPackage);
+    return {
+      seconds: baseTime + (packageCount * timePerPackage),
+      pool: null,
+      decemberCount: 0,
+      usedFit: false,
+    };
   },
 
   loadSmartLoadHistory: async (userId) => {

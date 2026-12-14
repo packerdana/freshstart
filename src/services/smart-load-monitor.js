@@ -1,5 +1,71 @@
 import { supabase } from '../lib/supabase';
 
+// December load pool (Dana, Dec 14, 2026): December loading is its own
+// thing — December volume plus rearranging/stacking to keep the truck
+// organized makes loading fundamentally slower in December. So on a
+// December day, the expected load time is calculated from December
+// loading_history entries only (pooled across years), once at least
+// this many December entries exist. Before that, all loading history
+// is used, as before. Mirrors the December street-time rule in
+// perRouteModelService.js (MIN_DECEMBER_DAYS = 4).
+export const MIN_DECEMBER_LOAD_ENTRIES = 4;
+
+function isDecemberTimestamp(ts) {
+  if (!ts) return false;
+  const d = new Date(ts);
+  return !Number.isNaN(d.getTime()) && d.getMonth() === 11; // December = 11
+}
+
+// Expected load minutes for a package count, from one pool of
+// loading_history entries. Least-squares fit of load minutes on
+// package count (expected = base + ratePerPackage * packages), so a
+// heavy day and a light day get different estimates. Falls back to
+// the pool's average when the pool is too small or its package counts
+// have too little spread to fit a line. The result is clamped to the
+// pool's observed range (with a little headroom above the max).
+function fitLoadMinutes(entries, packageCount) {
+  const points = (entries || [])
+    .filter((e) => Number(e.package_count) > 0 && Number(e.loading_time) > 0)
+    .map((e) => ({ x: Number(e.package_count), y: Number(e.loading_time) / 60000 }));
+
+  if (points.length === 0) return null;
+
+  const ys = points.map((p) => p.y);
+  const minObserved = Math.min(...ys);
+  const maxObserved = Math.max(...ys);
+  const avg = ys.reduce((sum, y) => sum + y, 0) / ys.length;
+
+  let minutes = avg;
+  let usedFit = false;
+
+  const xs = points.map((p) => p.x);
+  const spread = Math.max(...xs) - Math.min(...xs);
+
+  if (points.length >= 3 && spread >= 10) {
+    const meanX = xs.reduce((sum, x) => sum + x, 0) / points.length;
+    let num = 0;
+    let den = 0;
+    for (const p of points) {
+      num += (p.x - meanX) * (p.y - avg);
+      den += (p.x - meanX) * (p.x - meanX);
+    }
+    if (den > 0) {
+      const ratePerPackage = num / den;
+      if (ratePerPackage > 0) {
+        const base = avg - ratePerPackage * meanX;
+        minutes = base + ratePerPackage * packageCount;
+        usedFit = true;
+      }
+    }
+  }
+
+  minutes = Math.min(minutes, maxObserved * 1.25);
+  minutes = Math.max(minutes, minObserved);
+  minutes = Math.max(1, minutes);
+
+  return { minutes, usedFit };
+}
+
 export class SmartLoadMonitor {
   constructor() {
     this.loadingHistory = [];
@@ -12,7 +78,8 @@ export class SmartLoadMonitor {
         .select('*')
         .eq('user_id', userId)
         .order('created_at', { ascending: false })
-        .limit(100);
+        // Enough depth for the December pool to reach back across years.
+        .limit(500);
 
       if (error) throw error;
 
@@ -53,31 +120,48 @@ export class SmartLoadMonitor {
     }
   }
 
+  // Which pool an expected-load estimate draws on (Dana, Dec 14, 2026):
+  // on a December day with at least MIN_DECEMBER_LOAD_ENTRIES December
+  // entries (any year — December pools across years, like December
+  // street time), December entries only; otherwise all loading history.
+  selectLoadPool() {
+    const history = this.loadingHistory || [];
+    const decemberEntries = history.filter((e) => isDecemberTimestamp(e.created_at));
+    const todayIsDecember = new Date().getMonth() === 11;
+    if (todayIsDecember && decemberEntries.length >= MIN_DECEMBER_LOAD_ENTRIES) {
+      return { entries: decemberEntries, pool: 'December', decemberCount: decemberEntries.length };
+    }
+    return { entries: history, pool: 'all', decemberCount: decemberEntries.length };
+  }
+
+  // Expected load time for a package count, in minutes, calculated from
+  // the selected pool: a linear fit on package count when the pool
+  // supports one, otherwise the pool's average. Returns null when
+  // there is no usable loading history.
+  estimateLoadTime(packageCount) {
+    const { entries, pool, decemberCount } = this.selectLoadPool();
+    const fit = fitLoadMinutes(entries, packageCount);
+    if (!fit) return null;
+    return {
+      minutes: fit.minutes,
+      usedFit: fit.usedFit,
+      pool,
+      decemberCount,
+      poolSize: entries.length,
+    };
+  }
+
   async getAverageLoadTime(packageCount) {
-    const rangePercent = 0.2;
-    const minPackageCount = Math.floor(packageCount * (1 - rangePercent));
-    const maxPackageCount = Math.ceil(packageCount * (1 + rangePercent));
+    const estimate = this.estimateLoadTime(packageCount);
 
-    console.log(`Calculating average load time for ${packageCount} packages (range: ${minPackageCount}-${maxPackageCount})`);
-
-    const matchingEntries = this.loadingHistory.filter(entry => {
-      return entry.package_count >= minPackageCount && entry.package_count <= maxPackageCount;
-    });
-
-    if (matchingEntries.length === 0) {
-      console.log('No matching history entries found');
+    if (!estimate) {
+      console.log('No loading history entries found');
       return null;
     }
 
-    const totalLoadingTime = matchingEntries.reduce((sum, entry) => {
-      return sum + entry.loading_time;
-    }, 0);
+    console.log(`Expected load for ${packageCount} packages: ~${Math.round(estimate.minutes)} min (${estimate.pool} pool, n=${estimate.poolSize}, fit=${estimate.usedFit})`);
 
-    const averageLoadTime = totalLoadingTime / matchingEntries.length;
-
-    console.log(`Found ${matchingEntries.length} matching entries, average: ${Math.round(averageLoadTime)}ms`);
-
-    return averageLoadTime;
+    return estimate.minutes * 60000;
   }
 
   getExpectedLoadTime(packageCount, averageLoadTime = null) {

@@ -34,7 +34,7 @@ export default function BreaksScreen() {
   const cancelBreak = useBreakStore((state) => state.cancelBreak);
   const startLoadTruck = useBreakStore((state) => state.startLoadTruck);
   const endLoadTruck = useBreakStore((state) => state.endLoadTruck);
-  const getExpectedLoadTime = useBreakStore((state) => state.getExpectedLoadTime);
+  const getExpectedLoadTimeInfo = useBreakStore((state) => state.getExpectedLoadTimeInfo);
   const loadSmartLoadHistory = useBreakStore((state) => state.loadSmartLoadHistory);
 
   // ADDED: Get initialization function and status
@@ -60,6 +60,7 @@ export default function BreaksScreen() {
 
   const [packageCount, setPackageCount] = useState('');
   const [expectedMins, setExpectedMins] = useState(null);
+  const [expectedPool, setExpectedPool] = useState(null);
 
   // ADDED: Initialize break timers from database on mount (restores timers after minimize)
   useEffect(() => {
@@ -112,11 +113,12 @@ export default function BreaksScreen() {
 
   useEffect(() => {
     if (loadTruckActive && loadTruckPackageCount > 0) {
-      getExpectedLoadTime(loadTruckPackageCount).then(time => {
-        setExpectedMins(Math.floor(time / 60));
+      getExpectedLoadTimeInfo(loadTruckPackageCount).then(info => {
+        setExpectedMins(Math.floor(info.seconds / 60));
+        setExpectedPool(info.pool);
       });
     }
-  }, [loadTruckActive, loadTruckPackageCount, getExpectedLoadTime]);
+  }, [loadTruckActive, loadTruckPackageCount, getExpectedLoadTimeInfo]);
 
   if (loadTruckActive) {
 
@@ -145,7 +147,9 @@ export default function BreaksScreen() {
             </p>
             {expectedMins !== null && (
               <p className="text-xs text-gray-500">
-                Expected: ~{expectedMins} minutes
+                {expectedPool === 'December'
+                  ? `Load est. (December, ${loadTruckPackageCount} pkgs): ~${expectedMins} minutes`
+                  : `Expected: ~${expectedMins} minutes`}
               </p>
             )}
           </div>
