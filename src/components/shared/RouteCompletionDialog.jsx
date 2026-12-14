@@ -116,14 +116,16 @@ export default function RouteCompletionDialog({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-      <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto">
-        <div className="p-6">
+      <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden">
+        <div className="p-6 pb-0 shrink-0">
           <h2 className="text-2xl font-bold text-gray-900 mb-2">End Tour</h2>
-          <p className="text-sm text-gray-600 mb-6">
+          <p className="text-sm text-gray-600">
             Record your actual route completion data for better future predictions
           </p>
+        </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="flex-1 min-h-0 overflow-y-auto px-6 py-6 space-y-4">
             {prediction && prediction.streetTime && prediction.clockOutTime && (
               <Card className="bg-blue-50 border border-blue-200">
                 <h3 className="text-sm font-bold text-blue-900 mb-3">Predicted vs. Actual</h3>
@@ -266,26 +268,27 @@ export default function RouteCompletionDialog({
               />
             </div>
 
-            <div className="flex gap-3 pt-4">
-              <Button
-                type="button"
-                onClick={onCancel}
-                variant="secondary"
-                className="flex-1"
-                disabled={loading}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                className="flex-1"
-                disabled={loading}
-              >
-                {loading ? 'Saving...' : 'End Tour'}
-              </Button>
-            </div>
-          </form>
-        </div>
+          </div>
+
+          <div className="flex gap-3 px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-gray-200 bg-white shrink-0">
+            <Button
+              type="button"
+              onClick={onCancel}
+              variant="secondary"
+              className="flex-1"
+              disabled={loading}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              className="flex-1"
+              disabled={loading}
+            >
+              {loading ? 'Saving...' : 'End Tour'}
+            </Button>
+          </div>
+        </form>
       </div>
     </div>
   );
