@@ -136,7 +136,7 @@ export async function getStreetTimeSummaryByDate(currentRouteId) {
           const res = await withTimeout(
             supabase
               .from('route_history')
-              .select('date, exclude_from_averages, exclusion_reason, actual_office_time, office_722_time, office_time')
+              .select('date, exclude_from_averages, exclusion_reason, actual_office_time, office_722_time, office_time, auxiliary_assistance, assistance_minutes, pm_office_time')
               .eq('route_id', currentRouteId)
               .in('date', dates),
             8000,
@@ -158,7 +158,7 @@ export async function getStreetTimeSummaryByDate(currentRouteId) {
               timeoutMs: 12000,
               label: 'REST route_history enrich',
               query: {
-                select: 'date,exclude_from_averages,exclusion_reason,actual_office_time,office_722_time,office_time',
+                select: 'date,exclude_from_averages,exclusion_reason,actual_office_time,office_722_time,office_time,auxiliary_assistance,assistance_minutes,pm_office_time',
                 route_id: `eq.${currentRouteId}`,
                 date: `in.(${dates.join(',')})`,
               },
@@ -173,7 +173,7 @@ export async function getStreetTimeSummaryByDate(currentRouteId) {
         // Some older DBs may not have newer columns yet; be tolerant.
         if (rhErr) {
           const msg = String(rhErr.message || rhErr);
-          if (!msg.includes('exclude_from_averages') && !msg.includes('actual_office_time') && !msg.includes('office_722_time')) {
+          if (!msg.includes('exclude_from_averages') && !msg.includes('actual_office_time') && !msg.includes('office_722_time') && !msg.includes('auxiliary_assistance') && !msg.includes('assistance_minutes') && !msg.includes('pm_office_time')) {
             throw rhErr;
           }
         }
@@ -191,11 +191,21 @@ export async function getStreetTimeSummaryByDate(currentRouteId) {
             ...r,
             exclude_from_averages: !!meta.exclude_from_averages,
             exclusion_reason: meta.exclusion_reason || null,
+            auxiliary_assistance: !!meta.auxiliary_assistance,
+            assistance_minutes: Number(meta.assistance_minutes) || 0,
           };
 
           if ((next.codes['722'] || 0) <= 0 && stored722 > 0) {
             next.codes['722'] = stored722;
             next.total_minutes += stored722;
+          }
+
+          // PM office (744) is stored on route_history.pm_office_time, not as
+          // an operation code, so fill it from there when no 744 code exists.
+          const stored744 = Number(meta.pm_office_time ?? 0) || 0;
+          if ((next.codes['744'] || 0) <= 0 && stored744 > 0) {
+            next.codes['744'] = stored744;
+            next.total_minutes += stored744;
           }
 
           // If we still don't have a 722 value, derive it from route start -> first 721 start.

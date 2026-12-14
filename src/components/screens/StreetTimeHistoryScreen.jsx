@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { History, Calendar, Clock, ChevronDown, ChevronUp, Search, TrendingUp, Trash2, AlertCircle, Check, Ban } from 'lucide-react';
+import { History, Calendar, Clock, ChevronDown, ChevronUp, Search, TrendingUp, Trash2, AlertCircle, Check, Ban, Users } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import ExclusionReasonModal from '../shared/ExclusionReasonModal';
@@ -425,6 +425,12 @@ export default function StreetTimeHistoryScreen() {
                       </div>
                       <p className="text-xs text-gray-500">{daysAgo === 0 ? 'Today' : daysAgo === 1 ? 'Yesterday' : `${daysAgo} days ago`}</p>
                       {routeName && <p className="text-xs text-gray-500 mt-1">Route: {routeName}</p>}
+{(item.auxiliary_assistance || item.assistance_minutes > 0) && (
+  <p className="text-xs mt-1 inline-flex items-center gap-1 text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded">
+    <Users className="w-3 h-3" />
+    Assistance{item.assistance_minutes > 0 ? `: ${formatMinutesAsTime(item.assistance_minutes)}` : ''}
+  </p>
+)}
 {item.exclude_from_averages && (
   <p className="text-xs mt-1 inline-flex items-center gap-1 text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
     <Ban className="w-3 h-3" />
