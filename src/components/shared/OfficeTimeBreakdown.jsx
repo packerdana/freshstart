@@ -9,7 +9,7 @@ export default function OfficeTimeBreakdown({ prediction }) {
   const { breakdown, components, officeTime } = prediction;
 
   return (
-    <Card className="bg-gradient-to-br from-amber-50 to-orange-50 border-2 border-amber-200">
+    <Card>
       <div className="flex items-center justify-between mb-4">
         <h3 className="text-lg font-bold text-gray-900">⏱️ Office Time Breakdown</h3>
         <span className="text-2xl font-bold text-amber-700">
@@ -19,7 +19,7 @@ export default function OfficeTimeBreakdown({ prediction }) {
 
       <div className="space-y-3">
         {/* Fixed Office Time */}
-        <div className="bg-white/70 rounded-lg p-3 border border-amber-200">
+        <div className="bg-gray-50 rounded-lg p-3 border border-gray-200">
           <div className="flex items-center justify-between">
             <span className="text-sm font-semibold text-gray-700">🏢 Fixed Office Time</span>
             <span className="text-lg font-bold text-gray-900">
@@ -32,7 +32,7 @@ export default function OfficeTimeBreakdown({ prediction }) {
         </div>
 
         {/* Casing Time */}
-        <div className="bg-white/70 rounded-lg p-3 border border-amber-200">
+        <div className="bg-gray-50 rounded-lg p-3 border border-gray-200">
           <div className="flex items-center justify-between mb-2">
             <span className="text-sm font-semibold text-gray-700">📮 Casing Time</span>
             <span className="text-lg font-bold text-blue-600">
@@ -80,7 +80,7 @@ export default function OfficeTimeBreakdown({ prediction }) {
         </div>
 
         {/* Pull Down Time */}
-        <div className="bg-white/70 rounded-lg p-3 border border-amber-200">
+        <div className="bg-gray-50 rounded-lg p-3 border border-gray-200">
           <div className="flex items-center justify-between">
             <span className="text-sm font-semibold text-gray-700">📤 Pull Down</span>
             <span className="text-lg font-bold text-green-600">
@@ -94,7 +94,7 @@ export default function OfficeTimeBreakdown({ prediction }) {
 
         {/* Safety/Training Time (if any) */}
         {components.safetyTalk > 0 && (
-          <div className="bg-white/70 rounded-lg p-3 border border-amber-200">
+          <div className="bg-gray-50 rounded-lg p-3 border border-gray-200">
             <div className="flex items-center justify-between">
               <span className="text-sm font-semibold text-gray-700">🎓 Safety/Training</span>
               <span className="text-lg font-bold text-purple-600">

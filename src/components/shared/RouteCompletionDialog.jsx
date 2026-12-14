@@ -116,7 +116,7 @@ export default function RouteCompletionDialog({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-      <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden">
+      <div className="bg-white rounded-lg max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden">
         <div className="p-6 pb-0 shrink-0">
           <h2 className="text-2xl font-bold text-gray-900 mb-2">End Tour</h2>
           <p className="text-sm text-gray-600">

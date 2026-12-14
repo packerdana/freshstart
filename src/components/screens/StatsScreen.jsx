@@ -694,7 +694,7 @@ export default function StatsScreen() {
       <Card className="mb-4 bg-gradient-to-br from-indigo-50 to-blue-50 border-2 border-indigo-300">
         <div className="flex items-center justify-between mb-2">
           <h3 className="text-lg font-bold text-gray-900">What moves your street time</h3>
-          <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">TEST</span>
+          <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-xs font-semibold text-white">TEST</span>
         </div>
         {routeImpact && !routeImpact.insufficient ? (
           <>
@@ -711,23 +711,23 @@ export default function StatsScreen() {
             </div>
             <div className="grid grid-cols-4 gap-2 text-center">
               <div className="bg-white/70 rounded-lg p-2">
-                <p className="text-[11px] text-gray-600">Typical DPS</p>
+                <p className="text-xs text-gray-600">Typical DPS</p>
                 <p className="text-base font-bold text-gray-900">{routeImpact.averages.dps}</p>
               </div>
               <div className="bg-white/70 rounded-lg p-2">
-                <p className="text-[11px] text-gray-600">Typical parcels</p>
+                <p className="text-xs text-gray-600">Typical parcels</p>
                 <p className="text-base font-bold text-gray-900">{routeImpact.averages.parcels}</p>
               </div>
               <div className="bg-white/70 rounded-lg p-2">
-                <p className="text-[11px] text-gray-600">Typical SPRs</p>
+                <p className="text-xs text-gray-600">Typical SPRs</p>
                 <p className="text-base font-bold text-gray-900">{routeImpact.averages.sprs}</p>
               </div>
               <div className="bg-white/70 rounded-lg p-2">
-                <p className="text-[11px] text-gray-600">Typical street</p>
+                <p className="text-xs text-gray-600">Typical street</p>
                 <p className="text-base font-bold text-gray-900">{formatMinutesAsTime(routeImpact.averages.streetTime)}</p>
               </div>
             </div>
-            <p className="text-xs text-gray-500 mt-3">
+            <p className="text-sm text-gray-500 mt-3">
               From {routeImpact.cleanDays} days of this route's own history (days with assistance left out).
               Letters and flats don't move street time on any route with enough data — they're office time.
             </p>
@@ -746,35 +746,35 @@ export default function StatsScreen() {
             <Clock className="w-5 h-5 text-blue-600" />
             Today
           </h3>
-          <span className="text-xs text-gray-600">live</span>
+          <span className="text-sm text-gray-600">live</span>
         </div>
 
         <div className="grid grid-cols-2 gap-3 mb-3">
           <div className="bg-white/70 rounded-lg p-3">
-            <p className="text-xs text-gray-600 mb-1">Office Time So Far</p>
+            <p className="text-sm text-gray-600 mb-1">Office Time So Far</p>
             <p className="text-xl font-bold text-gray-900">
               {Math.round(todayStats.officeMinutes)}m
             </p>
             {todayStats.leaveOfficeTime ? (
-              <p className="text-xs text-gray-600 mt-1">Left office: {todayStats.leaveOfficeTime}</p>
+              <p className="text-sm text-gray-600 mt-1">Left office: {todayStats.leaveOfficeTime}</p>
             ) : (
-              <p className="text-xs text-gray-500 mt-1">Leave time not set</p>
+              <p className="text-sm text-gray-500 mt-1">Leave time not set</p>
             )}
           </div>
 
           <div className="bg-white/70 rounded-lg p-3">
-            <p className="text-xs text-gray-600 mb-1">Actual Clock-Out</p>
+            <p className="text-sm text-gray-600 mb-1">Actual Clock-Out</p>
             <p className="text-xl font-bold text-gray-900">
               {todayStats.actualClockOut ? formatTimeAMPM(todayStats.actualClockOut) : '--'}
             </p>
-            <p className="text-xs text-gray-500 mt-1">(predicted removed)</p>
+            <p className="text-sm text-gray-500 mt-1">(predicted removed)</p>
           </div>
         </div>
 
         <div className="bg-white/70 rounded-lg p-3">
           <div className="flex items-center justify-between mb-2">
             <p className="text-sm font-semibold text-gray-900">Today timeline</p>
-            <p className="text-xs text-gray-600">{getLocalDateString()}</p>
+            <p className="text-sm text-gray-600">{getLocalDateString()}</p>
           </div>
 
           {todayOps.length === 0 ? (
@@ -818,7 +818,7 @@ export default function StatsScreen() {
                     <div key={row.id} className="flex items-center justify-between bg-white rounded p-2 text-sm">
                       <div>
                         <p className="font-semibold text-gray-900">{row.code} — {label}</p>
-                        <p className="text-xs text-gray-600">{start} → {end}</p>
+                        <p className="text-sm text-gray-600">{start} → {end}</p>
                       </div>
                       <div className="font-mono text-gray-900">{formatMinutesAsTime(Math.round(mins))}</div>
                     </div>
@@ -837,9 +837,9 @@ export default function StatsScreen() {
             <h3 className="font-bold text-gray-900">Prediction Accuracy</h3>
           </div>
           {predictionAccuracy ? (
-            <span className="text-xs text-gray-700">last {predictionAccuracy.rows.length} days</span>
+            <span className="text-sm text-gray-700">last {predictionAccuracy.rows.length} days</span>
           ) : (
-            <span className="text-xs text-gray-700">not enough data yet</span>
+            <span className="text-sm text-gray-700">not enough data yet</span>
           )}
         </div>
 
@@ -855,12 +855,12 @@ export default function StatsScreen() {
           <>
             <div className="grid grid-cols-2 gap-3 mb-3">
             <div className="bg-white/70 rounded-lg p-3">
-              <p className="text-xs text-gray-600 mb-1">Avg Error (abs)</p>
+              <p className="text-sm text-gray-600 mb-1">Avg Error (abs)</p>
               <p className="text-xl font-bold text-gray-900">{predictionAccuracy.avgAbsError}m</p>
-              <p className="text-xs text-gray-600 mt-1">Within 5m: {predictionAccuracy.within5}/{predictionAccuracy.rows.length}</p>
+              <p className="text-sm text-gray-600 mt-1">Within 5m: {predictionAccuracy.within5}/{predictionAccuracy.rows.length}</p>
             </div>
             <div className="bg-white/70 rounded-lg p-3">
-              <p className="text-xs text-gray-600 mb-1">What this is</p>
+              <p className="text-sm text-gray-600 mb-1">What this is</p>
               <p className="text-sm text-gray-700">
                 Predicted clock-out vs actual clock-out (saved when you end the day).
               </p>
@@ -946,13 +946,13 @@ export default function StatsScreen() {
             <Calendar className="w-5 h-5 text-indigo-700" />
             <h3 className="font-bold text-gray-900">Daily Volume Log</h3>
           </div>
-          <span className="text-xs text-gray-700">last {Math.min(90, volumeRows.length)} days • from Supabase</span>
+          <span className="text-sm text-gray-700">last {Math.min(90, volumeRows.length)} days • from Supabase</span>
         </div>
 
         {volumeRows.length === 0 ? (
           <div className="bg-white/70 rounded-lg p-4">
             <p className="text-sm text-gray-700">No saved volume history found yet.</p>
-            <p className="text-xs text-gray-600 mt-1">This list shows what RouteWise actually saved to Supabase for each day.</p>
+            <p className="text-sm text-gray-600 mt-1">This list shows what RouteWise actually saved to Supabase for each day.</p>
           </div>
         ) : (
           <div className="space-y-2">
@@ -977,13 +977,13 @@ export default function StatsScreen() {
                           {format(parseLocalDate(r.date), 'EEE MMM d')}
                           {isToday ? <span className="ml-2 text-red-700">(today)</span> : null}
                         </p>
-                        <p className={`text-xs ${isToday ? 'text-red-700' : 'text-gray-600'}`}>
+                        <p className={`text-sm ${isToday ? 'text-red-700' : 'text-gray-600'}`}>
                           D {display(r.dps)} • F {display(r.flats)} • L {display(r.letters)} • P {display(r.parcels)} • SPR {display(r.sprs)}
                           {!hasAnyVolume ? <span className="ml-2 font-semibold text-amber-700">(not saved)</span> : null}
                         </p>
                       </div>
                       <div className="text-right">
-                        <p className="text-xs text-gray-600">Total</p>
+                        <p className="text-sm text-gray-600">Total</p>
                         <p className={`font-mono text-sm ${isToday ? 'text-red-700 font-bold' : 'text-gray-900'}`}>
                           {hasAnyVolume ? total : '—'}
                         </p>
@@ -995,36 +995,36 @@ export default function StatsScreen() {
                     <div className={`mt-3 pt-3 border-t ${isToday ? 'border-red-200' : 'border-indigo-100'} text-sm text-gray-800`}>
                       <div className="grid grid-cols-2 gap-2">
                         <div>
-                          <p className="text-xs text-gray-600">DPS</p>
+                          <p className="text-sm text-gray-600">DPS</p>
                           <p className="font-mono">{display(r.dps)}</p>
                         </div>
                         <div>
-                          <p className="text-xs text-gray-600">Flats</p>
+                          <p className="text-sm text-gray-600">Flats</p>
                           <p className="font-mono">{display(r.flats)}</p>
                         </div>
                         <div>
-                          <p className="text-xs text-gray-600">Letters</p>
+                          <p className="text-sm text-gray-600">Letters</p>
                           <p className="font-mono">{display(r.letters)}</p>
                         </div>
                         <div>
-                          <p className="text-xs text-gray-600">Parcels</p>
+                          <p className="text-sm text-gray-600">Parcels</p>
                           <p className="font-mono">{display(r.parcels)}</p>
                         </div>
                         <div>
-                          <p className="text-xs text-gray-600">SPRs</p>
+                          <p className="text-sm text-gray-600">SPRs</p>
                           <p className="font-mono">{display(r.sprs)}</p>
                         </div>
                         <div>
-                          <p className="text-xs text-gray-600">Scanner Total</p>
+                          <p className="text-sm text-gray-600">Scanner Total</p>
                           <p className="font-mono">{display(r.scannerTotal)}</p>
                         </div>
                       </div>
-                      <div className="mt-2 text-xs text-gray-600">
+                      <div className="mt-2 text-sm text-gray-600">
                         {r.hasBoxholder ? 'Boxholder: yes' : 'Boxholder: no'}
                         {(r.curtailedLetters || r.curtailedFlats) ? ` • Curtailed L ${r.curtailedLetters} / F ${r.curtailedFlats}` : ''}
                       </div>
                       {r.notes ? (
-                        <p className="mt-2 text-xs text-gray-600 whitespace-pre-line">Notes: {r.notes}</p>
+                        <p className="mt-2 text-sm text-gray-600 whitespace-pre-line">Notes: {r.notes}</p>
                       ) : null}
                       
                       {/* Edit this day button */}
@@ -1087,12 +1087,12 @@ export default function StatsScreen() {
               <h3 className="font-bold text-gray-900 mb-1">Route Protection Alert</h3>
               <p className="text-sm text-gray-700 mb-3">{protectionStatus.summary}</p>
               {protectionStatus.rule3of5.qualifies && (
-                <div className="bg-white rounded p-2 mb-2 text-xs">
+                <div className="bg-white rounded p-2 mb-2 text-sm">
                   <p className="font-semibold text-red-700">3/5 Rule: {protectionStatus.rule3of5.message}</p>
                 </div>
               )}
               {protectionStatus.overburdened.isOverburdened && (
-                <div className="bg-white rounded p-2 text-xs">
+                <div className="bg-white rounded p-2 text-sm">
                   <p className="font-semibold text-red-700">
                     Route overburdened by {protectionStatus.overburdened.variance.toFixed(0)} minutes
                   </p>
@@ -1110,32 +1110,32 @@ export default function StatsScreen() {
               <Timer className="w-5 h-5 text-indigo-600" />
               <h3 className="font-bold text-gray-900">Average Times</h3>
             </div>
-            <span className="text-xs text-gray-600">{averageTimes.days} days</span>
+            <span className="text-sm text-gray-600">{averageTimes.days} days</span>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div className="bg-white/70 rounded-lg p-3">
-              <p className="text-xs text-gray-600 mb-1">722 AM Office</p>
+              <p className="text-sm text-gray-600 mb-1">722 AM Office</p>
               <p className="text-xl font-bold text-gray-900">{averageTimes.am722}m</p>
             </div>
             <div className="bg-white/70 rounded-lg p-3">
-              <p className="text-xs text-gray-600 mb-1">721 Street (minus lunch)</p>
+              <p className="text-sm text-gray-600 mb-1">721 Street (minus lunch)</p>
               <p className="text-xl font-bold text-gray-900">{averageTimes.street721}m</p>
-              <p className="text-xs text-gray-500 mt-1">Raw: {averageTimes.street721Raw}m</p>
+              <p className="text-sm text-gray-500 mt-1">Raw: {averageTimes.street721Raw}m</p>
             </div>
             <div className="bg-white/70 rounded-lg p-3">
-              <p className="text-xs text-gray-600 mb-1">744 PM Office</p>
+              <p className="text-sm text-gray-600 mb-1">744 PM Office</p>
               <p className="text-xl font-bold text-gray-900">{averageTimes.pm744}m</p>
               {averageTimes.pm744P85 ? (
-                <p className="text-xs text-gray-500 mt-1">P85 cap: {averageTimes.pm744P85}m</p>
+                <p className="text-sm text-gray-500 mt-1">P85 cap: {averageTimes.pm744P85}m</p>
               ) : null}
             </div>
             <div className="bg-white/70 rounded-lg p-3 border border-indigo-200">
-              <p className="text-xs text-gray-600 mb-1">Average Route Time</p>
+              <p className="text-sm text-gray-600 mb-1">Average Route Time</p>
               <p className="text-xl font-bold text-indigo-700">{formatMinutesAsTime(averageTimes.total)}</p>
-              <p className="text-xs text-gray-500 mt-1">(722 + 721 − 30 + 744)</p>
+              <p className="text-sm text-gray-500 mt-1">(722 + 721 − 30 + 744)</p>
               {averageTimes.pm744P85 ? (
-                <p className="text-xs text-gray-500 mt-1">Prediction uses min(avg 744, P85) = {averageTimes.pm744Used}m</p>
+                <p className="text-sm text-gray-500 mt-1">Prediction uses min(avg 744, P85) = {averageTimes.pm744Used}m</p>
               ) : null}
             </div>
           </div>
@@ -1149,7 +1149,7 @@ export default function StatsScreen() {
               <HistoryIcon className="w-5 h-5 text-slate-700" />
               <h3 className="font-bold text-gray-900">Day History</h3>
             </div>
-            <span className="text-xs text-gray-600">tap a day to expand</span>
+            <span className="text-sm text-gray-600">tap a day to expand</span>
           </div>
 
           <div className="space-y-2">
@@ -1244,13 +1244,13 @@ export default function StatsScreen() {
                         <p className="text-sm font-semibold text-gray-900">
                           {format(parseLocalDate(d.date), 'EEEE, MMM d, yyyy')}
                         </p>
-                        <p className="text-xs text-gray-600 mt-0.5">Route time: {formatMinutesAsTime(Math.round(total))}</p>
+                        <p className="text-sm text-gray-600 mt-0.5">Route time: {formatMinutesAsTime(Math.round(total))}</p>
                       </div>
                       <div className="text-right">
-                        <p className="text-xs text-gray-600">722+721+744−30</p>
+                        <p className="text-sm text-gray-600">722+721+744−30</p>
                         <p className="text-sm font-bold text-gray-900">{formatMinutesAsTime(Math.round(core))}</p>
                         {offRoute > 0 ? (
-                          <p className="text-xs font-semibold text-orange-700 mt-0.5">Off-route: +{Math.round(offRoute)}m</p>
+                          <p className="text-sm font-semibold text-orange-700 mt-0.5">Off-route: +{Math.round(offRoute)}m</p>
                         ) : null}
                       </div>
                     </div>
@@ -1260,7 +1260,7 @@ export default function StatsScreen() {
                     <div className="border-t border-slate-200 p-3">
                       <div className="flex items-center justify-between mb-2">
                         <button
-                          className="text-xs font-semibold text-blue-700 underline"
+                          className="text-sm font-semibold text-blue-700 underline"
                           onClick={async () => {
                             let record = (history || []).find((h) => h?.date === d.date) || null;
                             if (!record) {
@@ -1298,7 +1298,7 @@ export default function StatsScreen() {
                         </button>
 
                         <button
-                          className="text-xs font-semibold text-slate-700 underline"
+                          className="text-sm font-semibold text-slate-700 underline"
                           onClick={async () => {
                             try {
                               let record = (history || []).find((h) => h?.date === d.date) || null;
@@ -1368,7 +1368,7 @@ export default function StatsScreen() {
                               <div key={row.id} className="flex items-center justify-between bg-white rounded p-2 text-sm">
                                 <div>
                                   <p className="font-semibold text-gray-900">{row.code} — {label}{row?._fixed ? ' (fixed)' : ''}</p>
-                                  <p className="text-xs text-gray-600">{subline}</p>
+                                  <p className="text-sm text-gray-600">{subline}</p>
                                 </div>
                                 <div className="font-mono text-gray-900">{formatMinutesAsTime(Math.round(mins))}</div>
                               </div>
@@ -1404,7 +1404,7 @@ export default function StatsScreen() {
             </div>
             <div className="flex-1">
               <h3 className="font-bold text-gray-900">Current Workweek</h3>
-              <p className="text-xs text-gray-600">
+              <p className="text-sm text-gray-600">
                 {format(weekStart, 'MMM d')} - {format(weekEnd, 'MMM d')} (Sat-Fri)
               </p>
             </div>
@@ -1412,21 +1412,21 @@ export default function StatsScreen() {
 
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <p className="text-xs text-gray-600">Total Hours</p>
+              <p className="text-sm text-gray-600">Total Hours</p>
               <p className="text-lg font-bold text-gray-900">{weeklyStats.totalHours.toFixed(1)}</p>
             </div>
             <div>
-              <p className="text-xs text-gray-600">Regular OT</p>
+              <p className="text-sm text-gray-600">Regular OT</p>
               <p className="text-lg font-bold text-blue-600">{weeklyStats.totalRegularOT.toFixed(1)}h</p>
             </div>
             <div>
-              <p className="text-xs text-gray-600">Penalty OT</p>
+              <p className="text-sm text-gray-600">Penalty OT</p>
               <p className="text-lg font-bold text-red-600">{weeklyStats.totalPenaltyOT.toFixed(1)}h</p>
             </div>
           </div>
 
           {weeklyStats.approachingWeeklyPenalty && (
-            <div className="mt-3 p-2 bg-orange-50 border border-orange-300 rounded text-xs flex items-center gap-2">
+            <div className="mt-3 p-2 bg-orange-50 border border-orange-300 rounded text-sm flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-orange-600" />
               <span className="text-orange-800 font-semibold">
                 Approaching 56-hour weekly penalty threshold
@@ -1446,25 +1446,25 @@ export default function StatsScreen() {
           <div className="grid grid-cols-2 gap-3">
             {todayInputs.dps > 0 && (
               <div className="bg-white/70 rounded-lg p-3">
-                <p className="text-xs text-gray-600 mb-1">DPS</p>
+                <p className="text-sm text-gray-600 mb-1">DPS</p>
                 <p className="text-xl font-bold text-gray-900">{todayInputs.dps}</p>
               </div>
             )}
             {todayInputs.flats > 0 && (
               <div className="bg-white/70 rounded-lg p-3">
-                <p className="text-xs text-gray-600 mb-1">Flats</p>
+                <p className="text-sm text-gray-600 mb-1">Flats</p>
                 <p className="text-xl font-bold text-gray-900">{todayInputs.flats.toFixed(1)} ft</p>
               </div>
             )}
             {todayInputs.letters > 0 && (
               <div className="bg-white/70 rounded-lg p-3">
-                <p className="text-xs text-gray-600 mb-1">Letters</p>
+                <p className="text-sm text-gray-600 mb-1">Letters</p>
                 <p className="text-xl font-bold text-gray-900">{todayInputs.letters.toFixed(1)} ft</p>
               </div>
             )}
             {todayInputs.parcels > 0 && (
               <div className="bg-white/70 rounded-lg p-3">
-                <p className="text-xs text-gray-600 mb-1">Parcels</p>
+                <p className="text-sm text-gray-600 mb-1">Parcels</p>
                 <p className="text-xl font-bold text-gray-900">{todayInputs.parcels}</p>
               </div>
             )}
@@ -1482,18 +1482,18 @@ export default function StatsScreen() {
                 <Timer className="w-5 h-5 text-violet-600" />
                 Casing Performance
               </h3>
-              <p className="text-xs text-gray-600 mt-1">Predicted vs Actual Leave Times</p>
+              <p className="text-sm text-gray-600 mt-1">Predicted vs Actual Leave Times</p>
             </div>
             <span className="text-2xl">📦</span>
           </div>
 
           <div className="grid grid-cols-3 gap-3 mb-4">
             <div className="bg-white/70 rounded-lg p-3 text-center">
-              <p className="text-xs text-gray-600 mb-1">Days Tracked</p>
+              <p className="text-sm text-gray-600 mb-1">Days Tracked</p>
               <p className="text-2xl font-bold text-violet-600">{casingStats.totalDays}</p>
             </div>
             <div className="bg-white/70 rounded-lg p-3 text-center">
-              <p className="text-xs text-gray-600 mb-1">Avg Variance</p>
+              <p className="text-sm text-gray-600 mb-1">Avg Variance</p>
               <p className={`text-2xl font-bold ${
                 Math.abs(casingStats.avgVariance) <= 5 ? 'text-green-600' :
                 casingStats.avgVariance > 0 ? 'text-red-600' : 'text-blue-600'
@@ -1502,9 +1502,9 @@ export default function StatsScreen() {
               </p>
             </div>
             <div className="bg-white/70 rounded-lg p-3 text-center">
-              <p className="text-xs text-gray-600 mb-1">Accuracy</p>
+              <p className="text-sm text-gray-600 mb-1">Accuracy</p>
               <p className="text-2xl font-bold text-violet-600">{casingStats.accuracy}%</p>
-              <p className="text-xs text-gray-500">±5 min</p>
+              <p className="text-sm text-gray-500">±5 min</p>
             </div>
           </div>
 
@@ -1512,15 +1512,15 @@ export default function StatsScreen() {
             <div className="grid grid-cols-3 gap-2 text-center text-sm">
               <div>
                 <p className="text-green-600 font-bold text-lg">{casingStats.earlyCount}</p>
-                <p className="text-xs text-gray-600">Left Early</p>
+                <p className="text-sm text-gray-600">Left Early</p>
               </div>
               <div>
                 <p className="text-blue-600 font-bold text-lg">{casingStats.onTimeCount}</p>
-                <p className="text-xs text-gray-600">On Time</p>
+                <p className="text-sm text-gray-600">On Time</p>
               </div>
               <div>
                 <p className="text-red-600 font-bold text-lg">{casingStats.lateCount}</p>
-                <p className="text-xs text-gray-600">Left Late</p>
+                <p className="text-sm text-gray-600">Left Late</p>
               </div>
             </div>
           </div>
@@ -1530,7 +1530,7 @@ export default function StatsScreen() {
               <h4 className="text-sm font-semibold text-gray-700 mb-2">Recent Days</h4>
               <div className="space-y-2">
                 {casingStats.recentDays.map((day, index) => (
-                  <div key={index} className="bg-white/70 rounded p-2 text-xs">
+                  <div key={index} className="bg-white/70 rounded p-2 text-sm">
                     <div className="flex justify-between items-center gap-2">
                       <span className="font-medium text-gray-700">
                         {format(parseLocalDate(day.date), 'MMM d')}
@@ -1543,7 +1543,7 @@ export default function StatsScreen() {
                           {day.variance > 0 ? '+' : ''}{day.variance}m
                         </span>
                         <button
-                          className="text-[11px] font-semibold text-blue-700 underline"
+                          className="text-xs font-semibold text-blue-700 underline"
                           onClick={async () => {
                             let record = (history || []).find((h) => h.date === day.date) || null;
                             if (!record) {
@@ -1613,7 +1613,7 @@ export default function StatsScreen() {
             <p className={`text-3xl font-bold ${performanceMetrics.improving ? 'text-green-600' : 'text-orange-600'}`}>
               {performanceMetrics.improving ? '-' : '+'}{Math.abs(Math.round(performanceMetrics.improvement))} min
             </p>
-            <p className="text-xs text-gray-600 mt-1">
+            <p className="text-sm text-gray-600 mt-1">
               {performanceMetrics.improving ? 'Faster' : 'Slower'} by {Math.abs(performanceMetrics.improvementPercent)}%
             </p>
           </div>
@@ -1635,7 +1635,7 @@ export default function StatsScreen() {
                 <p className="text-sm text-gray-600">
                   {format(parseLocalDate(stats.bestDay.date), 'EEEE, MMM d')}
                 </p>
-                <p className="text-xs text-gray-500 mt-1">
+                <p className="text-sm text-gray-500 mt-1">
                   {stats.bestDay.dps} DPS • {stats.bestDay.flats} flats • {stats.bestDay.parcels} parcels
                 </p>
               </div>
@@ -1643,7 +1643,7 @@ export default function StatsScreen() {
                 <p className="text-2xl font-bold text-amber-600">
                   {formatMinutesAsTime(stats.bestDay.streetTime || stats.bestDay.street_time || 0)}
                 </p>
-                <p className="text-xs text-gray-600">street time</p>
+                <p className="text-sm text-gray-600">street time</p>
               </div>
             </div>
           </div>
@@ -1704,21 +1704,21 @@ export default function StatsScreen() {
         </h3>
         <div className="grid grid-cols-2 gap-4">
           <div className="bg-gray-50 rounded-lg p-3">
-            <p className="text-xs text-gray-600 mb-1">Total Days Tracked</p>
+            <p className="text-sm text-gray-600 mb-1">Total Days Tracked</p>
             <p className="text-2xl font-bold text-gray-900">{stats.totalDays}</p>
           </div>
           <div className="bg-gray-50 rounded-lg p-3">
-            <p className="text-xs text-gray-600 mb-1">Last 30 Days</p>
+            <p className="text-sm text-gray-600 mb-1">Last 30 Days</p>
             <p className="text-2xl font-bold text-gray-900">{stats.last30Days}</p>
           </div>
           <div className="bg-gray-50 rounded-lg p-3">
-            <p className="text-xs text-gray-600 mb-1">Avg Overtime</p>
+            <p className="text-sm text-gray-600 mb-1">Avg Overtime</p>
             <p className={`text-xl font-bold ${stats.avgOvertime > 0 ? 'text-red-600' : 'text-green-600'}`}>
               {stats.avgOvertime > 0 ? `+${formatMinutesAsTime(stats.avgOvertime)}` : 'None'}
             </p>
           </div>
           <div className="bg-gray-50 rounded-lg p-3">
-            <p className="text-xs text-gray-600 mb-1">Total Overtime</p>
+            <p className="text-sm text-gray-600 mb-1">Total Overtime</p>
             <p className={`text-xl font-bold ${stats.totalOvertime > 0 ? 'text-red-600' : 'text-green-600'}`}>
               {stats.totalOvertime > 0 ? `+${formatMinutesAsTime(stats.totalOvertime)}` : 'None'}
             </p>
@@ -1732,7 +1732,7 @@ export default function StatsScreen() {
             <AlertTriangle className="w-5 h-5 text-amber-700" />
             Data Quality
           </h3>
-          <p className="text-xs text-amber-800 mb-3">
+          <p className="text-sm text-amber-800 mb-3">
             These days have unusual time values and can hurt prediction accuracy.
           </p>
           <div className="space-y-2">
@@ -1748,13 +1748,13 @@ export default function StatsScreen() {
                 <div key={String(d.date || Math.random())} className="bg-white/70 rounded-lg p-3 border border-amber-200">
                   <div className="flex items-center justify-between gap-3">
                     <div className="text-sm font-semibold text-gray-800">{label}</div>
-                    <div className="text-xs text-amber-800">{d.flags.join(' • ')}</div>
+                    <div className="text-sm text-amber-800">{d.flags.join(' • ')}</div>
                   </div>
                 </div>
               );
             })}
           </div>
-          <p className="text-[11px] text-amber-700 mt-3">
+          <p className="text-xs text-amber-700 mt-3">
             Tip: If one of these was a bad/partial day, delete it so it doesn’t poison your averages.
           </p>
         </Card>
@@ -1767,15 +1767,15 @@ export default function StatsScreen() {
         </h3>
         <div className="grid grid-cols-3 gap-3">
           <div className="bg-gray-50 rounded-lg p-3 text-center">
-            <p className="text-xs text-gray-600 mb-1">DPS</p>
+            <p className="text-sm text-gray-600 mb-1">DPS</p>
             <p className="text-xl font-bold text-gray-900">{stats.avgDPS}</p>
           </div>
           <div className="bg-gray-50 rounded-lg p-3 text-center">
-            <p className="text-xs text-gray-600 mb-1">Flats</p>
+            <p className="text-sm text-gray-600 mb-1">Flats</p>
             <p className="text-xl font-bold text-gray-900">{stats.avgFlats.toFixed(1)}</p>
           </div>
           <div className="bg-gray-50 rounded-lg p-3 text-center">
-            <p className="text-xs text-gray-600 mb-1">Parcels</p>
+            <p className="text-sm text-gray-600 mb-1">Parcels</p>
             <p className="text-xl font-bold text-gray-900">{stats.avgParcels}</p>
           </div>
         </div>
@@ -1793,7 +1793,7 @@ export default function StatsScreen() {
                 <div className="flex justify-between items-start">
                   <div className="flex-1">
                     <p className="text-sm font-semibold text-gray-700 mb-1">DPS</p>
-                    <p className="text-xs text-gray-600">
+                    <p className="text-sm text-gray-600">
                       {formatRecordDate(recordDays.dps.date)}
                     </p>
                   </div>
@@ -1808,7 +1808,7 @@ export default function StatsScreen() {
                 <div className="flex justify-between items-start">
                   <div className="flex-1">
                     <p className="text-sm font-semibold text-gray-700 mb-1">Letters</p>
-                    <p className="text-xs text-gray-600">
+                    <p className="text-sm text-gray-600">
                       {formatRecordDate(recordDays.letters.date)}
                     </p>
                   </div>
@@ -1823,7 +1823,7 @@ export default function StatsScreen() {
                 <div className="flex justify-between items-start">
                   <div className="flex-1">
                     <p className="text-sm font-semibold text-gray-700 mb-1">Flats</p>
-                    <p className="text-xs text-gray-600">
+                    <p className="text-sm text-gray-600">
                       {formatRecordDate(recordDays.flats.date)}
                     </p>
                   </div>
@@ -1838,7 +1838,7 @@ export default function StatsScreen() {
                 <div className="flex justify-between items-start">
                   <div className="flex-1">
                     <p className="text-sm font-semibold text-gray-700 mb-1">Parcels</p>
-                    <p className="text-xs text-gray-600">
+                    <p className="text-sm text-gray-600">
                       {formatRecordDate(recordDays.parcels.date)}
                     </p>
                   </div>
@@ -1853,7 +1853,7 @@ export default function StatsScreen() {
                 <div className="flex justify-between items-start">
                   <div className="flex-1">
                     <p className="text-sm font-semibold text-gray-700 mb-1">SPRs</p>
-                    <p className="text-xs text-gray-600">
+                    <p className="text-sm text-gray-600">
                       {formatRecordDate(recordDays.spurs.date)}
                     </p>
                   </div>
@@ -1869,19 +1869,21 @@ export default function StatsScreen() {
 
       {fixDayOpen && fixDayRecord && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto">
-            <div className="p-6">
+          <div className="bg-white rounded-lg max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="p-6 pb-0 shrink-0">
               <h2 className="text-xl font-bold text-gray-900 mb-1">Fix This Day</h2>
-              <p className="text-sm text-gray-600 mb-4">
+              <p className="text-sm text-gray-600">
                 {format(parseLocalDate(fixDayRecord.date), 'EEEE, MMMM d, yyyy')}
               </p>
+            </div>
 
+            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-6">
               <div className="space-y-3">
                 {/* T-6 / multi-route recovery: move this day to another route */}
                 {Object.keys(routes || {}).length > 1 ? (
                   <div className="p-3 border border-gray-200 rounded-lg bg-gray-50">
                     <p className="font-semibold text-gray-900 text-sm">Route for this day</p>
-                    <p className="text-xs text-gray-600 mb-2">If this day saved under the wrong route, move it here.</p>
+                    <p className="text-sm text-gray-600 mb-2">If this day saved under the wrong route, move it here.</p>
                     <select
                       value={fixDayMoveRouteId || ''}
                       onChange={(e) => setFixDayMoveRouteId(e.target.value)}
@@ -1948,7 +1950,7 @@ export default function StatsScreen() {
                   />
                   <div>
                     <p className="font-semibold text-gray-900">Exclude from averages</p>
-                    <p className="text-xs text-gray-600">Use for bad data days so predictions stay clean.</p>
+                    <p className="text-sm text-gray-600">Use for bad data days so predictions stay clean.</p>
                   </div>
                 </label>
 
@@ -1983,7 +1985,7 @@ export default function StatsScreen() {
                   />
                   <div className="flex-1">
                     <p className="font-semibold text-gray-900">Assistance / gave away part of route</p>
-                    <p className="text-xs text-gray-600">If yes, enter minutes.</p>
+                    <p className="text-sm text-gray-600">If yes, enter minutes.</p>
                   </div>
                 </label>
 
@@ -2006,20 +2008,21 @@ export default function StatsScreen() {
                   />
                 </div>
               </div>
+            </div>
 
-              <div className="flex gap-3 pt-5">
-                <Button
-                  variant="secondary"
-                  className="flex-1"
-                  disabled={fixDaySaving}
-                  onClick={() => {
-                    setFixDayOpen(false);
-                    setFixDayRecord(null);
-                  }}
-                >
-                  Cancel
-                </Button>
-                <Button
+            <div className="flex gap-3 px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-gray-200 bg-white shrink-0">
+              <Button
+                variant="secondary"
+                className="flex-1"
+                disabled={fixDaySaving}
+                onClick={() => {
+                  setFixDayOpen(false);
+                  setFixDayRecord(null);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
                   className="flex-1"
                   disabled={fixDaySaving}
                   onClick={async () => {
@@ -2076,7 +2079,6 @@ export default function StatsScreen() {
                 >
                   {fixDaySaving ? 'Saving…' : 'Save'}
                 </Button>
-              </div>
             </div>
           </div>
         </div>

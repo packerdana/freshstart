@@ -168,8 +168,8 @@ export default function EndOfTourPredictionCard({ prediction, routeStartTime, ro
         className={`
           border-2 transition-all
           ${shouldWarn 
-            ? 'border-amber-300 bg-gradient-to-r from-amber-50 to-yellow-50' 
-            : 'border-blue-300 bg-gradient-to-r from-blue-50 to-cyan-50'
+            ? 'border-amber-500 bg-white shadow-md' 
+            : 'border-blue-600 bg-white shadow-md'
           }
         `}
       >
@@ -197,7 +197,7 @@ export default function EndOfTourPredictionCard({ prediction, routeStartTime, ro
           </div>
           
           <button
-            className="p-2 hover:bg-white/50 rounded-lg transition-colors"
+            className="p-2 hover:bg-gray-100 rounded-lg transition-colors"
             onClick={(e) => {
               e.stopPropagation();
               setIsCollapsed(!isCollapsed);
@@ -323,7 +323,7 @@ export default function EndOfTourPredictionCard({ prediction, routeStartTime, ro
             {/* Show range only if breaks remain. Once all breaks used, show single prediction. */}
             {!(lunchTaken && break1Taken && break2Taken) ? (
               <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className="bg-white/60 rounded p-2">
+                <div className="bg-gray-50 border border-gray-200 rounded p-2">
                   <div className="text-gray-600 font-semibold">Earliest</div>
                   <div className="text-lg font-bold text-blue-600">
                     {formatClock(predictions.earliest)}
@@ -331,7 +331,7 @@ export default function EndOfTourPredictionCard({ prediction, routeStartTime, ro
                   <div className="text-gray-600 text-xs mt-1">All breaks during route</div>
                 </div>
                 
-                <div className="bg-white/60 rounded p-2">
+                <div className="bg-gray-50 border border-gray-200 rounded p-2">
                   <div className="text-gray-600 font-semibold">Latest</div>
                   <div className="text-lg font-bold text-blue-600">
                     {formatClock(predictions.latest)}
@@ -342,7 +342,7 @@ export default function EndOfTourPredictionCard({ prediction, routeStartTime, ro
                 </div>
               </div>
             ) : (
-              <div className="bg-white/60 rounded p-2 text-xs">
+              <div className="bg-gray-50 border border-gray-200 rounded p-2 text-xs">
                 <div className="text-gray-600 font-semibold">All breaks taken</div>
                 <div className="text-lg font-bold text-green-600 mt-1">
                   {formatClock(predictions.earliest)}

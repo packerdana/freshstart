@@ -1348,7 +1348,7 @@ export default function TodayScreen() {
       </div>
 
       {prediction?.clockOutTime && !routeStarted && (
-        <Card className="bg-gradient-to-br from-emerald-50 to-green-50 border-2 border-emerald-200 shadow-sm">
+        <Card className="border-2 border-blue-600 shadow-md">
           <div className="flex items-start justify-between gap-3 mb-2">
             <div>
               <h3 className="text-lg font-bold text-gray-900">Go-around Estimate</h3>
@@ -1365,7 +1365,7 @@ export default function TodayScreen() {
               <div className="mt-2">
                 <Button
                   variant="secondary"
-                  className="w-full bg-white/60 border-amber-300 text-amber-900 hover:bg-white"
+                  className="w-full bg-white border-amber-300 text-amber-900 hover:bg-amber-100"
                   onClick={() => setExpectedTimeSanityEnabled(false)}
                 >
                   Reset to route default
@@ -1375,7 +1375,7 @@ export default function TodayScreen() {
           )}
 
           {/* Confidence meter + expectation setting */}
-          <div className="bg-white/70 rounded-lg p-4 mb-3 border border-emerald-100">
+          <div className="bg-gray-50 rounded-lg p-4 mb-3 border border-gray-200">
             <div className="flex items-center justify-between gap-3 mb-2">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Confidence</p>
@@ -1404,7 +1404,7 @@ export default function TodayScreen() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div className="bg-white/70 rounded-lg p-4 border border-emerald-100">
+            <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
               <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Projected return</p>
               <p className="text-4xl font-extrabold text-gray-900 tracking-tight tabular-nums mt-1">
                 {clockOutSanity?.time ? clockOutSanity.time.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '—'}
@@ -1415,7 +1415,7 @@ export default function TodayScreen() {
               <p className="text-xs text-gray-500 mt-1">Updates as you complete waypoints.</p>
             </div>
 
-            <div className="bg-white/70 rounded-lg p-4 border border-emerald-100">
+            <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
               <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">What’s driving it</p>
               <ul className="text-xs text-gray-800 mt-2 space-y-1">
                 {(drivers.length ? drivers : ['Using your recent history + today’s inputs.']).slice(0, 4).map((d, i) => (
@@ -1742,7 +1742,7 @@ export default function TodayScreen() {
       )}
 
       {streetTimeSession && !streetTimeSession.end_time && (
-        <Card className="bg-gradient-to-br from-blue-50 to-cyan-50 border-2 border-blue-300 shadow-sm">
+        <Card>
           <div className="flex items-center gap-3 mb-4">
             <div className="w-12 h-12 bg-blue-600 rounded-full flex items-center justify-center animate-pulse">
               <Navigation className="w-6 h-6 text-white" />
@@ -1757,7 +1757,7 @@ export default function TodayScreen() {
             </div>
           </div>
 
-          <div className="bg-white/70 rounded-lg p-6 mb-4">
+          <div className="bg-gray-50 rounded-lg p-6 mb-4 border border-gray-200">
             <div className="text-center">
               <div className="text-5xl font-bold text-blue-600 mb-2 font-mono tabular-nums tracking-tight">
                 {streetTimeService.formatDuration(streetTime)}
@@ -1775,7 +1775,7 @@ export default function TodayScreen() {
       )}
 
       {offRouteSession && (
-        <Card className="bg-gradient-to-br from-orange-50 to-yellow-50 border-2 border-orange-300 shadow-sm">
+        <Card>
           <div className="flex items-center gap-3 mb-4">
             <div className="w-12 h-12 bg-orange-600 rounded-full flex items-center justify-center animate-pulse">
               {offRouteSession.code === '732' ? '📬' : '📦'}
@@ -1790,7 +1790,7 @@ export default function TodayScreen() {
             </div>
           </div>
 
-          <div className="bg-white/70 rounded-lg p-6 mb-4">
+          <div className="bg-gray-50 rounded-lg p-6 mb-4 border border-gray-200">
             <div className="text-center">
               <div className="text-5xl font-bold text-orange-600 mb-2 font-mono tabular-nums tracking-tight">
                 {offRouteService.formatDuration(offRouteTime)}
@@ -1837,7 +1837,7 @@ export default function TodayScreen() {
       )}
 
       {pmOfficeSession && (
-        <Card className="bg-gradient-to-br from-green-50 to-emerald-50 border-2 border-green-300 shadow-sm">
+        <Card>
           <div className="flex items-center gap-3 mb-4">
             <div className={`w-12 h-12 bg-green-600 rounded-full flex items-center justify-center ${!pmOfficeSession.is_paused && 'animate-pulse'}`}>
               <Clock className="w-6 h-6 text-white" />
@@ -1852,7 +1852,7 @@ export default function TodayScreen() {
             </div>
           </div>
 
-          <div className="bg-white/70 rounded-lg p-6 mb-4">
+          <div className="bg-gray-50 rounded-lg p-6 mb-4 border border-gray-200">
             <div className="text-center">
               <div className="text-5xl font-bold text-green-600 mb-2 font-mono tabular-nums tracking-tight">
                 {formatPmOfficeTime(pmOfficeTime)}
@@ -2150,7 +2150,7 @@ export default function TodayScreen() {
 
       {showPmOfficePrompt && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl max-w-lg w-full overflow-hidden">
+          <div className="bg-white rounded-lg max-w-lg w-full overflow-hidden">
             <div className="p-6">
               <h2 className="text-xl font-bold text-gray-900 mb-2">PM Office (744) missing</h2>
               <p className="text-sm text-gray-600 mb-4">
@@ -2198,7 +2198,7 @@ export default function TodayScreen() {
 
       {showAssistancePrompt && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl max-w-lg w-full overflow-hidden">
+          <div className="bg-white rounded-lg max-w-lg w-full overflow-hidden">
             <div className="p-6">
               <h2 className="text-xl font-bold text-gray-900 mb-2">Assistance detected</h2>
               <p className="text-sm text-gray-600 mb-4">
