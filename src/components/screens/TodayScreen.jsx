@@ -17,6 +17,7 @@ import useRouteStore from '../../stores/routeStore';
 import { upsertTodayVolumes } from '../../services/todayVolumesService';
 import { getTodayRouteHistory } from '../../services/routeHistoryService';
 import useBreakStore from '../../stores/breakStore';
+import useAuthStore from '../../stores/authStore';
 import { addMinutes } from '../../utils/time';
 import { calculateFullDayPrediction } from '../../services/predictionService';
 import { saveRouteHistory, getWeekTotalMinutes } from '../../services/routeHistoryService';
@@ -43,6 +44,10 @@ export default function TodayScreen() {
   const [showPmOfficePrompt, setShowPmOfficePrompt] = useState(false);
   const [pmOfficeManualMinutes, setPmOfficeManualMinutes] = useState('');
   const pmOfficeManualMinutesRef = useRef(null);
+  // Loading history (for the history-based expected load) is loaded by
+  // BreaksScreen on mount; if Today is the first screen of the day, the
+  // prediction below requests it once per mount instead.
+  const loadHistoryRequestedRef = useRef(false);
 
   const [showAssistancePrompt, setShowAssistancePrompt] = useState(false);
   const [assistanceMinutesInput, setAssistanceMinutesInput] = useState('');
@@ -358,6 +363,34 @@ export default function TodayScreen() {
         allBreaksDone: !breakState.lunchActive && !breakState.breakActive && (breakState.todaysBreaks || []).length > 0,
         loadTruckTime: breakState.loadTruckTime || 0,  // FIXED: Pass actual measured load truck time (in seconds)
       };
+
+      // History-based expected load for today's package count (the
+      // December load pool rule lives in smart-load-monitor, reached
+      // through breakStore.getExpectedLoadTimeInfo). The prediction
+      // uses it for the projected depart time until an actual load is
+      // recorded. Only a value backed by real loading history is
+      // passed (info.pool is set); the store's no-history fallback is
+      // not used here — predictionService keeps its own formula for
+      // that case.
+      const packageCount = (todayMail.parcels || 0) + (todayMail.sprs || 0);
+      if (packageCount > 0 && !(breakStatus.loadTruckTime > 0)) {
+        try {
+          if (!loadHistoryRequestedRef.current) {
+            const userId = useAuthStore.getState().user?.id;
+            if (userId) {
+              loadHistoryRequestedRef.current = true;
+              await breakState.loadSmartLoadHistory(userId);
+            }
+          }
+          const loadInfo = await breakState.getExpectedLoadTimeInfo(packageCount);
+          if (loadInfo && loadInfo.pool && loadInfo.seconds > 0) {
+            breakStatus.estimatedLoadMinutes = Math.round(loadInfo.seconds / 60);
+            breakStatus.estimatedLoadPool = loadInfo.pool;
+          }
+        } catch (e) {
+          console.warn('[TodayScreen] Expected-load estimate unavailable:', e);
+        }
+      }
 
       try {
         const pauseMinutes = Math.round((waypointPausedSeconds || 0) / 60);
@@ -1425,6 +1458,20 @@ export default function TodayScreen() {
             </div>
           </div>
 
+          {prediction?.projectedDepartTime && (
+            <div className="bg-gray-50 rounded-lg p-4 mt-3 border border-gray-200">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+                Projected depart (with Load{prediction.loadTruckTimeSource === 'estimate' ? ' est.' : ''})
+              </p>
+              <p className="text-2xl font-extrabold text-gray-900 tracking-tight tabular-nums mt-1">
+                {new Date(prediction.projectedDepartTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+              </p>
+              <p className="text-xs text-gray-500 mt-1">
+                Your last move to the street: office work, load the truck, then out. Load time counts in street time.
+              </p>
+            </div>
+          )}
+
           <p className="text-[11px] text-gray-500 mt-3">
             Built by carriers for carriers. Personal planning tool—follow local instructions.
           </p>
@@ -1963,6 +2010,11 @@ export default function TodayScreen() {
                         Projected depart (with Load): {addMinutes(new Date(prediction.leaveOfficeTime), preRouteLoadingMinutes).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
                       </p>
                     )}
+                    {prediction?.leaveOfficeTime && (preRouteLoadingMinutes || 0) <= 0 && prediction?.projectedDepartTime && (
+                      <p className="text-xs text-gray-500 mt-1">
+                        Projected depart (with Load{prediction.loadTruckTimeSource === 'estimate' ? ' est.' : ''}): {new Date(prediction.projectedDepartTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <p className="text-xs text-gray-500">Actual 721 Start</p>
@@ -1987,7 +2039,9 @@ export default function TodayScreen() {
                       {prediction?.leaveOfficeTime
                         ? (() => {
                             const base = new Date(prediction.leaveOfficeTime);
-                            const projected = (preRouteLoadingMinutes || 0) > 0 ? addMinutes(base, preRouteLoadingMinutes) : base;
+                            const projected = (preRouteLoadingMinutes || 0) > 0
+                              ? addMinutes(base, preRouteLoadingMinutes)
+                              : (prediction.projectedDepartTime ? new Date(prediction.projectedDepartTime) : base);
                             return `${Math.round((new Date(streetTimeSession.start_time) - projected) / 60000)} min`;
                           })()
                         : '—'}

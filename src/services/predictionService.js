@@ -319,13 +319,25 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
 
   // FIXED (Feb 25, 2026): Use actual measured load truck time from timer if available
   // Otherwise, fall back to formula estimate
+  // Dec 14, 2026: between actual and formula, prefer the history-based
+  // estimate when the caller supplies one (breakStatus.estimatedLoadMinutes,
+  // from smart-load-monitor's load pool — December loads draw on December
+  // loading history only). loadTruckTimeSource tells the UI whether the
+  // load number it shows is the recorded load or an estimate.
   let loadTruckTime;
+  let loadTruckTimeSource;
   if (breakStatus && breakStatus.loadTruckTime > 0) {
     // Convert seconds to minutes
     loadTruckTime = Math.round(breakStatus.loadTruckTime / 60);
+    loadTruckTimeSource = 'actual';
+  } else if (breakStatus && breakStatus.estimatedLoadMinutes > 0) {
+    // History-based estimate for today's package count
+    loadTruckTime = Math.round(breakStatus.estimatedLoadMinutes);
+    loadTruckTimeSource = 'estimate';
   } else {
     // Formula fallback: estimate based on package count
     loadTruckTime = ((todayMail.parcels || 0) + (todayMail.sprs || 0)) * USPS_STANDARDS.LOAD_TRUCK_TIME;
+    loadTruckTimeSource = 'estimate';
   }
 
   const breakdown = {
@@ -360,6 +372,18 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
 
   const startTime = parseTime(routeConfig.startTime);
   const leaveOfficeTime = addMinutes(startTime, totalOfficeTime);
+
+  // Projected depart (Dana, Dec 14, 2026): leaveOfficeTime is when the
+  // office work is done, but Dana's actual last move to the street comes
+  // after the load block — he moves to 721, loads the truck, comes back
+  // to finish office work, then leaves for good. So the realistic
+  // "when do I pull out" time is leave + load, using the same load
+  // minutes as loadTruckTime above (actual once recorded, otherwise the
+  // estimate). Deliberately NOT folded into clockOutTime below:
+  // historical street time already includes load minutes, so adding it
+  // there too would double-count. Waypoint predictions keep using
+  // leaveOfficeTime, unchanged.
+  const projectedDepartTime = addMinutes(leaveOfficeTime, loadTruckTime);
   
   // Clock out = leave + street time (load truck is DURING street time, not added separately)
   let clockOutTime = addMinutes(leaveOfficeTime, totalStreetTime);
@@ -445,6 +469,8 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
     officeTime: totalOfficeTime,
     streetTime: totalStreetTime,
     loadTruckTime: loadTruckTime,
+    loadTruckTimeSource: loadTruckTimeSource,
+    projectedDepartTime: projectedDepartTime,
     leaveOfficeTime,
     clockOutTime,
     overtime,
