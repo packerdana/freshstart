@@ -1716,7 +1716,7 @@ export default function TodayScreen() {
       )}
 
       {showBannerNudge && prediction && prediction.clockOutTime && (
-        <Card className="bg-yellow-50 border-2 border-yellow-400 shadow-sm">
+        <Card>
           <div className="flex items-center gap-3 mb-3">
             <span className="text-3xl">⚠️</span>
             <div className="flex-1">
@@ -2149,7 +2149,7 @@ export default function TodayScreen() {
       </Card>
 
       {showPmOfficePrompt && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
           <div className="bg-white rounded-lg max-w-lg w-full overflow-hidden">
             <div className="p-6">
               <h2 className="text-xl font-bold text-gray-900 mb-2">PM Office (744) missing</h2>
@@ -2197,7 +2197,7 @@ export default function TodayScreen() {
       )}
 
       {showAssistancePrompt && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
           <div className="bg-white rounded-lg max-w-lg w-full overflow-hidden">
             <div className="p-6">
               <h2 className="text-xl font-bold text-gray-900 mb-2">Assistance detected</h2>

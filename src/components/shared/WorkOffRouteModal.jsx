@@ -232,7 +232,7 @@ export default function WorkOffRouteModal({ onClose, onSessionChange }) {
 
   if (stage === 'select') {
     return (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60] p-4">
         <div className="bg-white rounded-lg max-w-md w-full p-6">
           <h2 className="text-xl font-bold text-gray-900 mb-4">Work Off Route</h2>
           <p className="text-sm text-gray-600 mb-2">Select activity:</p>
@@ -273,7 +273,7 @@ export default function WorkOffRouteModal({ onClose, onSessionChange }) {
     const durations = [15, 20, 25, 30, 45];
 
     return (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60] p-4">
         <div className="bg-white rounded-lg max-w-md w-full p-6">
           <h2 className="text-xl font-bold text-gray-900 mb-4">
             {activityType === 'collections' ? 'Collections (732)' : 'Relay Assistance (736)'}
@@ -311,7 +311,7 @@ export default function WorkOffRouteModal({ onClose, onSessionChange }) {
 
   if (stage === 'custom-duration') {
     return (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60] p-4">
         <div className="bg-white rounded-lg max-w-md w-full p-6">
           <h2 className="text-xl font-bold text-gray-900 mb-4">Custom Duration</h2>
           <p className="text-sm text-gray-600 mb-4">Expected minutes:</p>
@@ -342,7 +342,7 @@ export default function WorkOffRouteModal({ onClose, onSessionChange }) {
 
   if (stage === 'additional-info') {
     return (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60] p-4">
         <div className="bg-white rounded-lg max-w-md w-full p-6">
           <h2 className="text-xl font-bold text-gray-900 mb-4">
             {activityType === 'collections' ? 'Collections (732)' : 'Relay Assistance (736)'}
@@ -395,7 +395,7 @@ export default function WorkOffRouteModal({ onClose, onSessionChange }) {
     const code = activityType === 'collections' ? '732' : '736';
     
     return (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60] p-4">
         <div className="bg-white rounded-lg max-w-md w-full p-6">
           {/* ✅ FIXED: Changed close behavior */}
           <button
@@ -465,7 +465,7 @@ export default function WorkOffRouteModal({ onClose, onSessionChange }) {
 
   if (stage === 'prompt-2x') {
     return (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60] p-4">
         <div className="bg-white rounded-lg max-w-md w-full p-6">
           <h2 className="text-xl font-bold text-gray-900 mb-4">
             ⚠️ {activityType === 'collections' ? 'Collections' : 'Relay Assistance'} Running Long
@@ -499,7 +499,7 @@ export default function WorkOffRouteModal({ onClose, onSessionChange }) {
 
   if (stage === 'auto-ended') {
     return (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60] p-4">
         <div className="bg-white rounded-lg max-w-md w-full p-6">
           <h2 className="text-xl font-bold text-gray-900 mb-4">
             🛑 {activityType === 'collections' ? 'Collections' : 'Relay Assistance'} Auto-Ended
@@ -535,7 +535,7 @@ export default function WorkOffRouteModal({ onClose, onSessionChange }) {
     const code = completedSummary?.code || (activityType === 'collections' ? '732' : '736');
 
     return (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60] p-4">
         <div className="bg-white rounded-lg max-w-md w-full p-6">
           <h2 className="text-xl font-bold text-gray-900 mb-4">
             {activityType === 'collections' ? 'Collections' : 'Relay Assistance'} Complete

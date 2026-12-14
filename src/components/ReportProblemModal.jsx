@@ -67,7 +67,7 @@ export default function ReportProblemModal({ onClose }) {
 
   if (sentId) {
     return (
-      <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+      <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[60] p-4">
         <div className="bg-white rounded-lg shadow-xl p-6 max-w-md w-full max-h-[90vh] overflow-y-auto">
           <h2 className="text-lg font-semibold mb-3">Thank you</h2>
           <p className="text-sm text-gray-600 mb-4">
@@ -87,7 +87,7 @@ export default function ReportProblemModal({ onClose }) {
   }
 
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-[60] p-4">
       <div className="bg-white rounded-lg shadow-xl p-6 max-w-lg w-full max-h-[90vh] overflow-y-auto">
         <h2 className="text-lg font-semibold mb-3">Report a problem</h2>
         <p className="text-xs text-gray-500 mb-4">
