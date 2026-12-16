@@ -93,6 +93,96 @@ export default function PredictionExplanation({ prediction, todayInputs }) {
     );
   }
 
+  // ── Branch E — per-route model (TEST BUILD) ─────────────────────────────
+
+  if (method === 'per-route-model') {
+    const lines = p.modelBreakdown || [];
+    const split = p.modelSplitDetail || [];
+    const pool = p.poolInfo || {};
+    const fmtSigned = (mins) => {
+      if (mins == null) return '—';
+      const sign = mins > 0 ? '+' : mins < 0 ? '−' : '';
+      return `${sign}${fmtMins(Math.abs(mins))}`;
+    };
+
+    return (
+      <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50 p-4 text-xs text-gray-800 space-y-3">
+        <div className="flex items-center gap-2">
+          <span className="text-lg">📬</span>
+          <span className="font-semibold text-sm text-gray-900">How today's estimate was calculated</span>
+          <span className="ml-auto rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">TEST MODEL</span>
+        </div>
+
+        <div className="flex items-start gap-2">
+          <span>📐</span>
+          <span>
+            Fitted from <span className="font-medium">{matchesUsed} of this route's own days</span> —
+            this route's own DPS, parcel/SPR, boxholder, and day-type weights,
+            not a one-size-fits-all formula. Days with assistance are left out.
+          </span>
+        </div>
+
+        <div className="rounded-lg border border-indigo-200 overflow-hidden">
+          <table className="w-full text-xs">
+            <tbody>
+              {lines.map((l, i) => (
+                <tr key={l.key} className={i % 2 === 0 ? 'bg-white' : 'bg-indigo-50'}>
+                  <td className="px-2 py-1.5 text-gray-700">{l.label}</td>
+                  <td className="px-2 py-1.5 text-right font-medium text-gray-800">
+                    {l.key === 'base' ? fmtMins(l.minutes) : fmtSigned(l.minutes)}
+                  </td>
+                </tr>
+              ))}
+              <tr className="bg-indigo-100 font-semibold">
+                <td className="px-2 py-1.5 text-indigo-900">Estimated street time</td>
+                <td className="px-2 py-1.5 text-right text-indigo-900">{fmtMins(p.streetTime)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        {split.length > 0 && (
+          <div className="text-gray-600 leading-snug">
+            Pieces detail (combined term above is what counts — the parcel/SPR
+            split comes from one scan count and is unstable):{' '}
+            {split.map((l) => `${l.label.trim()}: ${fmtSigned(l.minutes)}`).join(' · ')}
+          </div>
+        )}
+
+        {(pool.usingDecember || pool.decemberFallback) && (
+          <div className="flex items-start gap-2 text-indigo-800">
+            <span>🗓️</span>
+            <span>
+              {pool.usingDecember ? (
+                <>
+                  December estimate: based on all {pool.decemberDays} of this
+                  route's own December days. Other months and other routes
+                  are not counted.
+                </>
+              ) : (
+                <>
+                  December estimate: this route has {pool.decemberDays} of the{' '}
+                  {pool.minDecemberDays} December days needed, so for now the
+                  estimate still comes from previous months ({pool.daysUsed}{' '}
+                  days). Once it reaches {pool.minDecemberDays} December days,
+                  the estimate switches to December days only.
+                </>
+              )}
+            </span>
+          </div>
+        )}
+
+        <div className="flex items-center gap-2 pt-1 border-t border-indigo-100">
+          <span>{badge}</span>
+          <span>
+            Prediction confidence:{' '}
+            <span className="font-medium">{confidence}</span>
+          </span>
+        </div>
+      </div>
+    );
+  }
+
   // ── Branch C — simple average (not enough same-type days yet) ────────────
 
   if (method === 'simple') {

@@ -63,10 +63,10 @@ export default function HowAmIDoingSection({ prediction, startTime = '07:30' }) 
   return (
     <Card className={`border-2 ${
       isOvertime
-        ? 'bg-gradient-to-br from-red-50 to-orange-50 border-red-300'
+        ? 'border-red-300'
         : isUndertime
-        ? 'bg-gradient-to-br from-blue-50 to-cyan-50 border-blue-300'
-        : 'bg-gradient-to-br from-green-50 to-emerald-50 border-green-300'
+        ? 'border-blue-300'
+        : 'border-green-300'
     }`}>
       <div className="flex items-center justify-between mb-4">
         <h3 className="text-lg font-bold text-gray-900">📊 Today's Prediction</h3>
@@ -106,7 +106,7 @@ export default function HowAmIDoingSection({ prediction, startTime = '07:30' }) 
 
       {/* Time Breakdown */}
       <div className="space-y-3">
-        <div className="bg-white/70 rounded-lg p-3 border border-gray-300">
+        <div className="bg-gray-50 rounded-lg p-3 border border-gray-300">
           <div className="flex items-center justify-between mb-2">
             <span className="text-sm font-semibold text-gray-700">🏢 Leave Office</span>
             <span className="text-lg font-bold text-blue-600">{leaveTime}</span>
@@ -116,7 +116,7 @@ export default function HowAmIDoingSection({ prediction, startTime = '07:30' }) 
           </div>
         </div>
 
-        <div className="bg-white/70 rounded-lg p-3 border border-gray-300">
+        <div className="bg-gray-50 rounded-lg p-3 border border-gray-300">
           <div className="flex items-center justify-between mb-2">
             <span className="text-sm font-semibold text-gray-700">🚚 Street Time (721)</span>
             <span className="text-lg font-bold text-green-600">{formatMinutesAsTime(prediction.streetTime)}</span>
@@ -126,7 +126,7 @@ export default function HowAmIDoingSection({ prediction, startTime = '07:30' }) 
           </div>
         </div>
 
-        <div className="bg-white/70 rounded-lg p-3 border border-gray-300">
+        <div className="bg-gray-50 rounded-lg p-3 border border-gray-300">
           <div className="flex items-center justify-between">
             <span className="text-sm font-semibold text-gray-700">🕐 End of Tour</span>
             <span className="text-lg font-bold text-purple-600">{endOfTourTime}</span>

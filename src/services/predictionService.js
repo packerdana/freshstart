@@ -1,8 +1,9 @@
 import { TIME_CONSTANTS } from '../utils/constants';
 import { USPS_STANDARDS } from '../utils/uspsConstants';
 import { parseTime, addMinutes, timeDifference } from '../utils/time';
-import { getDayType, canExceedStreetTimeLimit } from '../utils/holidays';
+import { getDayType, canExceedStreetTimeLimit, isDecemberDate } from '../utils/holidays';
 import { findSimilarDays } from './similarDayService';
+import { calculatePerRouteModelPrediction, MIN_DECEMBER_DAYS } from './perRouteModelService';
 import { estimateReturnTime, predictWaypointTimes } from './waypointPredictionService';
 
 function getStreetTime(day) {
@@ -21,12 +22,16 @@ function getStreetTime(day) {
   return 0;
 }
 
-function detectDayType(date = new Date()) {
-  // Use Dana's day-type rules (day-after-holiday, Saturday, Monday, normal)
+function toDateString(date = new Date()) {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
-  return getDayType(`${y}-${m}-${d}`);
+  return `${y}-${m}-${d}`;
+}
+
+function detectDayType(date = new Date()) {
+  // Use Dana's day-type rules (day-after-holiday, Saturday, Monday, normal)
+  return getDayType(toDateString(date));
 }
 
 function isWithinLast30Days(date) {
@@ -156,6 +161,20 @@ function calculateVolumeWeightedPrediction(days, todayMail, dayType, routeConfig
 }
 
 export function calculateSmartPrediction(todayMail, history, routeConfig) {
+  // TEST BUILD (per-route-model-test branch): per-route model first.
+  // The prediction is fitted from THIS route's own clean history (its own
+  // DPS / pieces / boxholder / day-type weights, December pool per the
+  // Dec 13, 2026 rule below). When the route does not have enough clean
+  // history yet, the
+  // model returns null and the original similar-day logic below runs
+  // unchanged.
+  try {
+    const modelPrediction = calculatePerRouteModelPrediction(todayMail, history, toDateString());
+    if (modelPrediction) return modelPrediction;
+  } catch (err) {
+    console.warn('[PREDICTION] Per-route model failed, falling back to similar-day matching:', err);
+  }
+
   const todayDayType = detectDayType();
 
   const validHistory = filterValidHistory(history);
@@ -173,23 +192,39 @@ export function calculateSmartPrediction(todayMail, history, routeConfig) {
     || todayDayType === 'saturday'
     || todayDayType === 'monday';
 
-  const similarDayTypes = historyToUse
+  // Dana's December rule (Dec 13, 2026): a route needs a minimum of
+  // MIN_DECEMBER_DAYS of its own December days before December street
+  // times are used for that route; at or above the minimum, all of its
+  // December days are the pool. Before the minimum, a December
+  // prediction falls back to previous months (non-December days).
+  // December days never leak into rest-of-year predictions. This is the
+  // similar-day fallback path; the per-route model above applies the
+  // same rule when the route has enough clean history for the model.
+  const todayStr = toDateString();
+  const decemberDays = historyToUse.filter(day => isDecemberDate(day.date));
+  const previousMonthsDays = historyToUse.filter(day => !isDecemberDate(day.date));
+  const usingDecember = isDecemberDate(todayStr) && decemberDays.length >= MIN_DECEMBER_DAYS;
+  const predictionSource = usingDecember ? decemberDays : previousMonthsDays;
+
+  const pickSameType = (source) => source
     .filter(day => {
       const dayType = day.dayType || detectDayType(new Date(day.date));
       return dayType === todayDayType;
     })
     .filter(day => isRareDayType ? true : isWithinLast30Days(new Date(day.date)));
 
+  let similarDayTypes = pickSameType(predictionSource);
+
   if (similarDayTypes.length < 2) {
     // Not enough same-type history — fall back to recent days of any type.
     // History is ordered date DESC; slice(0,15) = most recent 15.
     // Bug fix: was slice(-15) which returned the OLDEST 15 entries.
-    const recentDays = historyToUse
+    const recentDays = predictionSource
       .filter(day => isWithinLast30Days(new Date(day.date)))
       .slice(0, 15);
 
     if (recentDays.length < 3) {
-      return calculateSimplePrediction(history);
+      return calculateSimplePrediction(predictionSource);
     }
 
     const weighted = calculateVolumeWeightedPrediction(recentDays, todayMail, todayDayType, routeConfig);

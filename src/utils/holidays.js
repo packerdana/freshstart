@@ -98,6 +98,21 @@ export function getTodayDayType() {
   return getDayType(getLocalDateString());
 }
 
+export function isDecemberDate(dateStr) {
+  // Dana's December rule (Dec 12, 2026): December street time is predicted
+  // from December history only — December is its own pool.
+  if (!dateStr) return false;
+  const date = parseLocalDate(dateStr);
+  return date.getMonth() === 11; // 0-11, December = 11
+}
+
+export function isSameDecemberPool(dateStrA, dateStrB) {
+  // Two dates share a prediction pool when both are in December or both are
+  // outside December. December predictions draw only on December days, and
+  // December days never leak into predictions for the rest of the year.
+  return isDecemberDate(dateStrA) === isDecemberDate(dateStrB);
+}
+
 export function isPeakSeason(dateStr) {
   // Peak season: November - December (holiday shopping season)
   if (!dateStr) return false;

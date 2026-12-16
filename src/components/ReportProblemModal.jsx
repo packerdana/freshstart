@@ -67,16 +67,16 @@ export default function ReportProblemModal({ onClose }) {
 
   if (sentId) {
     return (
-      <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
-        <div className="bg-slate-900 border border-slate-700 rounded-lg p-6 max-w-md w-full">
+      <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+        <div className="bg-white rounded-lg shadow-xl p-6 max-w-md w-full max-h-[90vh] overflow-y-auto">
           <h2 className="text-lg font-semibold mb-3">Thank you</h2>
-          <p className="text-sm text-slate-300 mb-4">
+          <p className="text-sm text-gray-600 mb-4">
             Your report was sent. Reference ID:
             <span className="font-mono text-xs ml-1">{sentId}</span>
           </p>
           <button
             type="button"
-            className="px-3 py-1.5 rounded bg-slate-700 text-sm"
+            className="px-3 py-1.5 rounded bg-gray-100 border border-gray-300 text-sm text-gray-700"
             onClick={onClose}
           >
             Close
@@ -87,21 +87,21 @@ export default function ReportProblemModal({ onClose }) {
   }
 
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50">
-      <div className="bg-slate-900 border border-slate-700 rounded-lg p-6 max-w-lg w-full">
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-lg shadow-xl p-6 max-w-lg w-full max-h-[90vh] overflow-y-auto">
         <h2 className="text-lg font-semibold mb-3">Report a problem</h2>
-        <p className="text-xs text-slate-400 mb-4">
+        <p className="text-xs text-gray-500 mb-4">
           This sends us a bug report with optional app details so we can reproduce and fix it.
           It is not shared with USPS or management.
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-3">
           <div>
-            <label className="block text-xs mb-1">Category</label>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Category</label>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              className="w-full text-sm rounded bg-slate-800 border border-slate-700 px-2 py-1.5"
+              className="w-full text-sm rounded bg-white border border-gray-300 text-gray-900 px-2 py-1.5"
             >
               <option value="prediction">Wrong prediction</option>
               <option value="data-loss">Data disappeared / saved wrong</option>
@@ -112,46 +112,46 @@ export default function ReportProblemModal({ onClose }) {
           </div>
 
           <div>
-            <label className="block text-xs mb-1">What went wrong? *</label>
+            <label className="block text-xs font-medium text-gray-700 mb-1">What went wrong? *</label>
             <textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={4}
-              className="w-full text-sm rounded bg-slate-800 border border-slate-700 px-2 py-1.5"
+              className="w-full text-sm rounded bg-white border border-gray-300 text-gray-900 px-2 py-1.5"
               placeholder="In your own words. What did you expect instead?"
             />
           </div>
 
           <div className="flex gap-2">
             <div className="flex-1">
-              <label className="block text-xs mb-1">Your name (optional)</label>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Your name (optional)</label>
               <input
                 value={testerName}
                 onChange={(e) => setTesterName(e.target.value)}
-                className="w-full text-sm rounded bg-slate-800 border border-slate-700 px-2 py-1.5"
+                className="w-full text-sm rounded bg-white border border-gray-300 text-gray-900 px-2 py-1.5"
               />
             </div>
             <div className="flex-1">
-              <label className="block text-xs mb-1">Email (optional)</label>
+              <label className="block text-xs font-medium text-gray-700 mb-1">Email (optional)</label>
               <input
                 value={testerEmail}
                 onChange={(e) => setTesterEmail(e.target.value)}
-                className="w-full text-sm rounded bg-slate-800 border border-slate-700 px-2 py-1.5"
+                className="w-full text-sm rounded bg-white border border-gray-300 text-gray-900 px-2 py-1.5"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs mb-1">Screenshot (optional)</label>
+            <label className="block text-xs font-medium text-gray-700 mb-1">Screenshot (optional)</label>
             <input
               type="file"
               accept="image/*"
               onChange={(e) => setScreenshotFile(e.target.files?.[0] || null)}
-              className="w-full text-xs text-slate-300"
+              className="w-full text-xs text-gray-600"
             />
           </div>
 
-          <label className="flex items-start gap-2 text-xs text-slate-300">
+          <label className="flex items-start gap-2 text-xs text-gray-600">
             <input
               type="checkbox"
               checked={includeContext}
@@ -164,12 +164,12 @@ export default function ReportProblemModal({ onClose }) {
             </span>
           </label>
 
-          {error && <p className="text-xs text-red-400">{error}</p>}
+          {error && <p className="text-xs text-red-600">{error}</p>}
 
           <div className="flex justify-end gap-2 mt-4">
             <button
               type="button"
-              className="px-3 py-1.5 text-xs rounded border border-slate-700 text-slate-300"
+              className="px-3 py-1.5 text-xs rounded border border-gray-300 text-gray-700"
               onClick={onClose}
               disabled={sending}
             >
@@ -177,7 +177,7 @@ export default function ReportProblemModal({ onClose }) {
             </button>
             <button
               type="submit"
-              className="px-3 py-1.5 text-xs rounded bg-sky-600 text-white disabled:bg-sky-900"
+              className="px-3 py-1.5 text-xs rounded bg-sky-600 text-white disabled:bg-sky-300"
               disabled={sending}
             >
               {sending ? 'Sending…' : 'Send report'}

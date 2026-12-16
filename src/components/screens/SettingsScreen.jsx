@@ -89,7 +89,7 @@ export default function SettingsScreen() {
     : null;
 
   return (
-    <div className="p-4 max-w-2xl mx-auto">
+    <div className="p-4 max-w-2xl mx-auto pb-20">
       <div className="mb-6">
         <h2 className="text-2xl font-bold text-gray-900">Settings</h2>
         <p className="text-sm text-gray-500">{format(currentTime, 'EEEE, MMMM d')}</p>

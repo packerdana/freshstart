@@ -109,18 +109,20 @@ export default function ForgotRouteDialog({
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-      <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto">
-        <div className="p-6">
+      <div className="bg-white rounded-lg max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden">
+        <div className="p-6 pb-0 shrink-0">
           <h2 className="text-2xl font-bold text-gray-900 mb-2">⚠️ Route Running Long</h2>
           <p className="text-sm text-gray-600 mb-4">
             Your route has been running for <span className="font-bold">{formatMinutesAsTime(actualStreetMinutes)}</span>,
             but was predicted to take <span className="font-bold">{formatMinutesAsTime(predictedStreetMinutes)}</span>.
           </p>
-          <p className="text-sm font-semibold text-gray-900 mb-6">
+          <p className="text-sm font-semibold text-gray-900">
             Did you forget to end your route earlier?
           </p>
+        </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="flex-1 min-h-0 overflow-y-auto px-6 py-6 space-y-4">
             <Card className="bg-blue-50 border border-blue-200">
               <label className="flex items-center gap-3 cursor-pointer">
                 <input
@@ -223,33 +225,34 @@ export default function ForgotRouteDialog({
               </Card>
             )}
 
-            <div className="flex gap-3 pt-4">
-              <Button
-                type="button"
-                onClick={onCancel}
-                variant="secondary"
-                className="flex-1"
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                onClick={onUseActual}
-                variant="secondary"
-                className="flex-1"
-              >
-                Use Timer
-                <div className="text-xs">(No correction)</div>
-              </Button>
-              <Button
-                type="submit"
-                className="flex-1"
-              >
-                Correct & Save
-              </Button>
-            </div>
-          </form>
-        </div>
+          </div>
+
+          <div className="flex gap-3 px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-gray-200 bg-white shrink-0">
+            <Button
+              type="button"
+              onClick={onCancel}
+              variant="secondary"
+              className="flex-1"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={onUseActual}
+              variant="secondary"
+              className="flex-1"
+            >
+              Use Timer
+              <div className="text-xs">(No correction)</div>
+            </Button>
+            <Button
+              type="submit"
+              className="flex-1"
+            >
+              Correct & Save
+            </Button>
+          </div>
+        </form>
       </div>
     </div>
   );

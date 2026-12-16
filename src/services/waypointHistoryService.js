@@ -1,7 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { fetchRestJSON, getAccessTokenFromStorage, withTimeout } from './supabaseRestFallback';
 import { toLocalDateKey } from '../utils/dateKey';
-import { getDayType, getDayTypeLabel } from '../utils/holidays';
+import { getDayType, getDayTypeLabel, isSameDecemberPool } from '../utils/holidays';
 
 export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = null) {
   try {
@@ -319,13 +319,20 @@ export async function fetchPaceBaselineForDate(routeId, targetDateStr, daysNeede
   // Filter to same day type (day-after-holiday overrides Monday per Dana)
   const sameTypeDays = history.filter(day => getDayType(day.date) === targetDayType);
 
+  // Dana's December rule (Dec 12, 2026): December pace baselines come from
+  // December days only, and December days don't feed other months. Fall back
+  // to all same-type days when December history is still too thin.
+  const decemberScopedDays = sameTypeDays.filter(day => isSameDecemberPool(day.date, targetDateStr));
+  const poolDays = decemberScopedDays.length >= 3 ? decemberScopedDays : sameTypeDays;
+
   // Newest → oldest; keep last N days
-  const picked = sameTypeDays.slice(0, daysNeeded);
+  const picked = poolDays.slice(0, daysNeeded);
   const avgBySequence = calculatePaceBaselineBySequence(picked);
 
   return {
     dayType: getDayTypeLabel(targetDayType),
     dayTypeId: targetDayType,
+    decemberPool: poolDays === decemberScopedDays,
     sampleSize: picked.length,
     avgBySequence
   };

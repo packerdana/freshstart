@@ -12,6 +12,7 @@ function hhmmFromDate(date) {
   return `${h}:${m}`;
 }
 import AddWaypointModal from '../shared/AddWaypointModal';
+import VoiceWaypointButton from '../shared/VoiceWaypointButton';
 import DatePicker from '../shared/DatePicker';
 import WaypointDebugModal from '../shared/WaypointDebugModal';
 import EndOfTourPredictionCard from '../shared/EndOfTourPredictionCard';
@@ -660,6 +661,17 @@ export default function WaypointsScreen() {
     }
   };
 
+  // TEST UX: tapping the main waypoint row toggles completion. (The old
+  // Complete/Uncomplete button was removed; the row tap is the only toggle.)
+  const handleToggleWaypoint = (waypoint) => {
+    if (viewMode !== 'today') return;
+    if (waypoint.status === 'completed') {
+      handleMarkPending(waypoint.id);
+    } else {
+      handleMarkCompleted(waypoint.id);
+    }
+  };
+
   const loadHistoricalWaypoints = async (date) => {
     if (!currentRouteId) return;
 
@@ -1049,6 +1061,14 @@ export default function WaypointsScreen() {
             className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
           />
         </div>
+
+        {viewMode === 'today' && (
+          <VoiceWaypointButton
+            waypoints={waypoints}
+            disabled={!currentRouteId}
+            onCompleteWaypoint={(waypoint) => handleMarkCompleted(waypoint.id)}
+          />
+        )}
       </Card>
 
       <div className="flex gap-2 mb-4 overflow-x-auto">
@@ -1150,8 +1170,8 @@ export default function WaypointsScreen() {
               const finishDriftMinutes = 0;
 
               return (
-                <Card key={waypoint.id}>
-                  <div className="flex items-start justify-between gap-3">
+                <Card key={waypoint.id} className={waypoint.status === 'completed' ? 'bg-blue-200 border-2 border-blue-400' : ''}>
+                  <div className="flex items-start justify-between gap-3 cursor-pointer" onClick={() => handleToggleWaypoint(waypoint)} title={viewMode === 'today' ? (waypoint.status === 'completed' ? 'Tap to mark not completed' : 'Tap to mark completed') : undefined}>
                     <div className="flex-1">
                       <div className="flex items-center gap-2 mb-1">
                         {waypoint.status === 'completed' ? (
@@ -1229,39 +1249,24 @@ export default function WaypointsScreen() {
                       </div>
                     </div>
                     {viewMode === 'today' && (
-                      <div className="flex flex-col gap-1">
-                        {waypoint.status === 'completed' ? (
-                          <button
-                            onClick={() => handleMarkPending(waypoint.id)}
-                            className="text-amber-600 text-xs font-medium hover:text-amber-700"
-                          >
-                            Uncomplete
-                          </button>
-                        ) : (
-                          <button
-                            onClick={() => handleMarkCompleted(waypoint.id)}
-                            className="text-green-600 text-xs font-medium hover:text-green-700"
-                          >
-                            Complete
-                          </button>
-                        )}
+                      <div className="flex flex-col gap-2 min-w-[92px]" onClick={(e) => e.stopPropagation()}>
                         {waypoint.status !== 'completed' && (
                           <button
                             onClick={() => handleForgotWaypoint(waypoint, prediction)}
-                            className="text-purple-600 text-xs font-medium hover:text-purple-700"
+                            className="px-3 py-2.5 rounded-lg border border-purple-300 bg-purple-50 text-purple-700 text-sm font-semibold text-center active:bg-purple-100"
                           >
                             Forgot?
                           </button>
                         )}
                         <button
                           onClick={() => handleEditWaypoint(waypoint)}
-                          className="text-blue-600 text-xs font-medium hover:text-blue-700"
+                          className={waypoint.status === 'completed' ? 'px-3 py-2.5 rounded-lg border-2 border-blue-700 bg-white text-blue-800 text-sm font-semibold text-center active:bg-blue-100' : 'px-3 py-2.5 rounded-lg border border-blue-300 bg-blue-50 text-blue-700 text-sm font-semibold text-center active:bg-blue-100'}
                         >
                           Edit
                         </button>
                         <button
                           onClick={() => handleDeleteWaypoint(waypoint.id)}
-                          className="text-red-600 text-xs font-medium hover:text-red-700"
+                          className={waypoint.status === 'completed' ? 'px-3 py-2.5 rounded-lg border-2 border-red-500 bg-white text-red-700 text-sm font-semibold text-center active:bg-red-100' : 'px-3 py-2.5 rounded-lg border border-red-300 bg-red-50 text-red-700 text-sm font-semibold text-center active:bg-red-100'}
                         >
                           Delete
                         </button>
