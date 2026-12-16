@@ -11,6 +11,7 @@ import LoginScreen from './components/screens/LoginScreen';
 import ReportProblemModal from './components/ReportProblemModal';
 import SignupScreen from './components/screens/SignupScreen';
 import AuthCallbackScreen from './components/screens/AuthCallbackScreen';
+import ResetPasswordScreen from './components/screens/ResetPasswordScreen';
 import SetupWizard from './components/screens/SetupWizard';
 import WaypointWizard from './components/screens/WaypointWizard';
 import TestHub from './components/screens/TestHub';
@@ -29,7 +30,7 @@ function AppContent() {
   const loadUserRoutes = useRouteStore((state: any) => state.loadUserRoutes);
   const checkAndResetDailyData = useRouteStore((state: any) => state.checkAndResetDailyData);
   const autoPopulateWaypointsIfNeeded = useRouteStore((state: any) => state.autoPopulateWaypointsIfNeeded);
-  const { user, initializing, error, initializeAuth, hardResetAuth } = useAuthStore();
+  const { user, initializing, error, initializeAuth, hardResetAuth, passwordRecovery } = useAuthStore();
   const currentRoute = useRouteStore((state: any) => state.currentRoute);
   const currentRouteId = useRouteStore((state: any) => state.currentRouteId);
   const routes = useRouteStore((state: any) => state.routes);
@@ -189,6 +190,11 @@ function AppContent() {
     return <AuthCallbackScreen />;
   }
 
+  // Password-reset landing page (the recovery email link points here).
+  if (window.location.pathname === '/reset-password') {
+    return <ResetPasswordScreen />;
+  }
+
   // Test mode: show TestHub which handles all wizard routing
   if (testMode) {
     return <TestHub />;
@@ -241,6 +247,12 @@ function AppContent() {
         </div>
       </div>
     );
+  }
+
+  // A recovery link landed somewhere other than /reset-password (Supabase
+  // fired PASSWORD_RECOVERY): show the set-new-password screen.
+  if (passwordRecovery) {
+    return <ResetPasswordScreen />;
   }
 
   if (!user) {
