@@ -74,6 +74,20 @@ export const ROUTE_SHRINKAGE_K = 30;
 // the caller falls back to the existing similar-day prediction.
 export const MIN_DAYS_FOR_MODEL = 15;
 
+// Safe morning number (Dana, Dec 16, 2026): the headline estimate given to
+// supervisors is biased late on purpose — point prediction + the 80th
+// percentile of the model's in-sample residuals (actual − predicted) on
+// the pool days, so it is a time the carrier beats on roughly 4 of 5
+// similar days. Below MIN_DAYS_FOR_SAFE_BIAS pool days a percentile is
+// meaningless, so the headline falls back to the plain point estimate.
+export const SAFE_BIAS_PERCENTILE = 0.8;
+export const MIN_DAYS_FOR_SAFE_BIAS = 8;
+
+// Weather factor (Dec 16, 2026): minimum weather-tagged days in the pool
+// before the weather adjustment is fitted. Below this the model runs
+// exactly as before.
+export const MIN_WEATHER_DAYS = 20;
+
 // Street-time validity floor — matches filterValidHistory() in
 // predictionService.js and the broken-row rule from the Dec 12 analysis
 // (a "day" logged with street time under 120 minutes is a partial/broken
@@ -99,6 +113,37 @@ function getStreetTime(day) {
 function num(v) {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
+}
+
+function numOrNull(v) {
+  if (v == null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Normalize a day's weather, wherever it was attached: a `weather` object
+ * ({ snowfallIn, precipIn, tempMinF, tempMaxF, windMaxMph }) or flat
+ * weather_* fields. Returns null when the day is not weather-tagged.
+ * Values are never invented — a field the source did not report stays
+ * null, and a day with no usable values is untagged.
+ */
+function normalizeWeather(day) {
+  const w = day.weather || {};
+  const out = {
+    snowfallIn: numOrNull(w.snowfallIn ?? day.weatherSnowfallIn ?? day.weather_snowfall_in),
+    precipIn: numOrNull(w.precipIn ?? day.weatherPrecipIn ?? day.weather_precip_in),
+    tempMinF: numOrNull(w.tempMinF ?? day.weatherTempMinF ?? day.weather_temp_min_f),
+    tempMaxF: numOrNull(w.tempMaxF ?? day.weatherTempMaxF ?? day.weather_temp_max_f),
+    windMaxMph: numOrNull(w.windMaxMph ?? day.weatherWindMaxMph ?? day.weather_wind_max_mph),
+  };
+  if (
+    out.snowfallIn == null && out.precipIn == null &&
+    out.tempMinF == null && out.tempMaxF == null && out.windMaxMph == null
+  ) {
+    return null;
+  }
+  return out;
 }
 
 /**
@@ -130,6 +175,7 @@ export function cleanHistoryForModel(history) {
         sprs,
         pieces: parcels + sprs,
         hasBoxholder: !!day.hasBoxholder,
+        weather: normalizeWeather(day),
       };
     })
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -410,18 +456,140 @@ export function getRouteImpactSummary(history) {
   };
 }
 
+// ── Safe-number residuals + weather adjustment ─────────────────────────────
+
+function percentileNearestRank(values, p) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1));
+  return sorted[idx];
+}
+
+function mailOfDay(day) {
+  return {
+    dps: day.dps,
+    parcels: day.parcels,
+    sprs: day.sprs,
+    hasBoxholder: day.hasBoxholder,
+  };
+}
+
+/**
+ * In-sample residuals of a fit across its own pool days:
+ * actual street minutes − the model's prediction for that day.
+ */
+function computeResiduals(fit, days) {
+  return days.map((day) => {
+    const predicted = predictFromFit(fit, mailOfDay(day), day.dayType).streetTime;
+    return { day, residual: day.streetTime - predicted };
+  });
+}
+
+/**
+ * Weather adjustment, fitted as a second stage on the base model's
+ * residuals: how much longer (or shorter) than the base model a day ran,
+ * explained by that day's weather. Covariates are centered on the tagged
+ * days' own means, so an average-weather day adjusts by ~0 and the base
+ * model is untouched. Returns null when there are not enough tagged days
+ * or the fit does not solve.
+ */
+function fitWeatherAdjustment(residuals) {
+  const tagged = residuals.filter((r) => r.day.weather);
+  if (tagged.length < MIN_WEATHER_DAYS) return null;
+
+  const means = {
+    snowfallIn: mean(tagged.map((r) => r.day.weather.snowfallIn ?? 0)),
+    precipIn: mean(tagged.map((r) => r.day.weather.precipIn ?? 0)),
+    tempMinF: mean(tagged.map((r) => r.day.weather.tempMinF ?? 0)),
+  };
+
+  const rows = tagged.map((r) => ({
+    streetTime: r.residual,
+    _snow: (r.day.weather.snowfallIn ?? 0) - means.snowfallIn,
+    _precip: (r.day.weather.precipIn ?? 0) - means.precipIn,
+    _cold: ((r.day.weather.tempMinF ?? 0) - means.tempMinF) / 10,
+  }));
+
+  const hasVariance = (f) => {
+    const first = f(rows[0]);
+    return rows.some((r) => f(r) !== first);
+  };
+  const terms = [
+    { key: 'snowfallPerIn', f: (r) => r._snow },
+    { key: 'precipPerIn', f: (r) => r._precip },
+    { key: 'tempMinPer10F', f: (r) => r._cold },
+  ].filter((t) => hasVariance(t.f));
+  if (!terms.length) return null;
+
+  // Fit the full set; if the covariates are collinear on this route's
+  // days (e.g. every snow day is also the coldest day), the system is
+  // singular — drop terms from the end and retry so the fit degrades
+  // to the covariates that can actually be separated.
+  let fittedTerms = null;
+  let coef = null;
+  for (let k = terms.length; k >= 1; k--) {
+    const attempt = terms.slice(0, k);
+    const c = ols(rows, attempt.map((t) => t.f));
+    if (c && c.every((v) => Number.isFinite(v))) {
+      fittedTerms = attempt;
+      coef = c;
+      break;
+    }
+  }
+  if (!fittedTerms) return null;
+
+  const slopes = { snowfallPerIn: 0, precipPerIn: 0, tempMinPer10F: 0 };
+  fittedTerms.forEach((t, i) => { slopes[t.key] = coef[i]; });
+
+  return { slopes, means, taggedDays: tagged.length };
+}
+
+function weatherAdjustmentFor(fitWeather, todayWeather) {
+  if (!fitWeather || !todayWeather) return 0;
+  const { slopes, means } = fitWeather;
+  return (
+    slopes.snowfallPerIn * ((todayWeather.snowfallIn ?? 0) - means.snowfallIn) +
+    slopes.precipPerIn * ((todayWeather.precipIn ?? 0) - means.precipIn) +
+    slopes.tempMinPer10F * (((todayWeather.tempMinF ?? 0) - means.tempMinF) / 10)
+  );
+}
+
+function describeWeather(w) {
+  if (!w) return '';
+  const parts = [];
+  if (w.snowfallIn) parts.push(`snow ${w.snowfallIn} in`);
+  if (w.precipIn) parts.push(`precip ${w.precipIn} in`);
+  if (w.tempMinF != null) parts.push(`low ${Math.round(w.tempMinF)}°F`);
+  if (w.tempMaxF != null) parts.push(`high ${Math.round(w.tempMaxF)}°F`);
+  return parts.join(', ');
+}
+
 /**
  * Per-route model prediction.
  *
  * @param {object} todayMail  Today's volumes ({ dps, parcels, sprs, hasBoxholder, ... })
  * @param {Array}  history    The selected route's history (app camelCase rows)
  * @param {string} targetDateStr  YYYY-MM-DD of the day being predicted
+ * @param {object} [weatherCtx]  Optional weather context:
+ *   { historyWeather: { 'YYYY-MM-DD': weatherDay }, todayWeather: weatherDay }
+ *   Days whose dates appear in historyWeather are weather-tagged for the
+ *   weather adjustment; todayWeather is today's forecast for the route.
  * @returns prediction object compatible with predictionService, or null when
  *          there is not enough clean history (caller falls back).
  */
-export function calculatePerRouteModelPrediction(todayMail, history, targetDateStr) {
+export function calculatePerRouteModelPrediction(todayMail, history, targetDateStr, weatherCtx = null) {
   const clean = cleanHistoryForModel(history);
   if (clean.length < MIN_DAYS_FOR_MODEL) return null;
+
+  // Attach stored weather by date when the caller supplied it and the
+  // history rows did not already carry it.
+  if (weatherCtx?.historyWeather) {
+    for (const day of clean) {
+      if (!day.weather && weatherCtx.historyWeather[day.date]) {
+        day.weather = weatherCtx.historyWeather[day.date];
+      }
+    }
+  }
 
   const dayType = getDayType(targetDateStr);
   const targetIsDecember = isDecemberDate(targetDateStr);
@@ -442,6 +610,43 @@ export function calculatePerRouteModelPrediction(todayMail, history, targetDateS
   if (!fit) return null;
   const final = predictFromFit(fit, todayMail, dayType);
 
+  // In-sample residuals of the base fit across the pool days — the basis
+  // for both the safe morning number and the weather adjustment.
+  const residuals = computeResiduals(fit, daysUsed);
+
+  // ── Weather adjustment (only when enough pool days are tagged) ──
+  let weatherAdj = 0;
+  let weatherInfo = { used: false, taggedDays: residuals.filter((r) => r.day.weather).length, poolDays: daysUsed.length };
+  const weatherFit = fitWeatherAdjustment(residuals);
+  if (weatherFit && weatherCtx?.todayWeather) {
+    weatherAdj = weatherAdjustmentFor(weatherFit, weatherCtx.todayWeather);
+    weatherInfo = {
+      used: true,
+      taggedDays: weatherFit.taggedDays,
+      poolDays: daysUsed.length,
+      adjustment: Math.round(weatherAdj),
+      slopes: weatherFit.slopes,
+      means: weatherFit.means,
+      todayWeather: weatherCtx.todayWeather,
+    };
+    final.lines.push({
+      key: 'weather',
+      label: `Weather (${describeWeather(weatherCtx.todayWeather) || 'forecast'})`,
+      minutes: weatherAdj,
+    });
+    final.streetTime += weatherAdj;
+  }
+
+  // ── Safe morning number: point prediction + P80 of residuals ──
+  const pointStreetTime = final.streetTime;
+  let safeBias = 0;
+  let safeApplied = false;
+  if (daysUsed.length >= MIN_DAYS_FOR_SAFE_BIAS) {
+    safeBias = percentileNearestRank(residuals.map((r) => r.residual), SAFE_BIAS_PERCENTILE);
+    safeApplied = true;
+  }
+  const safeStreetTime = pointStreetTime + safeBias;
+
   const poolInfo = {
     poolName: usingDecember ? 'December' : 'previous-months',
     decemberDays: decemberDays.length,
@@ -458,7 +663,17 @@ export function calculatePerRouteModelPrediction(todayMail, history, targetDateS
   const confidence = n >= 60 ? 'high' : n >= 30 ? 'good' : 'medium';
 
   return {
-    streetTime: Math.round(final.streetTime),
+    streetTime: Math.round(pointStreetTime),
+    pointStreetTime: Math.round(pointStreetTime),
+    safeStreetTime: Math.round(safeStreetTime),
+    safeEstimate: {
+      applied: safeApplied,
+      biasMinutes: Math.round(safeBias),
+      percentile: Math.round(SAFE_BIAS_PERCENTILE * 100),
+      poolDays: daysUsed.length,
+      minDays: MIN_DAYS_FOR_SAFE_BIAS,
+    },
+    weatherInfo,
     dayType,
     matchesUsed: daysUsed.length,
     confidence,

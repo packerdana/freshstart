@@ -20,6 +20,7 @@ import useBreakStore from '../../stores/breakStore';
 import useAuthStore from '../../stores/authStore';
 import { addMinutes } from '../../utils/time';
 import { calculateFullDayPrediction } from '../../services/predictionService';
+import { getWeatherContextForPrediction, maybeAutoBackfillWeather } from '../../services/weatherBackfillService';
 import { saveRouteHistory, getWeekTotalMinutes } from '../../services/routeHistoryService';
 import { getDayType } from '../../utils/holidays';
 import { pmOfficeService } from '../../services/pmOfficeService';
@@ -44,6 +45,8 @@ export default function TodayScreen() {
   const [showPmOfficePrompt, setShowPmOfficePrompt] = useState(false);
   const [pmOfficeManualMinutes, setPmOfficeManualMinutes] = useState('');
   const pmOfficeManualMinutesRef = useRef(null);
+  // Weather prediction context, fetched once per route per day (TEST BUILD).
+  const weatherCtxRef = useRef(null);
   // Loading history (for the history-based expected load) is loaded by
   // BreaksScreen on mount; if Today is the first screen of the day, the
   // prediction below requests it once per mount instead.
@@ -364,6 +367,23 @@ export default function TodayScreen() {
         loadTruckTime: breakState.loadTruckTime || 0,  // FIXED: Pass actual measured load truck time (in seconds)
       };
 
+      // Weather (TEST BUILD): a throttled background pass keeps this
+      // route's history weather-tagged; the prediction context (stored
+      // history weather + today's forecast for the route location) is
+      // fetched once per route per day and reused across input changes.
+      // Any failure degrades to no weather — the prediction still runs.
+      let weatherCtx = null;
+      if (currentRouteId) {
+        maybeAutoBackfillWeather(currentRouteId);
+        const cached = weatherCtxRef.current;
+        if (cached && cached.routeId === currentRouteId && cached.date === today) {
+          weatherCtx = cached.ctx;
+        } else {
+          weatherCtx = await getWeatherContextForPrediction(currentRouteId);
+          weatherCtxRef.current = { routeId: currentRouteId, date: today, ctx: weatherCtx };
+        }
+      }
+
       // History-based expected load for today's package count (the
       // December load pool rule lives in smart-load-monitor, reached
       // through breakStore.getExpectedLoadTimeInfo). The prediction
@@ -394,7 +414,7 @@ export default function TodayScreen() {
 
       try {
         const pauseMinutes = Math.round((waypointPausedSeconds || 0) / 60);
-        const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus);
+        const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus, weatherCtx);
         setPrediction(pred);
       } catch (error) {
         console.error('[TodayScreen] Error calculating prediction:', error);
@@ -1299,6 +1319,25 @@ export default function TodayScreen() {
     return `${fmt(early)}–${fmt(late)}`;
   }, [clockOutSanity?.time, confidenceMinutes]);
 
+  // Safe morning number (TEST BUILD, Dec 16, 2026): the big projected
+  // return above is the safe headline (point estimate + the model's
+  // P80 residual — a time Dana beats on ~4 of 5 similar days). The
+  // model's honest middle estimate stays visible here, smaller.
+  const pointEstimateText = useMemo(() => {
+    if (!prediction?.pointClockOutTime || prediction?.waypointEnhanced) return null;
+    const safe = prediction?.prediction?.safeEstimate;
+    if (!safe?.applied || !safe.biasMinutes) return null;
+    const point = prediction.pointClockOutTime instanceof Date
+      ? prediction.pointClockOutTime
+      : new Date(prediction.pointClockOutTime);
+    if (isNaN(point.getTime())) return null;
+    if (clockOutSanity?.time && Math.abs(point.getTime() - clockOutSanity.time.getTime()) < 60000) return null;
+    const fmt = (d) => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    return safe.biasMinutes > 0
+      ? `Model's middle estimate: ${fmt(point)} — the time above adds a ${safe.biasMinutes} min safety margin.`
+      : `Model's middle estimate: ${fmt(point)} — this route usually finishes under its estimate, so the safe time above sits ${Math.abs(safe.biasMinutes)} min under it.`;
+  }, [prediction, clockOutSanity?.time]);
+
   return (
     <div className="px-4 pt-6 pb-24 max-w-4xl mx-auto space-y-5">
       {volumesSaveError ? (
@@ -1444,6 +1483,9 @@ export default function TodayScreen() {
               </p>
               {rangeText && (
                 <p className="text-xs text-gray-700 mt-1">Range: {rangeText} (±{confidenceMinutes}m)</p>
+              )}
+              {pointEstimateText && (
+                <p className="text-xs text-gray-500 mt-1">{pointEstimateText}</p>
               )}
               <p className="text-xs text-gray-500 mt-1">Updates as you complete waypoints.</p>
             </div>

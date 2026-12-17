@@ -149,6 +149,37 @@ export default function PredictionExplanation({ prediction, todayInputs }) {
           </div>
         )}
 
+        {p.weatherInfo?.used && (
+          <div className="flex items-start gap-2">
+            <span>🌦️</span>
+            <span>
+              Weather adjustment fitted from {p.weatherInfo.taggedDays} of this
+              route's own weather-tagged days: snow{' '}
+              {fmtSigned(Math.round(p.weatherInfo.slopes.snowfallPerIn))}/in, precip{' '}
+              {fmtSigned(Math.round(p.weatherInfo.slopes.precipPerIn))}/in, low temp{' '}
+              {fmtSigned(Math.round(p.weatherInfo.slopes.tempMinPer10F))} per 10°F
+              vs this route's average day. Today's line in the table above is
+              that fit applied to today's forecast.
+            </span>
+          </div>
+        )}
+
+        {p.safeEstimate?.applied && (
+          <div className="flex items-start gap-2">
+            <span>🛡️</span>
+            <span>
+              Safe morning number:{' '}
+              <span className="font-medium">{fmtMins(p.safeStreetTime)}</span> —
+              the estimate above {p.safeEstimate.biasMinutes >= 0 ? 'plus' : 'minus'}{' '}
+              {fmtMins(Math.abs(p.safeEstimate.biasMinutes))}. That margin is the{' '}
+              {p.safeEstimate.percentile}th percentile of how far this route's
+              actual days landed from the model's estimate across the{' '}
+              {p.safeEstimate.poolDays} days used, so the projected return on
+              the Today screen is a time this route beats about 4 days out of 5.
+            </span>
+          </div>
+        )}
+
         {(pool.usingDecember || pool.decemberFallback) && (
           <div className="flex items-start gap-2 text-indigo-800">
             <span>🗓️</span>

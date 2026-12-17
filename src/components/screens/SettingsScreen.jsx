@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { format } from 'date-fns';
-import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug } from 'lucide-react';
+import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug, CloudSun } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import RouteSetupModal from '../shared/RouteSetupModal';
@@ -10,6 +10,8 @@ import DiagnosticsModal from '../shared/DiagnosticsModal';
 import useAuthStore from '../../stores/authStore';
 import useRouteStore from '../../stores/routeStore';
 import { createRoute, updateRoute, deleteRoute } from '../../services/routeHistoryService';
+import { getRouteLocation, saveRouteLocation } from '../../services/weatherService';
+import { backfillWeatherForRoute } from '../../services/weatherBackfillService';
 
 export default function SettingsScreen() {
   const { user, signOut, loading } = useAuthStore();
@@ -20,6 +22,73 @@ export default function SettingsScreen() {
   const [showDeleteDataModal, setShowDeleteDataModal] = useState(false);
   const [showDiagnosticsModal, setShowDiagnosticsModal] = useState(false);
   const [editingRoute, setEditingRoute] = useState(null);
+
+  // Route Weather (TEST BUILD): per-route location + history backfill.
+  const [weatherLocation, setWeatherLocation] = useState(null);
+  const [weatherZip, setWeatherZip] = useState('');
+  const [weatherMsg, setWeatherMsg] = useState('');
+  const [weatherBusy, setWeatherBusy] = useState(false);
+  const [backfillBusy, setBackfillBusy] = useState(false);
+  const [backfillMsg, setBackfillMsg] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!currentRouteId) {
+      setWeatherLocation(null);
+      return;
+    }
+    getRouteLocation(currentRouteId)
+      .then((loc) => {
+        if (cancelled) return;
+        setWeatherLocation(loc);
+        setWeatherZip(loc.zip || '');
+      })
+      .catch(() => {
+        if (!cancelled) setWeatherLocation(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentRouteId]);
+
+  const handleSaveWeatherLocation = async () => {
+    if (!currentRouteId) return;
+    setWeatherBusy(true);
+    setWeatherMsg('');
+    try {
+      const saved = await saveRouteLocation(currentRouteId, { zip: weatherZip });
+      setWeatherLocation({ ...saved, source: saved.savedTo === 'database' ? 'route' : 'device' });
+      setWeatherMsg(
+        saved.savedTo === 'database'
+          ? `Saved. Weather will use ${saved.label} (${saved.lat.toFixed(2)}, ${saved.lon.toFixed(2)}).`
+          : `Saved on this device only for now (database update pending). Weather will use ${saved.label} (${saved.lat.toFixed(2)}, ${saved.lon.toFixed(2)}).`
+      );
+    } catch (e) {
+      setWeatherMsg(e?.message || 'Could not save that location.');
+    } finally {
+      setWeatherBusy(false);
+    }
+  };
+
+  const handleBackfillWeather = async () => {
+    if (!currentRouteId) return;
+    setBackfillBusy(true);
+    setBackfillMsg('Backfilling from the Open-Meteo archive…');
+    try {
+      const r = await backfillWeatherForRoute(currentRouteId);
+      setBackfillMsg(
+        `Done. ${r.tagged} day(s) newly tagged, ${r.alreadyTagged} already had weather` +
+          (r.noCoverage ? `, ${r.noCoverage} day(s) had no archive coverage and were left untagged` : '') +
+          ` — out of ${r.historyDays} logged day(s).`
+      );
+    } catch (e) {
+      setBackfillMsg(
+        `Backfill failed: ${e?.message || e}. If this says the weather table is missing, the database update (migration 20261216000000) has not been applied yet.`
+      );
+    } finally {
+      setBackfillBusy(false);
+    }
+  };
 
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000);
@@ -251,6 +320,71 @@ export default function SettingsScreen() {
             ))
           )}
         </div>
+      </Card>
+
+      <Card>
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 bg-sky-100 rounded-lg flex items-center justify-center">
+            <CloudSun className="w-5 h-5 text-sky-600" />
+          </div>
+          <div>
+            <h3 className="text-lg font-bold text-gray-900">Route Weather</h3>
+            <p className="text-xs text-gray-600">Weather for the active route's predictions (test model)</p>
+          </div>
+        </div>
+
+        {!currentRouteId ? (
+          <p className="text-sm text-gray-600">Set an active route first.</p>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-sm text-gray-700">
+              Current location:{' '}
+              <span className="font-semibold text-gray-900">
+                {weatherLocation
+                  ? `${weatherLocation.label} (${weatherLocation.lat.toFixed(2)}, ${weatherLocation.lon.toFixed(2)})`
+                  : 'Loading…'}
+              </span>
+              {weatherLocation?.source === 'default' && (
+                <span className="text-gray-500"> — default until you set your ZIP</span>
+              )}
+              {weatherLocation?.source === 'device' && (
+                <span className="text-gray-500"> — saved on this device</span>
+              )}
+            </p>
+
+            <div className="flex gap-2">
+              <input
+                type="text"
+                inputMode="numeric"
+                placeholder="Route ZIP code"
+                value={weatherZip}
+                onChange={(e) => setWeatherZip(e.target.value)}
+                className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+              <Button onClick={handleSaveWeatherLocation} disabled={weatherBusy || !weatherZip}>
+                {weatherBusy ? 'Saving…' : 'Save'}
+              </Button>
+            </div>
+            {weatherMsg && <p className="text-xs text-gray-600">{weatherMsg}</p>}
+
+            <div className="pt-3 border-t border-gray-200">
+              <p className="text-sm text-gray-700 mb-2">
+                Attach past weather (snow, rain, cold) to your logged days so the
+                prediction model can learn what weather does to this route. It also
+                runs automatically, about once a day, when you open the Today screen.
+              </p>
+              <Button
+                variant="secondary"
+                onClick={handleBackfillWeather}
+                disabled={backfillBusy}
+                className="w-full"
+              >
+                {backfillBusy ? 'Backfilling…' : 'Backfill weather history'}
+              </Button>
+              {backfillMsg && <p className="text-xs text-gray-600 mt-2">{backfillMsg}</p>}
+            </div>
+          </div>
+        )}
       </Card>
 
       <Card>

@@ -1,10 +1,11 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Search, Plus, Download, Trash2, MapPin, Check, Clock, TrendingUp, TrendingDown, Save, RefreshCw, Calendar, Copy, AlertCircle, Wrench } from 'lucide-react';
+import { Search, Plus, Download, Trash2, MapPin, Check, Clock, TrendingUp, TrendingDown, Save, RefreshCw, Calendar, Copy, AlertCircle, Wrench, Flag } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import useRouteStore from '../../stores/routeStore';
 import { parseLocalDate, formatMinutesAsTime, getLocalDateString } from '../../utils/time';
 import { isValidPredictedMinutes, applyLiveOffsetToPredictedTime, shouldApplyLiveOffset, applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
+import { computeEndOfTourTimes } from '../../utils/endOfTour';
 
 function hhmmFromDate(date) {
   const h = String(date.getHours()).padStart(2, '0');
@@ -222,6 +223,30 @@ export default function WaypointsScreen() {
       return null;
     }
   }, [waypointPredictions, scheduleOffset]);
+
+  // End of Tour on the next stop's card (Dana, Dec 16, 2026): the next
+  // pending waypoint's card also shows the current estimated clock-out,
+  // computed exactly like the EndOfTourPredictionCard above (shared util),
+  // so there is no scrolling back up to check it. It recomputes whenever
+  // the waypoint predictions or break events change — i.e. live, as
+  // stops are completed.
+  const nextPendingWaypointId = useMemo(() => {
+    if (viewMode !== 'today') return null;
+    const pending = (waypoints || [])
+      .filter((w) => w.status === 'pending')
+      .sort((a, b) => Number(a.sequence_number || 0) - Number(b.sequence_number || 0));
+    return pending.length ? pending[0].id : null;
+  }, [waypoints, viewMode]);
+
+  const nextStopEndOfTour = useMemo(
+    () =>
+      computeEndOfTourTimes(
+        endOfTourPrediction,
+        departureTimeStr || routeConfig?.startTime || '07:30',
+        breakEvents
+      ),
+    [endOfTourPrediction, departureTimeStr, routeConfig, breakEvents]
+  );
 
   useEffect(() => {
     async function loadPredictions() {
@@ -1229,13 +1254,28 @@ export default function WaypointsScreen() {
                               })();
 
                               return (
-                                <div className="flex items-center gap-1 text-xs text-gray-500 mt-1">
-                                  <Clock className="w-3 h-3" />
-                                  Expected: {format(finalTime, 'h:mm a')}
-                                  {shouldApplyLiveOffset(seqNum, scheduleOffset) && (
-                                    <span className="text-[10px] text-gray-400 ml-1">(live)</span>
+                                <>
+                                  <div className="flex items-center gap-1 text-xs text-gray-500 mt-1">
+                                    <Clock className="w-3 h-3" />
+                                    Expected: {format(finalTime, 'h:mm a')}
+                                    {shouldApplyLiveOffset(seqNum, scheduleOffset) && (
+                                      <span className="text-[10px] text-gray-400 ml-1">(live)</span>
+                                    )}
+                                  </div>
+                                  {waypoint.id === nextPendingWaypointId && nextStopEndOfTour.earliest && (
+                                    <div className="flex items-center gap-1 text-xs font-medium text-gray-600 mt-1">
+                                      <Flag className="w-3 h-3" />
+                                      End of Tour: {format(nextStopEndOfTour.earliest, 'h:mm a')}
+                                      {nextStopEndOfTour.latest &&
+                                        nextStopEndOfTour.earliest.getTime() !== nextStopEndOfTour.latest.getTime() &&
+                                        nextStopEndOfTour.remainingBreakLunchMinutes > 0 && (
+                                          <span className="font-normal text-gray-500">
+                                            – {format(nextStopEndOfTour.latest, 'h:mm a')}
+                                          </span>
+                                        )}
+                                    </div>
                                   )}
-                                </div>
+                                </>
                               );
                             } catch (e) {
                               return null;

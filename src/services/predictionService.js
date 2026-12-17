@@ -160,7 +160,7 @@ function calculateVolumeWeightedPrediction(days, todayMail, dayType, routeConfig
   };
 }
 
-export function calculateSmartPrediction(todayMail, history, routeConfig) {
+export function calculateSmartPrediction(todayMail, history, routeConfig, weatherCtx = null) {
   // TEST BUILD (per-route-model-test branch): per-route model first.
   // The prediction is fitted from THIS route's own clean history (its own
   // DPS / pieces / boxholder / day-type weights, December pool per the
@@ -169,7 +169,7 @@ export function calculateSmartPrediction(todayMail, history, routeConfig) {
   // model returns null and the original similar-day logic below runs
   // unchanged.
   try {
-    const modelPrediction = calculatePerRouteModelPrediction(todayMail, history, toDateString());
+    const modelPrediction = calculatePerRouteModelPrediction(todayMail, history, toDateString(), weatherCtx);
     if (modelPrediction) return modelPrediction;
   } catch (err) {
     console.warn('[PREDICTION] Per-route model failed, falling back to similar-day matching:', err);
@@ -237,8 +237,8 @@ export function calculateSmartPrediction(todayMail, history, routeConfig) {
   return weighted || calculateSimplePrediction(similarDayTypes);
 }
 
-export async function calculateFullDayPrediction(todayMail, routeConfig, history, waypoints = null, routeId = null, waypointPauseMinutes = 0, breakStatus = null) {
-  let streetPrediction = calculateSmartPrediction(todayMail, history, routeConfig);
+export async function calculateFullDayPrediction(todayMail, routeConfig, history, waypoints = null, routeId = null, waypointPauseMinutes = 0, breakStatus = null, weatherCtx = null) {
+  let streetPrediction = calculateSmartPrediction(todayMail, history, routeConfig, weatherCtx);
   let totalStreetTime;
 
   // Dana requirement: keep a stable default street-time until we have at least 3 days of CLEAN history.
@@ -373,6 +373,18 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
   const startTime = parseTime(routeConfig.startTime);
   const leaveOfficeTime = addMinutes(startTime, totalOfficeTime);
 
+  // Safe morning number (TEST BUILD, Dec 16, 2026): when the per-route
+  // model supplied a safe (late-biased) street time, the headline
+  // clock-out — the number the carrier gives the supervisor — is built
+  // from it. The honest point estimate stays available as
+  // pointClockOutTime for the smaller secondary display. Waypoint live
+  // updates below are unchanged and still override the headline as the
+  // day actually unfolds.
+  const headlineStreetTime =
+    streetPrediction?.safeEstimate?.applied && Number.isFinite(streetPrediction?.safeStreetTime)
+      ? streetPrediction.safeStreetTime
+      : totalStreetTime;
+
   // Projected depart (Dana, Dec 14, 2026): leaveOfficeTime is when the
   // office work is done, but Dana's actual last move to the street comes
   // after the load block — he moves to 721, loads the truck, comes back
@@ -384,9 +396,10 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
   // there too would double-count. Waypoint predictions keep using
   // leaveOfficeTime, unchanged.
   const projectedDepartTime = addMinutes(leaveOfficeTime, loadTruckTime);
-  
+
   // Clock out = leave + street time (load truck is DURING street time, not added separately)
-  let clockOutTime = addMinutes(leaveOfficeTime, totalStreetTime);
+  let clockOutTime = addMinutes(leaveOfficeTime, headlineStreetTime);
+  let pointClockOutTime = addMinutes(leaveOfficeTime, totalStreetTime);
 
   // Estimate PM office (744) from history, but cap it at P85 so "helping others" outliers
   // don't inflate the route prediction.
@@ -459,6 +472,7 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
   // Add capped PM office time (744) at the end.
   if (pmOfficeUsed > 0) {
     clockOutTime = addMinutes(clockOutTime, pmOfficeUsed);
+    pointClockOutTime = addMinutes(pointClockOutTime, pmOfficeUsed);
   }
 
   const tourLengthMinutes = routeConfig.tourLength * 60;
@@ -468,6 +482,8 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
   return {
     officeTime: totalOfficeTime,
     streetTime: totalStreetTime,
+    headlineStreetTime,
+    pointClockOutTime,
     loadTruckTime: loadTruckTime,
     loadTruckTimeSource: loadTruckTimeSource,
     projectedDepartTime: projectedDepartTime,
