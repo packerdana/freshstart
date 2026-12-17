@@ -4,10 +4,11 @@ import Card from '../shared/Card';
 import Button from '../shared/Button';
 import Input from '../shared/Input';
 import useRouteStore from '../../stores/routeStore';
+import useBreakStore from '../../stores/breakStore';
 // pmOfficeService removed (744 PM Office Time card removed)
 import { routeProtectionService } from '../../services/routeProtectionService';
 import { formatMinutesAsTime, parseLocalDate, formatTimeAMPM, getLocalDateString } from '../../utils/time';
-import { getWorkweekStart } from '../../utils/uspsConstants';
+import { overEightByWeekday, workweekHours } from '../../utils/routeStats';
 import { calculateRecordDays, formatRecordValue, formatRecordDate } from '../../services/recordStatsService';
 // Office Performance (% to Standard) removed (was confusing/inaccurate)
 // import { calculateAveragePerformance } from '../../utils/percentToStandard';
@@ -58,7 +59,6 @@ export default function StatsScreen() {
   const [todayPrediction, setTodayPrediction] = useState(null);
   // PM Office stats removed
   const [protectionStatus, setProtectionStatus] = useState(null);
-  const [weeklyStats, setWeeklyStats] = useState(null);
 
   // Today's timeline
   const [todayOps, setTodayOps] = useState([]);
@@ -141,7 +141,10 @@ export default function StatsScreen() {
           history || [],
           waypoints || [],
           currentRouteId,
-          0
+          Math.round((useBreakStore.getState().waypointPausedSeconds || 0) / 60),
+          // Timestamped breaks, so live waypoint pace never counts a
+          // break or lunch as slow pace (Dec 17, 2026).
+          { breakEvents: useBreakStore.getState().breakEvents || [] }
         );
         setTodayPrediction(pred);
       } catch (e) {
@@ -175,13 +178,9 @@ export default function StatsScreen() {
     if (!activeRoute?.id) return;
 
     try {
-      const [status, weekly] = await Promise.all([
-        routeProtectionService.getRouteProtectionStatus(activeRoute.id),
-        routeProtectionService.calculateWeeklyStats(activeRoute.id)
-      ]);
+      const status = await routeProtectionService.getRouteProtectionStatus(activeRoute.id);
 
       setProtectionStatus(status);
-      setWeeklyStats(weekly);
     } catch (error) {
       console.error('Error loading protection data:', error);
     }
@@ -286,6 +285,11 @@ export default function StatsScreen() {
       paceMinPerStop,
     };
   }, [todayPrediction, currentTime, todayInputs, currentRouteId, routes]);
+
+  // 3996 / workweek cards (Dec 17, 2026): history only in the deps —
+  // currentTime ticks every second and these do not need to.
+  const overEight = useMemo(() => overEightByWeekday(history || []), [history]);
+  const weekHours = useMemo(() => workweekHours(history || []), [history]);
 
   const stats = useMemo(() => {
     try {
@@ -648,9 +652,6 @@ export default function StatsScreen() {
     );
   }
 
-  const weekStart = getWorkweekStart(currentTime);
-  const weekEnd = new Date(weekStart.getTime() + 6 * 86400000);
-
   const getDayDetail = async (date) => {
     if (!currentRouteId || !date) return;
 
@@ -738,6 +739,80 @@ export default function StatsScreen() {
             days of history and has {routeImpact?.cleanDays ?? 0} so far. The numbers below still work as before.
           </p>
         )}
+      </Card>
+
+      {/* 3996 card + workweek hours (Dana, Dec 17, 2026). This route's
+          own logged days only, definitions stated on the cards; math
+          in utils/routeStats. No pay period: no anchor date exists in
+          the data, and guessing one would put wrong hours on screen. */}
+      {overEight.rows.length > 0 && (
+        <Card className="mb-4">
+          <h3 className="text-lg font-bold text-gray-900 mb-1">How often this route goes over 8</h3>
+          <p className="text-sm text-gray-600 mb-3">
+            Last {overEight.last30.days} logged days: over 8 paid hours on {overEight.last30.overDays}
+            {overEight.last30.overDays > 0 ? `, by ${overEight.last30.avgMinutesOver} min on average` : ''}.
+          </p>
+          <div className="space-y-1.5">
+            {overEight.rows.map((r) => (
+              <p key={r.weekday} className="text-sm text-gray-800 bg-gray-50 rounded-lg px-3 py-2">
+                <span className="font-semibold">{r.label}:</span>{' '}
+                {r.overDays > 0
+                  ? `over 8 on ${r.overDays} of the last ${r.days}, avg ${r.avgMinutesOver} min over`
+                  : `inside 8 on the last ${r.days}`}
+                {' '}(avg day {formatDurationMinutes(r.avgPaidMinutes)})
+              </p>
+            ))}
+          </div>
+          <p className="text-xs text-gray-500 mt-3">
+            Paid time = 722 + 721 + 744 minus the 30-min lunch, from your logged timers.
+            {overEight.assistanceLeftOut > 0 ? ` ${overEight.assistanceLeftOut} assistance day(s) left out — help received hides what the route itself demanded.` : ''}
+            {' '}A no-lunch day reads 30 min low. Your route's days only; nobody is being scored.
+          </p>
+        </Card>
+      )}
+
+      <Card className="mb-4">
+        <h3 className="text-lg font-bold text-gray-900 mb-1">This workweek so far</h3>
+        <p className="text-sm text-gray-600 mb-3">
+          {format(weekHours.weekStart, 'EEE MMM d')} – {format(weekHours.weekEnd, 'EEE MMM d')} (Sat–Fri service week),
+          {' '}{weekHours.daysLogged} day(s) logged on this route
+        </p>
+        {weekHours.daysLogged > 0 ? (
+          <>
+            <div className="grid grid-cols-4 gap-2 text-center">
+              <div className="bg-gray-50 rounded-lg p-2">
+                <p className="text-xs text-gray-600">Paid</p>
+                <p className="text-base font-bold text-gray-900">{formatDurationMinutes(weekHours.totalMinutes)}</p>
+              </div>
+              <div className="bg-gray-50 rounded-lg p-2">
+                <p className="text-xs text-gray-600">Regular</p>
+                <p className="text-base font-bold text-gray-900">{formatDurationMinutes(weekHours.regularMinutes)}</p>
+              </div>
+              <div className="bg-gray-50 rounded-lg p-2">
+                <p className="text-xs text-gray-600">Overtime</p>
+                <p className="text-base font-bold text-gray-900">{formatDurationMinutes(weekHours.overtimeMinutes)}</p>
+              </div>
+              <div className="bg-gray-50 rounded-lg p-2">
+                <p className="text-xs text-gray-600">Past 10/day</p>
+                <p className="text-base font-bold text-gray-900">{formatDurationMinutes(weekHours.penaltyMinutes)}</p>
+              </div>
+            </div>
+            <p className="text-sm text-gray-700 mt-3">
+              Longest day {formatDurationMinutes(weekHours.longestDayMinutes)} paid
+              {weekHours.daysPast12 > 0 ? ` · ${weekHours.daysPast12} day(s) past 12 paid hours` : ''}
+              {weekHours.minutesPast56 > 0
+                ? ` · ${formatDurationMinutes(weekHours.minutesPast56)} past 56 for the week`
+                : ` · ${formatDurationMinutes(Math.max(0, weekHours.minutesTo60))} short of 60`}
+            </p>
+          </>
+        ) : (
+          <p className="text-sm text-gray-700">No completed days logged on this route yet this week.</p>
+        )}
+        <p className="text-xs text-gray-500 mt-3">
+          From this route's logged timers (722 + 721 + 744 minus lunch). NS-day work, other routes,
+          leave and training are not in this log, so payroll can differ. Pay-period totals need one
+          known pay period start date, so no period total is guessed here.
+        </p>
       </Card>
 
       <Card className="mb-4 bg-gradient-to-br from-slate-50 to-blue-50 border-2 border-slate-200">
@@ -1396,45 +1471,6 @@ export default function StatsScreen() {
         {showMoreStats ? 'Hide the extra numbers ↑' : 'Show more numbers (averages, workweek, accuracy, volume log…) ↓'}
       </button>
 
-      {weeklyStats && (
-        <Card className={`mb-4 ${showMoreStats ? '' : 'hidden'}`}>
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center">
-              <Calendar className="w-5 h-5 text-blue-600" />
-            </div>
-            <div className="flex-1">
-              <h3 className="font-bold text-gray-900">Current Workweek</h3>
-              <p className="text-sm text-gray-600">
-                {format(weekStart, 'MMM d')} - {format(weekEnd, 'MMM d')} (Sat-Fri)
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <p className="text-sm text-gray-600">Total Hours</p>
-              <p className="text-lg font-bold text-gray-900">{weeklyStats.totalHours.toFixed(1)}</p>
-            </div>
-            <div>
-              <p className="text-sm text-gray-600">Regular OT</p>
-              <p className="text-lg font-bold text-blue-600">{weeklyStats.totalRegularOT.toFixed(1)}h</p>
-            </div>
-            <div>
-              <p className="text-sm text-gray-600">Penalty OT</p>
-              <p className="text-lg font-bold text-red-600">{weeklyStats.totalPenaltyOT.toFixed(1)}h</p>
-            </div>
-          </div>
-
-          {weeklyStats.approachingWeeklyPenalty && (
-            <div className="mt-3 p-2 bg-orange-50 border border-orange-300 rounded text-sm flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-orange-600" />
-              <span className="text-orange-800 font-semibold">
-                Approaching 56-hour weekly penalty threshold
-              </span>
-            </div>
-          )}
-        </Card>
-      )}
 
 
       {hasActiveRoute && (

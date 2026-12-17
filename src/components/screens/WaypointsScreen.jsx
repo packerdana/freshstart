@@ -19,7 +19,9 @@ import WaypointDebugModal from '../shared/WaypointDebugModal';
 import EndOfTourPredictionCard from '../shared/EndOfTourPredictionCard';
 import { exportWaypointsToJSON, markWaypointCompleted, markWaypointPending, getWaypointsForRoute, removeDuplicateWaypoints, createQuickSetupWaypoints } from '../../services/waypointsService';
 import useBreakStore from '../../stores/breakStore';
-import { predictWaypointTimes } from '../../services/waypointPredictionService';
+import { predictWaypointTimesDetailed } from '../../services/waypointPredictionService';
+import { calculateFullDayPrediction } from '../../services/predictionService';
+import { paidHourCrossings, describePaidCrossings, typicalPmOfficeMinutes } from '../../utils/paidCrossings';
 import { fetchPaceBaselineForDate } from '../../services/waypointHistoryService';
 import { copyWaypointsToToday, verifyHistoricalDataExists } from '../../services/waypointRecoveryService';
 import { format } from 'date-fns';
@@ -46,6 +48,8 @@ export default function WaypointsScreen() {
   const [dataVerification, setDataVerification] = useState(null);
   const [isDebugModalOpen, setIsDebugModalOpen] = useState(false);
   const [waypointPredictions, setWaypointPredictions] = useState([]);
+  const [waypointInfo, setWaypointInfo] = useState(null);
+  const [anchorNote, setAnchorNote] = useState(null);
   const [paceBaseline, setPaceBaseline] = useState(null);
   const [paceComparison, setPaceComparison] = useState(null);
 
@@ -248,30 +252,139 @@ export default function WaypointsScreen() {
     [endOfTourPrediction, departureTimeStr, routeConfig, breakEvents]
   );
 
+  // Eight-hour crossing (Dana, Dec 17, 2026): where the paid day
+  // gets to 8 hours on the current chain — similar-day segments at
+  // today's pace when available — plus 10 and 12 only when the
+  // projection actually reaches them. Paid = clock-in to finish,
+  // paused only for lunch, PM office time in. Plain information.
+  const paidCrossingLines = useMemo(() => {
+    if (viewMode !== 'today' || !waypointPredictions?.length) return [];
+    const startStr = todayInputs.startTimeOverride || routeConfig?.startTime || '07:30';
+    const m = String(startStr).match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return [];
+    const start = new Date();
+    start.setHours(parseInt(m[1], 10), parseInt(m[2], 10), 0, 0);
+    const stops = [...waypointPredictions]
+      .sort((a, b) => Number(a.sequence_number || 0) - Number(b.sequence_number || 0))
+      .filter((w) => w.predictedTime)
+      // Same live-offset times the stop cards show, so the crossing
+      // never disagrees with the screen (lunch handling untouched).
+      .map((w) => ({
+        name: w.address || w.name,
+        timeMs: applyLiveOffsetToPredictedTime(
+          new Date(w.predictedTime), w.sequence_number, scheduleOffset
+        ).getTime(),
+      }));
+    const result = paidHourCrossings({
+      startMs: start.getTime(),
+      stops,
+      pmOfficeMinutes: typicalPmOfficeMinutes(history || []).used,
+      breakEvents,
+      nowMs: Date.now(),
+      // Recorded events mean the carrier is using the break timers;
+      // silence does not mean no breaks, so nothing is invented.
+      breakStatusKnown: (breakEvents || []).length > 0,
+    });
+    return describePaidCrossings(result, (d) => format(d, 'h:mm a'));
+  }, [viewMode, waypointPredictions, todayInputs.startTimeOverride, routeConfig, history, breakEvents, scheduleOffset]);
+
   useEffect(() => {
     async function loadPredictions() {
       if (!waypoints || waypoints.length === 0 || !currentRouteId) {
-        console.log('[UI] No waypoint predictions - missing data:', { waypoints: waypoints?.length, routeId: currentRouteId });
         setWaypointPredictions([]);
+        setWaypointInfo(null);
         return;
       }
 
-      const startTimeForSchedule = departureTimeStr || routeConfig?.startTime || '07:30';
-      console.log('[UI] Calculating predictions with start time:', startTimeForSchedule, 'for route:', currentRouteId);
+      const todayMail = {
+        dps: todayInputs.dps || 0,
+        flats: todayInputs.flats || 0,
+        letters: todayInputs.letters || 0,
+        parcels: todayInputs.parcels || 0,
+        sprs: todayInputs.sprs || 0,
+        curtailedLetters: todayInputs.curtailedLetters || 0,
+        curtailedFlats: todayInputs.curtailedFlats || 0,
+        safetyTalk: todayInputs.safetyTalk || 0,
+        hasBoxholder: todayInputs.hasBoxholder || false,
+        casedBoxholder: todayInputs.casedBoxholder || false,
+        casedBoxholderType: todayInputs.casedBoxholderType || '',
+        routeStops: routeConfig?.stops || 0,
+      };
+      const hasVolumes = todayMail.dps || todayMail.parcels || todayMail.sprs;
+      const wp0Done = (waypoints || []).some(
+        (w) => Number(w.sequence_number) === 0 && w.delivery_time
+      );
+
+      // Before departure (fixed Dec 17, 2026): this screen used to
+      // anchor the whole chain to route start, so every expected time
+      // sat an office morning plus a load too early and then snapped
+      // correct at waypoint #0. With volumes in, anchor to the same
+      // projected depart the Today screen computes (office done +
+      // load, middle estimate). No volumes yet, no honest depart to
+      // project, so the old start-time anchor stands and the note
+      // says so. An actual leave time or waypoint #0 always wins.
+      let startTimeForSchedule = departureTimeStr || routeConfig?.startTime || '07:30';
+      let note = null;
+      if (!wp0Done && !todayInputs.leaveOfficeTime) {
+        if (hasVolumes && routeConfig) {
+          try {
+            // Same history-based load estimate Today uses, when the
+            // load history is loaded; otherwise the prediction keeps
+            // its formula fallback.
+            let expectedLoadMinutes = 0;
+            try {
+              const info = await useBreakStore.getState()
+                .getExpectedLoadTimeInfo((todayMail.parcels || 0) + (todayMail.sprs || 0));
+              if (info?.pool && info.seconds > 0) expectedLoadMinutes = Math.round(info.seconds / 60);
+            } catch { /* formula fallback */ }
+            const pred = await calculateFullDayPrediction(
+              todayMail,
+              { ...routeConfig, startTime: todayInputs.startTimeOverride || routeConfig.startTime || '07:30' },
+              history || [],
+              null,
+              null,
+              0,
+              {
+                breakEvents,
+                actualOfficeMinutes: todayInputs.actualOfficeTime || 0,
+                loadTruckTime: useBreakStore.getState().loadTruckTime || 0,
+                estimatedLoadMinutes: expectedLoadMinutes,
+              }
+            );
+            if (pred?.pointDepartTime) {
+              startTimeForSchedule = pred.pointDepartTime;
+              note = `Not out the door yet, so these times run off your projected depart, about ${format(new Date(pred.pointDepartTime), 'h:mm a')}. They lock onto reality at waypoint #0.`;
+            }
+          } catch (e) {
+            console.warn('[Waypoints] Projected depart unavailable:', e?.message || e);
+          }
+        }
+        if (!note) {
+          note = 'No volumes in yet, so these times still run off route start. Put today\'s mail in and they will run off your projected depart.';
+        }
+      }
+      setAnchorNote(note);
 
       try {
         const pauseMinutes = Math.round((waypointPausedSeconds || 0) / 60);
-        const predictions = await predictWaypointTimes(waypoints, startTimeForSchedule, currentRouteId, pauseMinutes);
-        console.log('[UI] Received predictions:', predictions.map(p => ({ id: p.id, address: p.address, hasPrediction: !!p.predictedTime, confidence: p.confidence })));
+        const { predictions, info } = await predictWaypointTimesDetailed(
+          waypoints, startTimeForSchedule, currentRouteId, pauseMinutes, null,
+          { todayMail, history: history || [], breakEvents }
+        );
         setWaypointPredictions(predictions);
+        setWaypointInfo(info);
       } catch (error) {
         console.error('[UI] Error loading predictions:', error);
         setWaypointPredictions([]);
+        setWaypointInfo(null);
       }
     }
 
     loadPredictions();
-  }, [waypoints, currentRouteId, departureTimeStr, routeConfig, waypointPausedSeconds]);
+    // routeConfig is rebuilt by the store; the fields that matter are
+    // covered by currentRouteId and todayInputs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waypoints, currentRouteId, departureTimeStr, waypointPausedSeconds, breakEvents, todayInputs, history]);
 
   // Pace baseline (compare to your own last 10 similar days)
   // Load this AFTER today's waypoints render so the screen feels instant.
@@ -874,6 +987,23 @@ export default function WaypointsScreen() {
               {paceComparison.delta < 0 ? '⬇️' : '⬆️'}
             </div>
           </div>
+        </Card>
+      )}
+
+      {viewMode === 'today' && (waypointInfo?.lines?.length > 0 || anchorNote || paidCrossingLines.length > 0) && (
+        <Card className="mb-4">
+          {paidCrossingLines.length > 0 && (
+            <div className="mb-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Paid hours on this projection</p>
+              {paidCrossingLines.map((line, i) => (
+                <p key={i} className={i === 0 ? 'text-base font-semibold text-gray-900 mt-1' : 'text-sm text-gray-700 mt-1'}>{line}</p>
+              ))}
+            </div>
+          )}
+          {anchorNote && <p className="text-sm text-gray-700 mt-1">{anchorNote}</p>}
+          {(waypointInfo?.lines || []).map((line, i) => (
+            <p key={i} className="text-sm text-gray-700 mt-1">{line}</p>
+          ))}
         </Card>
       )}
 

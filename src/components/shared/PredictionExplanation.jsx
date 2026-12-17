@@ -149,20 +149,84 @@ export default function PredictionExplanation({ prediction, todayInputs }) {
           </div>
         )}
 
-        {p.weatherInfo?.used && (
-          <div className="flex items-start gap-2">
-            <span>🌦️</span>
-            <span>
-              Weather adjustment fitted from {p.weatherInfo.taggedDays} of this
-              route's own weather-tagged days: snow{' '}
-              {fmtSigned(Math.round(p.weatherInfo.slopes.snowfallPerIn))}/in, precip{' '}
-              {fmtSigned(Math.round(p.weatherInfo.slopes.precipPerIn))}/in, low temp{' '}
-              {fmtSigned(Math.round(p.weatherInfo.slopes.tempMinPer10F))} per 10°F
-              vs this route's average day. Today's line in the table above is
-              that fit applied to today's forecast.
-            </span>
-          </div>
-        )}
+        {p.weatherInfo && (() => {
+          // Weather is always shown, counted or not (Dana, Dec 17, 2026:
+          // snow overnight, slippery roads, and the app said nothing).
+          const w = p.weatherInfo;
+          const signedMin = (mins) =>
+            `${mins < 0 ? '−' : '+'}${Math.abs(Math.round(mins || 0))} min`;
+          const t = w.todayWeather;
+          const conditions = t
+            ? [
+                t.snowfallIn
+                  ? `yesterday + today snow ${Number(t.snowfallIn.toFixed(1))} in`
+                  : 'no snow yesterday or today',
+                t.precipIn ? `precip ${t.precipIn} in` : null,
+                t.tempMinF != null ? `low ${Math.round(t.tempMinF)}°F` : null,
+              ].filter(Boolean).join(', ')
+            : null;
+          let text;
+          if (w.used) {
+            text = (
+              <>
+                <span className="font-medium">Weather: {signedMin(w.adjustment)}.</span>{' '}
+                {conditions}. Learned from {w.taggedDays} weather-tagged days in
+                this route's full history and compared with a normal{' '}
+                {w.poolName === 'December' ? 'December' : 'previous-months'} day,
+                so ordinary {w.poolName === 'December' ? 'December' : 'seasonal'} snow
+                is not counted twice.
+                {w.slopes?.snowfallPerIn > 0 && (
+                  <> Snow runs about {signedMin(w.slopes.snowfallPerIn)} per inch on this route.</>
+                )}
+              </>
+            );
+          } else if (w.status === 'unavailable') {
+            text = (
+              <>
+                <span className="font-medium">Weather: +0 min</span> — today's
+                weather could not be loaded, so weather is not counted in this
+                estimate.
+              </>
+            );
+          } else if (w.status === 'not-enough-pool') {
+            text = (
+              <>
+                <span className="font-medium">Weather: +0 min</span> — not enough
+                weather-tagged {w.poolName === 'December' ? 'December' : 'previous-months'} days
+                yet ({w.poolTaggedDays} of {w.minPoolTaggedDays}), so weather is
+                not counted yet.{conditions ? ` Today: ${conditions}.` : ''}{' '}
+                Settings → Route Weather → Backfill weather history can fill in
+                past days.
+              </>
+            );
+          } else if (w.status === 'no-fit') {
+            text = (
+              <>
+                <span className="font-medium">Weather: +0 min</span> — the app
+                could not learn a clear weather effect from this route's days
+                yet, so weather is not counted.
+                {conditions ? ` Today: ${conditions}.` : ''}
+              </>
+            );
+          } else {
+            text = (
+              <>
+                <span className="font-medium">Weather: +0 min</span> — not enough
+                weather-tagged days yet ({w.taggedDays} of {w.minDays} in this
+                route's full history), so weather is not counted yet.
+                {conditions ? ` Today: ${conditions}.` : ''}{' '}
+                Settings → Route Weather → Backfill weather history can fill in
+                past days.
+              </>
+            );
+          }
+          return (
+            <div className="flex items-start gap-2">
+              <span>🌦️</span>
+              <span>{text}</span>
+            </div>
+          );
+        })()}
 
         {p.safeEstimate?.applied && (
           <div className="flex items-start gap-2">

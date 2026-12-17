@@ -1,5 +1,15 @@
-import { addMinutes, timeDifference } from '../utils/time';
+import { timeDifference } from '../utils/time';
+import { toLocalDateKey } from '../utils/dateKey';
 import { fetchWaypointHistory, calculateWaypointAveragesFromDeliveries } from './waypointHistoryService';
+import {
+  rankSimilarDays,
+  buildSegmentDurations,
+  computeLivePace,
+  describeSimilarWaypointInfo,
+  volumesOf,
+  MAX_SIMILAR_DAYS,
+  MIN_POOL_DAYS_WITH_TIMINGS,
+} from './similarWaypointService';
 
 export async function calculateWaypointAverages(routeId, waypointName = null, dateFilter = null) {
   const history = await fetchWaypointHistory(routeId, 30, dateFilter);
@@ -12,150 +22,228 @@ export async function calculateWaypointAverages(routeId, waypointName = null, da
   return calculateWaypointAveragesFromDeliveries(history, waypointName);
 }
 
-export async function predictWaypointTimes(waypoints, startTime, routeId, waypointPauseMinutes = 0, similarDates = null) {
-  // Skip waypoints that are explicitly skipped (e.g., route assistance / gave away portion).
-  const input = (waypoints || []).filter((w) => w?.status !== 'skipped');
+const SIMILAR_FETCH_DAYS = 30; // closest candidates fetched; segments use the closest 8 with timings
 
-  if (!input || input.length === 0) {
-    return [];
+/**
+ * Similar-volume segments for today's stops (Dana, Dec 17, 2026), or
+ * null when there is not enough to match on — the caller then keeps
+ * the recent-average chain, labeled. All the rules live in the pure
+ * similarWaypointService; this only fetches waypoint timings for the
+ * closest candidate dates (one query, same shape as the old
+ * similar-dates fetch; a second only when the pool turns out to have
+ * too few days with waypoint times and has to widen).
+ */
+async function similarSegments(names, routeId, options) {
+  const { todayMail, history, targetDateStr, weights } = options || {};
+  const volumes = volumesOf(todayMail);
+  if (!todayMail || (volumes.dps <= 0 && volumes.pieces <= 0) || !history?.length) {
+    return null;
   }
+  const target = targetDateStr || toLocalDateKey();
 
-  if (!startTime) {
-    console.log('No start time provided for predictions');
-    return input.map(wp => ({
-      ...wp,
-      predictedTime: null,
-      predictedMinutes: null,
-      confidence: 'none'
-    }));
-  }
+  const withTimings = async (ranked) => {
+    const candidates = ranked.slice(0, SIMILAR_FETCH_DAYS);
+    if (!candidates.length) return [];
+    const fetched = await fetchWaypointHistory(
+      routeId, 30, candidates.map((d) => d.date)
+    );
+    const byDate = new Map((fetched || []).map((d) => [d.date, d.waypoint_timings]));
+    return candidates
+      .map((d) => ({ ...d, waypoint_timings: byDate.get(d.date) }))
+      .filter((d) => (d.waypoint_timings?.length || 0) >= 2);
+  };
 
-  let baseStartTime = new Date(startTime);
+  let ranking = rankSimilarDays({ todayMail, history, targetDateStr: target, weights });
+  if (!ranking) return null;
+  let days = await withTimings(ranking.ranked);
 
-  if (isNaN(baseStartTime.getTime())) {
-    const timeMatch = startTime.match(/^(\d{1,2}):(\d{2})$/);
-    if (timeMatch) {
-      const today = new Date();
-      today.setHours(parseInt(timeMatch[1], 10), parseInt(timeMatch[2], 10), 0, 0);
-      baseStartTime = today;
-      console.log(`Converted time string "${startTime}" to full date:`, baseStartTime);
-    } else {
-      console.error('Invalid start time format:', startTime);
-      return input.map(wp => ({
-        ...wp,
-        predictedTime: null,
-        predictedMinutes: null,
-        confidence: 'none'
-      }));
+  if (days.length < MIN_POOL_DAYS_WITH_TIMINGS && !ranking.poolInfo.widened) {
+    const widened = rankSimilarDays({
+      todayMail, history, targetDateStr: target, weights, forceWiden: true,
+    });
+    if (widened) {
+      const widenedDays = await withTimings(widened.ranked);
+      if (widenedDays.length > days.length) {
+        ranking = widened;
+        days = widenedDays;
+      }
     }
   }
+  if (!days.length) return null;
 
-  const allAverages = await calculateWaypointAverages(routeId, null, similarDates);
+  const selected = days.slice(0, MAX_SIMILAR_DAYS);
+  const segments = buildSegmentDurations(names, selected, days.slice(MAX_SIMILAR_DAYS));
+  return {
+    segments,
+    info: {
+      method: 'similar-days',
+      poolInfo: ranking.poolInfo,
+      matchingWeights: ranking.matchingWeights,
+      daysUsed: selected.map((d) => ({
+        date: d.date,
+        distance: Math.round(d.distance),
+        dps: d.dps,
+        pieces: d.pieces,
+        hasBoxholder: d.hasBoxholder,
+      })),
+      broaderSegments: segments.filter((s) => s.source === 'broader-average').length,
+      missingSegments: segments.filter((s) => s.source === 'none').length,
+    },
+  };
+}
 
-  if (!allAverages || allAverages.length === 0) {
-    console.log('No averages calculated from history - predictions unavailable');
-    return input.map(wp => ({
-      ...wp,
-      predictedTime: null,
-      predictedMinutes: null,
-      confidence: 'none'
-    }));
+export async function predictWaypointTimes(waypoints, startTime, routeId, waypointPauseMinutes = 0, similarDates = null, options = null) {
+  const { predictions } = await predictWaypointTimesDetailed(
+    waypoints, startTime, routeId, waypointPauseMinutes, similarDates, options
+  );
+  return predictions;
+}
+
+/**
+ * Same chain, plus `info`: which days the segments came from, whether
+ * the pool widened, and the live pace — so screens can say it plainly
+ * (describeSimilarWaypointInfo) instead of the number just moving.
+ *
+ * options: { todayMail, history, targetDateStr, breakEvents, weights }
+ * Without today's volumes and the route's history the chain keeps the
+ * old recent-average segments; every current caller passes them.
+ */
+export async function predictWaypointTimesDetailed(waypoints, startTime, routeId, waypointPauseMinutes = 0, similarDates = null, options = null) {
+  // Skip waypoints that are explicitly skipped (e.g., route assistance / gave away portion).
+  const input = (waypoints || []).filter((w) => w?.status !== 'skipped');
+  const empty = (confidence = 'none') => ({
+    predictions: input.map((wp) => ({
+      ...wp, predictedTime: null, predictedMinutes: null, confidence,
+    })),
+    info: null,
+  });
+
+  if (!input.length) return { predictions: [], info: null };
+  if (!startTime) return empty();
+
+  let baseStartTime = new Date(startTime);
+  if (isNaN(baseStartTime.getTime())) {
+    const timeMatch = String(startTime).match(/^(\d{1,2}):(\d{2})$/);
+    if (!timeMatch) {
+      console.error('Invalid start time format:', startTime);
+      return empty();
+    }
+    baseStartTime = new Date();
+    baseStartTime.setHours(parseInt(timeMatch[1], 10), parseInt(timeMatch[2], 10), 0, 0);
   }
 
-  console.log('Calculated waypoint duration averages:', allAverages);
+  const names = input.map((w) => w.address || w.name);
+
+  let similar = null;
+  try {
+    similar = await similarSegments(names, routeId, options);
+  } catch (e) {
+    console.warn('[WAYPOINTS] Similar-day segments unavailable, using recent average:', e?.message || e);
+  }
+
+  let segments;
+  let info;
+  if (similar) {
+    segments = similar.segments;
+    info = similar.info;
+  } else {
+    const allAverages = await calculateWaypointAverages(routeId, null, similarDates);
+    if (!allAverages?.length) return empty();
+    segments = names.map((name, index) => {
+      if (index === 0) return { name, minutes: 0, source: 'recent-average', sampleSize: 0 };
+      const avg = allAverages.find((a) => a.name === name);
+      return avg?.averageDuration != null
+        ? { name, minutes: avg.averageDuration, source: 'recent-average', sampleSize: avg.sampleSize }
+        : { name, minutes: null, source: 'none', sampleSize: 0 };
+    });
+    info = {
+      method: 'recent-average',
+      daysUsed: [],
+      broaderSegments: 0,
+      missingSegments: segments.filter((s) => s.source === 'none').length,
+    };
+  }
+
+  // Live pace: only segments with BOTH ends actually completed are
+  // evidence (a projected depart is not an actual). Breaks/lunch are
+  // handled inside computeLivePace — a segment one fell in is dropped,
+  // never counted as slow.
+  const actualMs = input.map((w) =>
+    w.status === 'completed' && w.delivery_time
+      ? new Date(w.delivery_time).getTime()
+      : null
+  );
+  const completedSegments = [];
+  for (let i = 1; i < input.length; i++) {
+    if (actualMs[i] && actualMs[i - 1] && segments[i]?.minutes != null) {
+      completedSegments.push({
+        name: names[i],
+        predictedMinutes: segments[i].minutes,
+        startMs: actualMs[i - 1],
+        endMs: actualMs[i],
+      });
+    }
+  }
+  const pace = computeLivePace(
+    completedSegments, options?.breakEvents || [], waypointPauseMinutes
+  );
+  info = { ...info, pace, lines: null };
+  info.lines = describeSimilarWaypointInfo(info);
 
   // Waypoint predictions should pause for breaks/lunch.
   // We do NOT alter the between-waypoint duration logic; we just shift future predicted clock times.
+  // Restored verbatim Dec 17, 2026 at Dana's direction ("not mess with
+  // the lunch"): the whole day's recorded pause, exactly as before
+  // 8eda846. The Waypoints live offset that pairs with this is restored
+  // too. Do not "fix" this without Dana.
   const pauseMs = Math.max(0, Math.round(Number(waypointPauseMinutes) || 0)) * 60 * 1000;
 
-  // ✅ FIX: Track PREVIOUS waypoint's time for chaining
-  // This is the anchor time that each prediction builds from
   let previousWaypointTime = baseStartTime;
-
   const predictions = input.map((waypoint, index) => {
-    const waypointName = waypoint.address || waypoint.name;
-
-    // If waypoint is already completed, use actual time
-    if (waypoint.status === 'completed' && waypoint.delivery_time) {
-      const deliveryTime = new Date(waypoint.delivery_time);
-      const elapsed = timeDifference(baseStartTime, deliveryTime);
-      
-      // ✅ Update previous time for next waypoint chaining
+    if (actualMs[index]) {
+      const deliveryTime = new Date(actualMs[index]);
       previousWaypointTime = deliveryTime;
-      
-      console.log(`[ACTUAL] ${waypointName}: Completed at ${deliveryTime.toLocaleTimeString()}`);
-      
+      const elapsed = timeDifference(baseStartTime, deliveryTime);
       return {
         ...waypoint,
         predictedTime: deliveryTime,
         predictedMinutes: elapsed,
         actualMinutes: elapsed,
         confidence: 'actual',
-        variance: 0
+        variance: 0,
       };
     }
 
-    // Look up historical average DURATION from previous waypoint
-    const average = allAverages.find(avg => avg.name === waypointName);
-
-    // No historical data for this waypoint
-    if (!average || !average.averageDuration) {
-      console.log(`[NO HISTORY] ${waypointName}: Using default 6 min increment`);
-
-      // Default: 6 minutes from previous waypoint
-      const defaultDuration = 6;
-      const basePredictedTime = new Date(previousWaypointTime.getTime() + defaultDuration * 60 * 1000);
-      const predictedTime = pauseMs > 0 ? new Date(basePredictedTime.getTime() + pauseMs) : basePredictedTime;
-      const predictedMinutes = timeDifference(baseStartTime, predictedTime);
-      
-      // ✅ Update previous time for next waypoint chaining (UNPAUSED)
-      previousWaypointTime = basePredictedTime;
-
-      return {
-        ...waypoint,
-        predictedTime,
-        predictedMinutes,
-        confidence: 'low'
-      };
-    }
-
-    // ✅ KEY FIX: Calculate prediction as:
-    // previous waypoint time + average duration to this waypoint
-    const durationFromPrevious = average.averageDuration;
-    const basePredictedTime = new Date(previousWaypointTime.getTime() + durationFromPrevious * 60 * 1000);
-    const predictedTime = pauseMs > 0 ? new Date(basePredictedTime.getTime() + pauseMs) : basePredictedTime;
-    const predictedMinutes = timeDifference(baseStartTime, predictedTime);
-    
-    console.log(
-      `[PREDICTION] ${waypointName}: ` +
-      `Previous @ ${previousWaypointTime.toLocaleTimeString()} + ` +
-      `${durationFromPrevious} min = ` +
-      `${predictedTime.toLocaleTimeString()}`
-    );
-    
-    // ✅ Update previous time for next waypoint chaining (UNPAUSED)
-    previousWaypointTime = basePredictedTime;
+    const segment = segments[index];
+    // No history for this stop at all: the old flat 6 minutes, now
+    // counted in info so the screen can say a stand-in is in there.
+    // A 0-minute segment IS data (waypoint #0 is the anchor itself;
+    // Dec 17, 2026 anchor audit) and never gets the default.
+    const baseMinutes = segment?.minutes ?? 6;
+    const durationFromPrevious = baseMinutes * pace.factor;
+    const unpaused = new Date(previousWaypointTime.getTime() + durationFromPrevious * 60 * 1000);
+    const predictedTime = pauseMs > 0 ? new Date(unpaused.getTime() + pauseMs) : unpaused;
+    previousWaypointTime = unpaused;
 
     return {
       ...waypoint,
       predictedTime,
-      predictedMinutes,
-      durationFromPrevious, // Include for debugging
-      confidence: average.confidence,
-      sampleSize: average.sampleSize
+      predictedMinutes: timeDifference(baseStartTime, predictedTime),
+      durationFromPrevious,
+      segmentSource: segment?.source || 'none',
+      confidence:
+        segment?.source === 'similar-days' && segment.sampleSize >= 5
+          ? 'high'
+          : segment?.minutes != null && segment.sampleSize >= 3
+            ? 'medium'
+            : 'low',
+      sampleSize: segment?.sampleSize || 0,
     };
   });
 
-  console.log('Generated duration-based chained predictions:', predictions.map(p => ({
-    id: p.id,
-    address: p.address || p.name,
-    predictedTime: p.predictedTime ? p.predictedTime.toLocaleTimeString() : 'none',
-    durationFromPrev: p.durationFromPrevious,
-    confidence: p.confidence
-  })));
-
-  return predictions;
+  return { predictions, info };
 }
+
 
 export function calculateProgressStatus(waypoints, predictions, currentTime) {
   const lastCompleted = waypoints

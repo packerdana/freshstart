@@ -369,9 +369,10 @@ export default function SettingsScreen() {
 
             <div className="pt-3 border-t border-gray-200">
               <p className="text-sm text-gray-700 mb-2">
-                Attach past weather (snow, rain, cold) to your logged days so the
-                prediction model can learn what weather does to this route. It also
-                runs automatically, about once a day, when you open the Today screen.
+                Attach past weather (snow, rain, cold) to your logged days, plus
+                the day before each one, so the prediction can learn what snow
+                already on the road does to this route. It also runs
+                automatically, about once a day, when you open the Today screen.
               </p>
               <Button
                 variant="secondary"

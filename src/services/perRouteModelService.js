@@ -1,4 +1,4 @@
-import { getDayType, isDecemberDate } from '../utils/holidays';
+import { getDayType, isDecemberDate } from '../utils/holidays.js';
 
 /**
  * perRouteModelService — TEST BUILD (branch: per-route-model-test)
@@ -83,10 +83,27 @@ export const MIN_DAYS_FOR_MODEL = 15;
 export const SAFE_BIAS_PERCENTILE = 0.8;
 export const MIN_DAYS_FOR_SAFE_BIAS = 8;
 
-// Weather factor (Dec 16, 2026): minimum weather-tagged days in the pool
-// before the weather adjustment is fitted. Below this the model runs
-// exactly as before.
+// Weather factor (Dec 16, 2026; fixed Dec 17, 2026): minimum usable
+// weather-tagged days across ALL of this route's clean history before the
+// weather adjustment is fitted. It is deliberately NOT a pool minimum:
+// the December pool is December-only, so a 20-day pool minimum kept
+// weather switched off for almost all of December — the month it matters
+// most. The target pool still needs a few tagged days of its own (below)
+// so today's weather can be compared with that pool's normal weather.
 export const MIN_WEATHER_DAYS = 20;
+export const MIN_WEATHER_REFERENCE_DAYS = 4;
+
+// Guardrails, not fitted weights: the slopes come from this route's own
+// days, but a thin or noisy history must not be able to say snow speeds
+// the route up, or swing the supervisor number by hours. Snow is the
+// two-day total (yesterday + the day itself, see effectiveWeather), so
+// its per-inch cap is lower than a one-day snowfall cap would be.
+export const WEATHER_SLOPE_LIMITS = {
+  snowfallPerIn: [0, 30], // minutes per inch of two-day snow
+  precipPerIn: [0, 60], // minutes per inch of precipitation that day
+  tempMinPer10F: [-20, 20], // minutes per 10°F of overnight low
+};
+export const WEATHER_ADJUSTMENT_LIMITS = [-45, 90]; // minutes, total
 
 // Street-time validity floor — matches filterValidHistory() in
 // predictionService.js and the broken-row rule from the Dec 12 analysis
@@ -144,6 +161,44 @@ function normalizeWeather(day) {
     return null;
   }
   return out;
+}
+
+function shiftDateStr(dateStr, days) {
+  const [y, m, d] = String(dateStr).split('-').map(Number);
+  const dt = new Date(y, m - 1, d + days);
+  const yy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+function clamp(value, [lo, hi]) {
+  return Math.min(hi, Math.max(lo, value));
+}
+
+/**
+ * The weather a carrier actually drives in (Dana, Dec 17, 2026: it snowed
+ * overnight, the roads were slippery, and a today-only forecast saw none
+ * of it). Effective snow is yesterday's snowfall + the day's own snowfall.
+ * Daily Open-Meteo totals cannot split "overnight" from yesterday daytime,
+ * so the honest label everywhere is "yesterday + today", not a measured
+ * overnight amount. Precipitation and temperature stay day-of: rain from
+ * yesterday is mostly gone, snow on the road is not.
+ *
+ * The SAME construction is used for history days and for today, so the
+ * learned snow effect matches how it is applied. A day whose own or prior
+ * day's snowfall is unknown returns null (not usable for weather) rather
+ * than quietly treating missing snow as zero.
+ */
+export function effectiveWeather(dayWeather, priorDayWeather) {
+  if (!dayWeather || dayWeather.snowfallIn == null) return null;
+  if (!priorDayWeather || priorDayWeather.snowfallIn == null) return null;
+  return {
+    ...dayWeather,
+    snowfallIn: priorDayWeather.snowfallIn + dayWeather.snowfallIn,
+    snowfallTodayIn: dayWeather.snowfallIn,
+    snowfallYesterdayIn: priorDayWeather.snowfallIn,
+  };
 }
 
 /**
@@ -486,29 +541,62 @@ function computeResiduals(fit, days) {
 }
 
 /**
- * Weather adjustment, fitted as a second stage on the base model's
- * residuals: how much longer (or shorter) than the base model a day ran,
- * explained by that day's weather. Covariates are centered on the tagged
- * days' own means, so an average-weather day adjusts by ~0 and the base
- * model is untouched. Returns null when there are not enough tagged days
- * or the fit does not solve.
+ * Weather adjustment, fitted as a second stage on base-model residuals:
+ * how much longer (or shorter) than the mail model a day ran, explained
+ * by that day's weather.
+ *
+ * Learned from ALL clean history, without letting December peak season
+ * masquerade as a snow effect (Dec 17, 2026 fix):
+ *  - Each day's residual comes from its OWN pool's base fit (December
+ *    days vs the December fit, other days vs the previous-months fit),
+ *    so December's heavier mail and longer days are already accounted
+ *    for before weather sees anything. December days only join once the
+ *    route has the December minimum, for the same reason.
+ *  - Weather is centered within each pool (a December day is compared
+ *    with normal December weather, a July day with normal non-December
+ *    weather). The combined fit therefore learns the within-pool effect
+ *    of a snowier-than-normal day, not "December is slow and snowy".
+ *  - Today is then compared with the TARGET pool's normal weather, so
+ *    an ordinary snowy December day does not get charged twice: once in
+ *    the December average the base prediction starts from, and again as
+ *    a weather add-on.
+ *
+ * `groupedResiduals` is [{ day, residual, poolKey }]. Returns
+ * { fit, reason, taggedDays, poolTaggedDays }; fit is null with a plain
+ * reason key when weather cannot be used yet.
  */
-function fitWeatherAdjustment(residuals) {
-  const tagged = residuals.filter((r) => r.day.weather);
-  if (tagged.length < MIN_WEATHER_DAYS) return null;
+function fitWeatherAdjustment(groupedResiduals, targetPoolKey) {
+  const tagged = groupedResiduals.filter((r) => r.day.weather);
+  const poolTagged = tagged.filter((r) => r.poolKey === targetPoolKey);
+  const base = { taggedDays: tagged.length, poolTaggedDays: poolTagged.length };
+  if (tagged.length < MIN_WEATHER_DAYS) {
+    return { fit: null, reason: 'not-enough-history', ...base };
+  }
+  if (poolTagged.length < MIN_WEATHER_REFERENCE_DAYS) {
+    return { fit: null, reason: 'not-enough-pool', ...base };
+  }
 
-  const means = {
-    snowfallIn: mean(tagged.map((r) => r.day.weather.snowfallIn ?? 0)),
-    precipIn: mean(tagged.map((r) => r.day.weather.precipIn ?? 0)),
-    tempMinF: mean(tagged.map((r) => r.day.weather.tempMinF ?? 0)),
-  };
+  const meansOf = (rows) => ({
+    snowfallIn: mean(rows.map((r) => r.day.weather.snowfallIn ?? 0)),
+    precipIn: mean(rows.map((r) => r.day.weather.precipIn ?? 0)),
+    tempMinF: mean(rows.map((r) => r.day.weather.tempMinF ?? 0)),
+  });
+  const meansByPool = {};
+  for (const r of tagged) {
+    if (!meansByPool[r.poolKey]) {
+      meansByPool[r.poolKey] = meansOf(tagged.filter((x) => x.poolKey === r.poolKey));
+    }
+  }
 
-  const rows = tagged.map((r) => ({
-    streetTime: r.residual,
-    _snow: (r.day.weather.snowfallIn ?? 0) - means.snowfallIn,
-    _precip: (r.day.weather.precipIn ?? 0) - means.precipIn,
-    _cold: ((r.day.weather.tempMinF ?? 0) - means.tempMinF) / 10,
-  }));
+  const rows = tagged.map((r) => {
+    const means = meansByPool[r.poolKey];
+    return {
+      streetTime: r.residual,
+      _snow: (r.day.weather.snowfallIn ?? 0) - means.snowfallIn,
+      _precip: (r.day.weather.precipIn ?? 0) - means.precipIn,
+      _cold: ((r.day.weather.tempMinF ?? 0) - means.tempMinF) / 10,
+    };
+  });
 
   const hasVariance = (f) => {
     const first = f(rows[0]);
@@ -519,7 +607,7 @@ function fitWeatherAdjustment(residuals) {
     { key: 'precipPerIn', f: (r) => r._precip },
     { key: 'tempMinPer10F', f: (r) => r._cold },
   ].filter((t) => hasVariance(t.f));
-  if (!terms.length) return null;
+  if (!terms.length) return { fit: null, reason: 'no-fit', ...base };
 
   // Fit the full set; if the covariates are collinear on this route's
   // days (e.g. every snow day is also the coldest day), the system is
@@ -536,28 +624,43 @@ function fitWeatherAdjustment(residuals) {
       break;
     }
   }
-  if (!fittedTerms) return null;
+  if (!fittedTerms) return { fit: null, reason: 'no-fit', ...base };
 
   const slopes = { snowfallPerIn: 0, precipPerIn: 0, tempMinPer10F: 0 };
-  fittedTerms.forEach((t, i) => { slopes[t.key] = coef[i]; });
+  fittedTerms.forEach((t, i) => {
+    slopes[t.key] = clamp(coef[i], WEATHER_SLOPE_LIMITS[t.key]);
+  });
 
-  return { slopes, means, taggedDays: tagged.length };
+  return {
+    fit: {
+      slopes,
+      // Today's weather is judged against the target pool's normal day.
+      referenceMeans: meansByPool[targetPoolKey],
+      means: meansByPool[targetPoolKey], // older callers / display
+      taggedDays: tagged.length,
+      poolTaggedDays: poolTagged.length,
+    },
+    reason: null,
+    ...base,
+  };
 }
 
 function weatherAdjustmentFor(fitWeather, todayWeather) {
   if (!fitWeather || !todayWeather) return 0;
-  const { slopes, means } = fitWeather;
-  return (
+  const { slopes, referenceMeans: means } = fitWeather;
+  const raw =
     slopes.snowfallPerIn * ((todayWeather.snowfallIn ?? 0) - means.snowfallIn) +
     slopes.precipPerIn * ((todayWeather.precipIn ?? 0) - means.precipIn) +
-    slopes.tempMinPer10F * (((todayWeather.tempMinF ?? 0) - means.tempMinF) / 10)
-  );
+    slopes.tempMinPer10F * (((todayWeather.tempMinF ?? 0) - means.tempMinF) / 10);
+  return clamp(raw, WEATHER_ADJUSTMENT_LIMITS);
 }
 
 function describeWeather(w) {
   if (!w) return '';
   const parts = [];
-  if (w.snowfallIn) parts.push(`snow ${w.snowfallIn} in`);
+  if (w.snowfallIn) {
+    parts.push(`yesterday + today snow ${Number(w.snowfallIn.toFixed(1))} in`);
+  }
   if (w.precipIn) parts.push(`precip ${w.precipIn} in`);
   if (w.tempMinF != null) parts.push(`low ${Math.round(w.tempMinF)}°F`);
   if (w.tempMaxF != null) parts.push(`high ${Math.round(w.tempMaxF)}°F`);
@@ -571,9 +674,13 @@ function describeWeather(w) {
  * @param {Array}  history    The selected route's history (app camelCase rows)
  * @param {string} targetDateStr  YYYY-MM-DD of the day being predicted
  * @param {object} [weatherCtx]  Optional weather context:
- *   { historyWeather: { 'YYYY-MM-DD': weatherDay }, todayWeather: weatherDay }
- *   Days whose dates appear in historyWeather are weather-tagged for the
- *   weather adjustment; todayWeather is today's forecast for the route.
+ *   { historyWeather: { 'YYYY-MM-DD': weatherDay },
+ *     todayWeather: weatherDay, yesterdayWeather: weatherDay }
+ *   historyWeather should include the calendar day before each logged
+ *   day as well as the logged days themselves (the backfill stores both),
+ *   because effective snow is yesterday + the day itself. todayWeather
+ *   is today's forecast and yesterdayWeather yesterday's weather for the
+ *   route location.
  * @returns prediction object compatible with predictionService, or null when
  *          there is not enough clean history (caller falls back).
  */
@@ -581,14 +688,15 @@ export function calculatePerRouteModelPrediction(todayMail, history, targetDateS
   const clean = cleanHistoryForModel(history);
   if (clean.length < MIN_DAYS_FOR_MODEL) return null;
 
-  // Attach stored weather by date when the caller supplied it and the
-  // history rows did not already carry it.
-  if (weatherCtx?.historyWeather) {
-    for (const day of clean) {
-      if (!day.weather && weatherCtx.historyWeather[day.date]) {
-        day.weather = weatherCtx.historyWeather[day.date];
-      }
-    }
+  // Effective weather for every clean day: yesterday's snow + that day's
+  // snow, from the stored weather map (which includes prior calendar
+  // days). A day without both days' snowfall is not weather-usable; it
+  // still counts in the mail model exactly as before.
+  const weatherByDate = weatherCtx?.historyWeather || {};
+  for (const day of clean) {
+    const own = weatherByDate[day.date] || day.weather;
+    const prior = weatherByDate[shiftDateStr(day.date, -1)];
+    day.weather = effectiveWeather(own, prior);
   }
 
   const dayType = getDayType(targetDateStr);
@@ -606,36 +714,82 @@ export function calculatePerRouteModelPrediction(todayMail, history, targetDateS
   const usingDecember = targetIsDecember && decemberDays.length >= MIN_DECEMBER_DAYS;
   const daysUsed = usingDecember ? decemberDays : previousMonthsDays;
 
-  const fit = fitRouteModel(daysUsed);
+  const decemberFit =
+    decemberDays.length >= MIN_DECEMBER_DAYS ? fitRouteModel(decemberDays) : null;
+  const previousMonthsFit = previousMonthsDays.length
+    ? fitRouteModel(previousMonthsDays)
+    : null;
+  const fit = usingDecember ? decemberFit : previousMonthsFit;
   if (!fit) return null;
   const final = predictFromFit(fit, todayMail, dayType);
 
-  // In-sample residuals of the base fit across the pool days — the basis
-  // for both the safe morning number and the weather adjustment.
+  // Pool residuals drive the safe morning number. Weather learning uses
+  // residuals from BOTH pools, each day judged by its own pool's fit —
+  // see fitWeatherAdjustment for why that keeps December peak volume
+  // from being mistaken for a snow effect.
   const residuals = computeResiduals(fit, daysUsed);
+  const targetPoolKey = usingDecember ? 'december' : 'previous-months';
+  const weatherResiduals = [
+    ...(previousMonthsFit
+      ? computeResiduals(previousMonthsFit, previousMonthsDays).map((r) => ({
+          ...r, poolKey: 'previous-months',
+        }))
+      : []),
+    ...(decemberFit
+      ? computeResiduals(decemberFit, decemberDays).map((r) => ({
+          ...r, poolKey: 'december',
+        }))
+      : []),
+  ];
 
-  // ── Weather adjustment (only when enough pool days are tagged) ──
+  // ── Weather: always a visible line, used or not (Dana, Dec 17, 2026) ──
+  const todayEffective = effectiveWeather(
+    weatherCtx?.todayWeather,
+    weatherCtx?.yesterdayWeather || weatherCtx?.priorDayWeather
+  );
+  const weatherResult = fitWeatherAdjustment(weatherResiduals, targetPoolKey);
   let weatherAdj = 0;
-  let weatherInfo = { used: false, taggedDays: residuals.filter((r) => r.day.weather).length, poolDays: daysUsed.length };
-  const weatherFit = fitWeatherAdjustment(residuals);
-  if (weatherFit && weatherCtx?.todayWeather) {
-    weatherAdj = weatherAdjustmentFor(weatherFit, weatherCtx.todayWeather);
-    weatherInfo = {
-      used: true,
-      taggedDays: weatherFit.taggedDays,
-      poolDays: daysUsed.length,
-      adjustment: Math.round(weatherAdj),
-      slopes: weatherFit.slopes,
-      means: weatherFit.means,
-      todayWeather: weatherCtx.todayWeather,
-    };
-    final.lines.push({
-      key: 'weather',
-      label: `Weather (${describeWeather(weatherCtx.todayWeather) || 'forecast'})`,
-      minutes: weatherAdj,
-    });
-    final.streetTime += weatherAdj;
+  let weatherStatus;
+  if (!weatherCtx?.todayWeather || !todayEffective) {
+    weatherStatus = 'unavailable';
+  } else if (!weatherResult.fit) {
+    weatherStatus = weatherResult.reason;
+  } else {
+    weatherStatus = 'used';
+    weatherAdj = weatherAdjustmentFor(weatherResult.fit, todayEffective);
   }
+
+  const poolLabel = usingDecember ? 'December' : 'previous-months';
+  const weatherLabel =
+    weatherStatus === 'used'
+      ? `Weather (${describeWeather(todayEffective) || 'no snow or rain'})`
+      : weatherStatus === 'unavailable'
+        ? 'Weather (today\'s weather unavailable)'
+        : weatherStatus === 'not-enough-pool'
+          ? `Weather (not enough weather-tagged ${poolLabel} days yet, ${weatherResult.poolTaggedDays} of ${MIN_WEATHER_REFERENCE_DAYS})`
+          : weatherStatus === 'no-fit'
+            ? 'Weather (could not learn a weather effect yet)'
+            : `Weather (not enough weather-tagged days yet, ${weatherResult.taggedDays} of ${MIN_WEATHER_DAYS})`;
+  final.lines.push({ key: 'weather', label: weatherLabel, minutes: weatherAdj });
+  final.streetTime += weatherAdj;
+
+  const weatherInfo = {
+    used: weatherStatus === 'used',
+    status: weatherStatus,
+    taggedDays: weatherResult.taggedDays,
+    minDays: MIN_WEATHER_DAYS,
+    poolDays: daysUsed.length,
+    poolTaggedDays: weatherResult.poolTaggedDays,
+    minPoolTaggedDays: MIN_WEATHER_REFERENCE_DAYS,
+    poolName: poolLabel,
+    adjustment: Math.round(weatherAdj),
+    slopes: weatherResult.fit?.slopes || null,
+    referenceMeans: weatherResult.fit?.referenceMeans || null,
+    means: weatherResult.fit?.referenceMeans || null,
+    todayWeather: todayEffective,
+    todayRawWeather: weatherCtx?.todayWeather || null,
+    yesterdayWeather: weatherCtx?.yesterdayWeather || weatherCtx?.priorDayWeather || null,
+  };
 
   // ── Safe morning number: point prediction + P80 of residuals ──
   const pointStreetTime = final.streetTime;

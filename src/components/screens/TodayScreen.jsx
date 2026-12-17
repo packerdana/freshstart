@@ -363,8 +363,13 @@ export default function TodayScreen() {
         lunchActive: breakState.lunchActive || false,
         breakActive: breakState.breakActive || false,
         todaysBreaks: breakState.todaysBreaks || [],
-        allBreaksDone: !breakState.lunchActive && !breakState.breakActive && (breakState.todaysBreaks || []).length > 0,
+        // Timestamped breaks/lunch, so live waypoint pace never counts
+        // a break as slow pace.
+        breakEvents: breakState.breakEvents || [],
         loadTruckTime: breakState.loadTruckTime || 0,  // FIXED: Pass actual measured load truck time (in seconds)
+        // Actual 722 once captured at route start, so clock-out can
+        // move by the office deviation (actual - formula) only.
+        actualOfficeMinutes: todayInputs.actualOfficeTime || 0,
       };
 
       // Weather (TEST BUILD): a throttled background pass keeps this
@@ -374,11 +379,21 @@ export default function TodayScreen() {
       // Any failure degrades to no weather — the prediction still runs.
       let weatherCtx = null;
       if (currentRouteId) {
-        maybeAutoBackfillWeather(currentRouteId);
         const cached = weatherCtxRef.current;
         if (cached && cached.routeId === currentRouteId && cached.date === today) {
           weatherCtx = cached.ctx;
         } else {
+          // If today's backfill is due, give it a few seconds before
+          // reading weather — reading first meant the newly tagged days
+          // only showed up tomorrow. On timeout it keeps running in the
+          // background and the prediction goes ahead with what is stored.
+          const backfill = maybeAutoBackfillWeather(currentRouteId);
+          if (backfill) {
+            await Promise.race([
+              backfill,
+              new Promise((resolve) => setTimeout(resolve, 10000)),
+            ]);
+          }
           weatherCtx = await getWeatherContextForPrediction(currentRouteId);
           weatherCtxRef.current = { routeId: currentRouteId, date: today, ctx: weatherCtx };
         }
@@ -391,9 +406,12 @@ export default function TodayScreen() {
       // recorded. Only a value backed by real loading history is
       // passed (info.pool is set); the store's no-history fallback is
       // not used here — predictionService keeps its own formula for
-      // that case.
+      // that case. Fetched even when the actual load is recorded
+      // (Dec 17, 2026): clock-out needs the estimate to move by the
+      // deviation (actual - typical), and the pool residuals feed
+      // the safe depart margin.
       const packageCount = (todayMail.parcels || 0) + (todayMail.sprs || 0);
-      if (packageCount > 0 && !(breakStatus.loadTruckTime > 0)) {
+      if (packageCount > 0) {
         try {
           if (!loadHistoryRequestedRef.current) {
             const userId = useAuthStore.getState().user?.id;
@@ -406,6 +424,7 @@ export default function TodayScreen() {
           if (loadInfo && loadInfo.pool && loadInfo.seconds > 0) {
             breakStatus.estimatedLoadMinutes = Math.round(loadInfo.seconds / 60);
             breakStatus.estimatedLoadPool = loadInfo.pool;
+            breakStatus.loadResiduals = loadInfo.residuals || [];
           }
         } catch (e) {
           console.warn('[TodayScreen] Expected-load estimate unavailable:', e);
@@ -416,6 +435,38 @@ export default function TodayScreen() {
         const pauseMinutes = Math.round((waypointPausedSeconds || 0) / 60);
         const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus, weatherCtx);
         setPrediction(pred);
+
+        // Morning-number snapshot (Dana, Dec 17 2026). The live
+        // prediction recomputes all day, so what completion used to
+        // save was the last live estimate, never the number given
+        // in the morning. Keep updating this snapshot only while
+        // the route has not started and no waypoint is marked;
+        // the first mark freezes it. It rides dailyLog, which
+        // already autosaves to route_history, so no new column.
+        try {
+          const state = useRouteStore.getState();
+          const anyMarked = (state.waypoints || []).some((w) => w.status === 'completed' && w.delivery_time);
+          if (pred?.clockOutTime instanceof Date && !state.routeStarted && !anyMarked) {
+            const hhmm = (d) => d.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' });
+            const snap = {
+              clockOut: hhmm(pred.clockOutTime),
+              pointClockOut: pred.pointClockOutTime instanceof Date ? hhmm(pred.pointClockOutTime) : null,
+              depart: pred.projectedDepartTime instanceof Date ? hhmm(pred.projectedDepartTime) : null,
+              officeMinutes: Math.round(pred.officeTime || 0) || null,
+              streetMinutes: Math.round(pred.streetTime || 0) || null,
+              estimatedLoadMinutes: pred.estimatedLoadMinutes || null,
+              pmOfficeMinutes: pred.pmOfficeTime || null,
+              date: today,
+              capturedAt: new Date().toISOString(),
+            };
+            const existing = state.todayInputs?.dailyLog?.morningPrediction;
+            const same = existing && ['clockOut', 'pointClockOut', 'depart', 'officeMinutes', 'streetMinutes', 'estimatedLoadMinutes', 'pmOfficeMinutes', 'date']
+              .every((k) => existing[k] === snap[k]);
+            if (!same) {
+              updateTodayInputs({ dailyLog: { ...(state.todayInputs?.dailyLog || {}), morningPrediction: snap } });
+            }
+          }
+        } catch (e) { console.warn('[TodayScreen] Morning snapshot skipped:', e?.message || e); }
       } catch (error) {
         console.error('[TodayScreen] Error calculating prediction:', error);
         setPrediction(null);
@@ -1156,6 +1207,22 @@ export default function TodayScreen() {
         mailNotDelivered: historyData.mailNotDelivered || false,
         notes: historyData.notes || null,
         weekTotal: 0,
+        // End of Day insight cards (Dec 17 2026), each removable
+        // on its own. Morning pieces prefer the frozen snapshot;
+        // the live prediction at completion is the fallback.
+        insights: {
+          routeId: currentRouteId,
+          history: history || [],
+          morningPrediction: todayInputs.dailyLog?.morningPrediction?.date === historyData.date
+            ? todayInputs.dailyLog.morningPrediction : null,
+          actualLoadMinutes: prediction?.loadTruckTimeSource === 'actual' ? prediction.loadTruckTime : null,
+          estimatedLoadMinutes: todayInputs.dailyLog?.morningPrediction?.estimatedLoadMinutes || prediction?.estimatedLoadMinutes || null,
+          predictedPmOfficeMinutes: todayInputs.dailyLog?.morningPrediction?.pmOfficeMinutes || prediction?.pmOfficeTime || null,
+          breakEvents: useBreakStore.getState().breakEvents || [],
+          todayMarks: (waypoints || [])
+            .filter((w) => w.status === 'completed' && w.delivery_time)
+            .map((w) => ({ name: w.address, sequence: Number(w.sequence_number), timeMs: new Date(w.delivery_time).getTime() })),
+        },
       };
 
       setEodReportData(reportData);
@@ -1338,6 +1405,36 @@ export default function TodayScreen() {
       : `Model's middle estimate: ${fmt(point)} — this route usually finishes under its estimate, so the safe time above sits ${Math.abs(safe.biasMinutes)} min under it.`;
   }, [prediction, clockOutSanity?.time]);
 
+  // Projected depart headline (Dana, Dec 17, 2026): the big morning
+  // time is when he actually pulls out — office done plus load, safe
+  // (late-biased) number first. Office-done and the middle estimate
+  // stay visible underneath, clearly labeled, never the headline.
+  const departDisplay = useMemo(() => {
+    if (!prediction?.safeDepartTime && !prediction?.projectedDepartTime) return null;
+    const fmt = (d) => new Date(d).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    const safe = prediction.safeDepart || {};
+    const loadMin = Math.round(prediction.loadTruckTime || 0);
+    const loadText = prediction.loadTruckTimeSource === 'actual'
+      ? `load ${loadMin} min (recorded)`
+      : `load about ${loadMin} min (${prediction.estimatedLoadPool === 'December' ? 'your December loads' : prediction.estimatedLoadPool ? 'your load history' : 'rough estimate, no load history yet'})`;
+    const dev = prediction.morningDeviations || {};
+    const devParts = [];
+    if (dev.loadDeviationMinutes) devParts.push(`load ran ${Math.abs(dev.loadDeviationMinutes)} min ${dev.loadDeviationMinutes > 0 ? 'over' : 'under'} typical`);
+    if (dev.officeDeviationMinutes) devParts.push(`office ran ${Math.abs(dev.officeDeviationMinutes)} min ${dev.officeDeviationMinutes > 0 ? 'over' : 'under'} the estimate`);
+    return {
+      headline: fmt(prediction.safeDepartTime || prediction.projectedDepartTime),
+      split: prediction.leaveOfficeTime
+        ? `Office done about ${fmt(prediction.leaveOfficeTime)} + ${loadText}.`
+        : `${loadText}.`,
+      middle: safe.applied && safe.marginMinutes > 0 && prediction.pointDepartTime
+        ? `Middle estimate ${fmt(prediction.pointDepartTime)} — the time above adds a ${safe.marginMinutes} min safety margin, so you beat it on about 4 of 5 mornings like this.`
+        : null,
+      deviation: !prediction.waypointEnhanced && devParts.length
+        ? `Return time includes it: ${devParts.join('; ')}.`
+        : null,
+    };
+  }, [prediction]);
+
   return (
     <div className="px-4 pt-6 pb-24 max-w-4xl mx-auto space-y-5">
       {volumesSaveError ? (
@@ -1475,6 +1572,17 @@ export default function TodayScreen() {
             )}
           </div>
 
+          {departDisplay && (
+            <div className="bg-gray-50 rounded-lg p-4 mb-3 border border-gray-200">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Projected depart — out the door, load included</p>
+              <p className="text-4xl font-extrabold text-gray-900 tracking-tight tabular-nums mt-1">{departDisplay.headline}</p>
+              <p className="text-xs text-gray-700 mt-1">{departDisplay.split}</p>
+              {departDisplay.middle && (
+                <p className="text-xs text-gray-500 mt-1">{departDisplay.middle}</p>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
               <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Projected return</p>
@@ -1487,6 +1595,12 @@ export default function TodayScreen() {
               {pointEstimateText && (
                 <p className="text-xs text-gray-500 mt-1">{pointEstimateText}</p>
               )}
+              {departDisplay?.deviation && (
+                <p className="text-xs text-gray-700 mt-1">{departDisplay.deviation}</p>
+              )}
+              {prediction.waypointEnhanced && (prediction.waypointInfo?.lines || []).map((line, i) => (
+                <p key={i} className="text-xs text-gray-700 mt-1">{line}</p>
+              ))}
               <p className="text-xs text-gray-500 mt-1">Updates as you complete waypoints.</p>
             </div>
 
@@ -1500,19 +1614,6 @@ export default function TodayScreen() {
             </div>
           </div>
 
-          {prediction?.projectedDepartTime && (
-            <div className="bg-gray-50 rounded-lg p-4 mt-3 border border-gray-200">
-              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">
-                Projected depart (with Load{prediction.loadTruckTimeSource === 'estimate' ? ' est.' : ''})
-              </p>
-              <p className="text-2xl font-extrabold text-gray-900 tracking-tight tabular-nums mt-1">
-                {new Date(prediction.projectedDepartTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
-              </p>
-              <p className="text-xs text-gray-500 mt-1">
-                Your last move to the street: office work, load the truck, then out. Load time counts in street time.
-              </p>
-            </div>
-          )}
 
           <p className="text-[11px] text-gray-500 mt-3">
             Built by carriers for carriers. Personal planning tool—follow local instructions.
@@ -2041,20 +2142,16 @@ export default function TodayScreen() {
                 <p className="text-sm font-semibold text-gray-700 mb-2">Leave Office</p>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <p className="text-xs text-gray-500">Predicted 722 Done</p>
+                    <p className="text-xs text-gray-500">Projected Depart (load included)</p>
                     <p className="text-lg font-bold text-blue-700">
-                      {prediction?.leaveOfficeTime
-                        ? new Date(prediction.leaveOfficeTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+                      {prediction?.projectedDepartTime
+                        ? new Date(prediction.projectedDepartTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
                         : '—'}
                     </p>
-                    {prediction?.leaveOfficeTime && (preRouteLoadingMinutes || 0) > 0 && (
+                    {prediction?.leaveOfficeTime && (
                       <p className="text-xs text-gray-500 mt-1">
-                        Projected depart (with Load): {addMinutes(new Date(prediction.leaveOfficeTime), preRouteLoadingMinutes).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
-                      </p>
-                    )}
-                    {prediction?.leaveOfficeTime && (preRouteLoadingMinutes || 0) <= 0 && prediction?.projectedDepartTime && (
-                      <p className="text-xs text-gray-500 mt-1">
-                        Projected depart (with Load{prediction.loadTruckTimeSource === 'estimate' ? ' est.' : ''}): {new Date(prediction.projectedDepartTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                        Office done about {new Date(prediction.leaveOfficeTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                        {prediction?.loadTruckTime ? ` + load ${Math.round(prediction.loadTruckTime)} min${prediction.loadTruckTimeSource === 'actual' ? ' (recorded)' : ' (est.)'}` : ''}
                       </p>
                     )}
                   </div>
@@ -2083,7 +2180,7 @@ export default function TodayScreen() {
                             const base = new Date(prediction.leaveOfficeTime);
                             const projected = (preRouteLoadingMinutes || 0) > 0
                               ? addMinutes(base, preRouteLoadingMinutes)
-                              : (prediction.projectedDepartTime ? new Date(prediction.projectedDepartTime) : base);
+                              : (prediction.pointDepartTime ? new Date(prediction.pointDepartTime) : base); // variance vs the middle estimate, not the safe margin
                             return `${Math.round((new Date(streetTimeSession.start_time) - projected) / 60000)} min`;
                           })()
                         : '—'}

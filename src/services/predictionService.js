@@ -4,7 +4,9 @@ import { parseTime, addMinutes, timeDifference } from '../utils/time';
 import { getDayType, canExceedStreetTimeLimit, isDecemberDate } from '../utils/holidays';
 import { findSimilarDays } from './similarDayService';
 import { calculatePerRouteModelPrediction, MIN_DECEMBER_DAYS } from './perRouteModelService';
-import { estimateReturnTime, predictWaypointTimes } from './waypointPredictionService';
+import { estimateReturnTime, predictWaypointTimesDetailed } from './waypointPredictionService';
+import { officeResidualsFromHistory, computeDepartTimes, morningDeviations } from '../utils/departPrediction';
+import { typicalPmOfficeMinutes } from '../utils/paidCrossings';
 
 function getStreetTime(day) {
   if (day.streetTimeNormalized != null && day.streetTimeNormalized > 0) {
@@ -385,63 +387,104 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
       ? streetPrediction.safeStreetTime
       : totalStreetTime;
 
-  // Projected depart (Dana, Dec 14, 2026): leaveOfficeTime is when the
-  // office work is done, but Dana's actual last move to the street comes
-  // after the load block — he moves to 721, loads the truck, comes back
-  // to finish office work, then leaves for good. So the realistic
-  // "when do I pull out" time is leave + load, using the same load
-  // minutes as loadTruckTime above (actual once recorded, otherwise the
-  // estimate). Deliberately NOT folded into clockOutTime below:
-  // historical street time already includes load minutes, so adding it
-  // there too would double-count. Waypoint predictions keep using
-  // leaveOfficeTime, unchanged.
-  const projectedDepartTime = addMinutes(leaveOfficeTime, loadTruckTime);
+  // Projected depart is the headline morning time (Dana, Dec 17,
+  // 2026; line added Dec 14). leaveOfficeTime is when the 722 office
+  // work is done, but the actual last move to the street comes after
+  // the load block — move to 721, load the truck, come back to finish
+  // office work, then leave for good. The Dec 17 analysis: Dana beats
+  // the office formula by ~12 min on an average day, yet December
+  // departure ran ~28 min later than the leave time said, because
+  // load (~35 min in December) was missing from it. So depart =
+  // office done + load, load included exactly once, and the headline
+  // is the SAFE depart: point + the P80 of (office residual + load
+  // residual), same late-biased philosophy as the safe clock-out.
+  // Method, fallbacks and tests: utils/departPrediction.
+  const { pointDepartTime, safeDepartTime, safeDepart } = computeDepartTimes({
+    officeDoneTime: leaveOfficeTime,
+    loadMinutes: loadTruckTime,
+    officeResiduals: officeResidualsFromHistory(history),
+    loadResiduals: breakStatus?.loadResiduals || [],
+    loadKnown: loadTruckTimeSource === 'actual',
+  });
+  // Existing consumers read projectedDepartTime; it is now the safe
+  // headline. The point estimate stays available, smaller.
+  const projectedDepartTime = safeDepartTime;
 
-  // Clock out = leave + street time (load truck is DURING street time, not added separately)
-  let clockOutTime = addMinutes(leaveOfficeTime, headlineStreetTime);
-  let pointClockOutTime = addMinutes(leaveOfficeTime, totalStreetTime);
+  // Clock out = leave + street time. The full load is deliberately
+  // NOT added: historical street time already includes a typical
+  // load, so adding it would double-count. What street history has
+  // NOT seen is today running longer than typical — Dec 17, 2026 the
+  // actual load was 45.1 min against a ~38 min December-pool fit, and
+  // the morning clock-out never moved for it. So once actuals are
+  // recorded, clock-out moves by the DEVIATIONS only: (actual load -
+  // estimated load) + (actual 722 - formula 722). Typical morning =
+  // zero change. The estimated load must be the history estimate, not
+  // the 0.4-min/piece formula (which runs ~20 min over a December
+  // fit and would invent a negative deviation), so the deviation is
+  // only taken when the caller supplied a history estimate.
+  const deviations = morningDeviations({
+    actualLoadMinutes: loadTruckTimeSource === 'actual' ? loadTruckTime : 0,
+    estimatedLoadMinutes: breakStatus?.estimatedLoadMinutes || 0,
+    actualOfficeMinutes: breakStatus?.actualOfficeMinutes || 0,
+    predictedOfficeMinutes: totalOfficeTime,
+  });
 
-  // Estimate PM office (744) from history, but cap it at P85 so "helping others" outliers
-  // don't inflate the route prediction.
-  // CRITICAL FIX (Feb 2026): If all breaks have been taken during the route,
-  // do NOT add any PM office buffer time. This prevents the 60+ minute gap issue
-  // where End of Tour shows way too late (e.g., 6:10 PM instead of 5:00 PM).
-  const breaksAlreadyTaken = breakStatus && breakStatus.allBreaksDone;
-  
-  let pmOfficeAvg = 0;
-  let pmOfficeP85 = 0;
-  let pmOfficeUsed = 0;
+  let clockOutTime = addMinutes(leaveOfficeTime, headlineStreetTime + deviations.totalDeviationMinutes);
+  let pointClockOutTime = addMinutes(leaveOfficeTime, totalStreetTime + deviations.totalDeviationMinutes);
 
-  if (!breaksAlreadyTaken) {
-    // Only include historical 744 time if breaks HAVEN'T been taken yet
-    const pmOfficeSamples = (history || [])
-      .filter((d) => {
-        const v = Number(d.pmOfficeTime ?? d.pm_office_time ?? 0) || 0;
-        return v > 0;
-      })
-      // history is already limited upstream in many calls, but we enforce last ~30 records here.
-      .slice(0, 30)
-      .map((d) => Number(d.pmOfficeTime ?? d.pm_office_time ?? 0) || 0);
-
-    if (pmOfficeSamples.length) {
-      const sorted = [...pmOfficeSamples].sort((a, b) => a - b);
-      const avg = sorted.reduce((s, n) => s + n, 0) / sorted.length;
-      const idx = Math.max(0, Math.min(sorted.length - 1, Math.ceil(0.85 * sorted.length) - 1));
-      const p85 = sorted[idx];
-
-      pmOfficeAvg = Math.round(avg);
-      pmOfficeP85 = Math.round(p85);
-      pmOfficeUsed = Math.min(pmOfficeAvg, pmOfficeP85);
-    }
-  }
+  // Estimate PM office (744) from history, capped at P85 so "helping
+  // others" outliers don't inflate the route prediction, and samples
+  // over the app's 60-minute 744 validity limit are left out.
+  // FIXED Dec 17, 2026: this used to be skipped entirely when
+  // breakStatus.allBreaksDone — which TodayScreen set true after ANY
+  // break was taken and finished — so taking a 10-minute break made
+  // PM office vanish from clock-out. 744 is work waiting back at the
+  // office; breaks on the street do not make it go away. The old
+  // 60-minute-gap worry behind that gate is handled by the P85 cap
+  // and the sample limit here, not by dropping 744.
+  const pmOffice = typicalPmOfficeMinutes(history);
+  const pmOfficeAvg = pmOffice.avg;
+  const pmOfficeP85 = pmOffice.p85;
+  const pmOfficeUsed = pmOffice.used;
 
   let waypointEnhanced = false;
   let returnTimeEstimate = null;
+  let waypointInfo = null;
 
   if (waypoints && waypoints.length > 0 && routeId) {
     const similarDates = streetPrediction?.matchedDates?.map((m) => m.date) || null;
-    const predictions = await predictWaypointTimes(waypoints, leaveOfficeTime, routeId, waypointPauseMinutes, similarDates);
-    returnTimeEstimate = estimateReturnTime(waypoints, predictions, leaveOfficeTime);
+    // Anchor (fixed Dec 17, 2026): historical waypoint segment
+    // durations are measured from waypoint #0, the ACTUAL physical
+    // departure (waypointHistoryService groupDeliveriesByDate starts
+    // at the seq-0 "Leave Post Office" delivery_time), and the
+    // Waypoints screen anchors the same way. This path used to anchor
+    // those segments at leaveOfficeTime — 722 done, load missing — so
+    // a December morning chain started a whole load (~35 min) early.
+    // That, plus the override below, is how the morning headline
+    // could say ~5:00 PM while the live waypoint screen said ~5:30.
+    // Anchor at the point depart (the middle estimate; the safe
+    // margin belongs to the headline, not to segment chaining).
+    // Once waypoints are completed their actual times take over the
+    // chain, so the anchor only matters before departure.
+    // Similar-volume segments + live pace (Dana, Dec 17, 2026): the
+    // chain's segments come from this route's own closest days by
+    // volume, matched with this route's fitted weights (the model's
+    // when it ran), and the rest of the route stretches or eases with
+    // today's actual pace. The morning headline above is unchanged —
+    // the chain still only takes over once a waypoint is completed,
+    // it just no longer jumps to average-day segments when it does.
+    const { predictions, info } = await predictWaypointTimesDetailed(
+      waypoints, pointDepartTime, routeId, waypointPauseMinutes, similarDates,
+      {
+        todayMail,
+        history,
+        targetDateStr: toDateString(),
+        breakEvents: breakStatus?.breakEvents || [],
+        weights: streetPrediction?.modelWeights || null,
+      }
+    );
+    waypointInfo = info;
+    returnTimeEstimate = estimateReturnTime(waypoints, predictions, pointDepartTime);
 
     if (returnTimeEstimate && returnTimeEstimate.predictedReturnTime) {
       const hasCompletedWaypoints = waypoints.some(wp => wp.status === 'completed');
@@ -451,7 +494,7 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
       const waypointReturn = returnTimeEstimate.predictedReturnTime;
       const timeBasedClockOut = clockOutTime;
 
-      const isBeforeLeave = waypointReturn < leaveOfficeTime;
+      const isBeforeLeave = waypointReturn < pointDepartTime;
       const isSuspiciouslyEarly = (timeBasedClockOut - waypointReturn) > (120 * 60 * 1000); // 2 hours in ms
 
       if (isBeforeLeave || isSuspiciouslyEarly) {
@@ -462,7 +505,18 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
           isBeforeLeave,
           isSuspiciouslyEarly
         });
-      } else if (hasCompletedWaypoints || returnTimeEstimate.confidence !== 'low') {
+      } else if (hasCompletedWaypoints) {
+        // Live actuals win once the day is actually unfolding — and
+        // only then (Dec 17, 2026). This used to also override on
+        // `confidence !== 'low'`, which is true on any route with a
+        // few weeks of waypoint history, so the MORNING headline was
+        // silently the waypoint chain: last-30-days average segments,
+        // no volume adjustment, no December pool, no weather, no safe
+        // margin, anchored before the load. The per-route safe model
+        // above is the morning number; the chain takes over from the
+        // first completed waypoint, when it is anchored to reality.
+        // No deviation adjustment on top: actual waypoint times
+        // already contain today's load and office morning.
         clockOutTime = waypointReturn;
         waypointEnhanced = true;
       }
@@ -487,6 +541,12 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
     loadTruckTime: loadTruckTime,
     loadTruckTimeSource: loadTruckTimeSource,
     projectedDepartTime: projectedDepartTime,
+    pointDepartTime,
+    safeDepartTime,
+    safeDepart,
+    morningDeviations: deviations,
+    estimatedLoadMinutes: breakStatus?.estimatedLoadMinutes || null,
+    estimatedLoadPool: breakStatus?.estimatedLoadPool || null,
     leaveOfficeTime,
     clockOutTime,
     overtime,
@@ -503,5 +563,6 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
     },
     waypointEnhanced,
     returnTimeEstimate,
+    waypointInfo,
   };
 }

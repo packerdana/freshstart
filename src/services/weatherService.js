@@ -6,8 +6,9 @@ import { supabase } from '../lib/supabase';
  * Daily weather for a route's location, from Open-Meteo (no API key):
  *  - Archive API  (archive-api.open-meteo.com)  — actual past weather,
  *    used to backfill a route's logged history days.
- *  - Forecast API (api.open-meteo.com)         — today's forecast, used
- *    by the morning prediction.
+ *  - Forecast API (api.open-meteo.com)         — yesterday + today's
+ *    forecast, used by the morning prediction (snow already on the road
+ *    this morning counts, not just snow still to fall).
  *  - Geocoding API                              — resolves a ZIP to
  *    coordinates for the per-route location setting.
  *
@@ -93,6 +94,22 @@ export async function fetchForecastWeather(lat, lon, dateStr) {
   if (!res.ok) throw new Error(`Open-Meteo forecast failed: HTTP ${res.status}`);
   const byDate = parseDaily(await res.json());
   return byDate[dateStr] || null;
+}
+
+/**
+ * Yesterday and today in one forecast request (past_days=1). The archive
+ * lags several days, so yesterday comes from the forecast API's recent
+ * past, not the archive. Returns { 'YYYY-MM-DD': weatherDay }; callers
+ * pick the dates they need and treat a missing date as unavailable.
+ */
+export async function fetchRecentForecastWeather(lat, lon) {
+  const url =
+    `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+    `&daily=${DAILY_VARS}&${UNIT_PARAMS}&timezone=auto` +
+    `&past_days=1&forecast_days=1`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Open-Meteo forecast failed: HTTP ${res.status}`);
+  return parseDaily(await res.json());
 }
 
 /**

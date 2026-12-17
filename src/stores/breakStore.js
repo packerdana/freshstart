@@ -725,6 +725,10 @@ const useBreakStore = create(
         pool: estimate.pool,
         decemberCount: estimate.decemberCount,
         usedFit: estimate.usedFit,
+        poolSize: estimate.poolSize,
+        // Pool residuals (actual - fitted load minutes) for the safe
+        // depart margin; see utils/departPrediction.
+        residuals: estimate.residuals || [],
       };
     }
 
