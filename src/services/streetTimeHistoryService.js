@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { fetchRestJSON, getAccessTokenFromStorage, withTimeout } from './supabaseRestFallback';
 import { deriveOfficeTimeMinutes, findFirst721 } from '../utils/deriveOfficeTime';
+import { mergeHistoryDays } from '../utils/historySummary';
 
 /**
  * Street Time History Service
@@ -23,229 +24,83 @@ const CODE_NAMES = {
  * @returns {Promise<Array>} Array of date summaries
  */
 export async function getStreetTimeSummaryByDate(currentRouteId) {
+  if (!currentRouteId) return [];
+  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+  const token = getAccessTokenFromStorage();
+  let routeStartTime = '07:30';
   try {
-    if (!currentRouteId) {
-      console.warn('[STREET TIME SERVICE] No route ID provided');
-      return [];
-    }
+    const { data } = await withTimeout(
+      supabase.from('routes').select('start_time').eq('id', currentRouteId).maybeSingle(),
+      6000, 'routes start_time query');
+    if (data?.start_time) routeStartTime = data.start_time;
+  } catch { /* default is fine */ }
 
-    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-    const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-    const token = getAccessTokenFromStorage();
+  const rest = (path, query, label) => fetchRestJSON({
+    supabaseUrl, anonKey, token, path, timeoutMs: 20000, label, query });
 
-    // Fetch the route's configured start time (used to derive 722 when it's not explicitly recorded)
-    let routeStartTime = '07:30';
+  // route_history is the spine (see utils/historySummary.js). A failure in
+  // either table alone must never blank the screen.
+  const RH = 'date,street_time,office_time,actual_office_time,office_722_time,pm_office_time,exclude_from_averages,exclusion_reason,auxiliary_assistance,assistance_minutes';
+  const loadRouteHistory = async () => {
     try {
-      const { data: routeRow, error: routeErr } = await withTimeout(
-        supabase.from('routes').select('start_time').eq('id', currentRouteId).maybeSingle(),
-        6000,
-        'routes start_time query'
-      );
-      if (!routeErr && routeRow?.start_time) routeStartTime = routeRow.start_time;
-    } catch (e) {
-      // Non-fatal; we'll just fall back to default.
-      console.warn('[STREET TIME SERVICE] Could not load route start_time; using default 07:30');
-    }
-
-    // Filter by CURRENT ROUTE only
-    let data = [];
-    try {
-      const { data: rows, error } = await withTimeout(
-        supabase
-          .from('operation_codes')
-          .select('date, code, duration_minutes, start_time, route_id, session_id, end_time')
-          .eq('route_id', currentRouteId)
-          .not('end_time', 'is', null)
-          .order('date', { ascending: false }),
-        8000,
-        'operation_codes summary query'
-      );
+      const { data, error } = await withTimeout(
+        supabase.from('route_history').select(RH).eq('route_id', currentRouteId)
+          .order('date', { ascending: false }).limit(2000),
+        20000, 'route_history timeline query');
       if (error) throw error;
-      data = rows || [];
+      return data || [];
     } catch (e) {
-      console.warn('[STREET TIME SERVICE] Falling back to REST operation_codes summary:', e?.message || e);
-      if (supabaseUrl && anonKey) {
-        const rows = await fetchRestJSON({
-          supabaseUrl,
-          anonKey,
-          token,
-          path: '/rest/v1/operation_codes',
-          timeoutMs: 12000,
-          label: 'REST operation_codes summary',
-          query: {
-            select: 'date,code,duration_minutes,start_time,route_id,session_id,end_time',
-            route_id: `eq.${currentRouteId}`,
-            end_time: 'is.not.null',
-            order: 'date.desc',
-          },
-        });
-        data = Array.isArray(rows) ? rows : [];
-      } else {
-        throw e;
-      }
+      console.warn('[STREET TIME SERVICE] route_history REST fallback:', e?.message || e);
+      const rows = await rest('/rest/v1/route_history',
+        { select: RH, route_id: `eq.${currentRouteId}`, order: 'date.desc', limit: 2000 },
+        'REST route_history timeline');
+      return Array.isArray(rows) ? rows : [];
     }
+  };
 
-    console.log('[STREET TIME SERVICE] Loaded', data.length, 'operation codes for route', currentRouteId);
-
-    // Group by date and sum durations by code
-    const dateMap = new Map();
-
-    data.forEach((record) => {
-      if (!dateMap.has(record.date)) {
-        dateMap.set(record.date, {
-          date: record.date,
-          route_id: record.route_id,
-          session_id: record.session_id,
-          total_minutes: 0,
-          first_721_start: null,
-          codes: {
-            '722': 0,
-            '721': 0,
-            '736': 0,
-            '732': 0,
-            '744': 0,
-          },
-        });
-      }
-
-      const daySummary = dateMap.get(record.date);
-      const duration = parseFloat(record.duration_minutes) || 0;
-
-      daySummary.codes[record.code] = (daySummary.codes[record.code] || 0) + duration;
-      daySummary.total_minutes += duration;
-
-      // Track earliest street start for derived 722 (office time)
-      if (record.code === '721' && record.start_time) {
-        const cur = daySummary.first_721_start;
-        if (!cur || new Date(record.start_time) < new Date(cur)) {
-          daySummary.first_721_start = record.start_time;
-        }
-      }
-    });
-
-    let result = Array.from(dateMap.values());
-
-    // Enrich from route_history (exclude flag + optional stored 722)
-    // Then derive 722 from start_time -> first 721 start if needed.
-    try {
-      const dates = result.map((r) => r.date).filter(Boolean);
-      if (dates.length) {
-        let rh = [];
-        let rhErr = null;
-        try {
-          const res = await withTimeout(
-            supabase
-              .from('route_history')
-              .select('date, exclude_from_averages, exclusion_reason, actual_office_time, office_722_time, office_time, auxiliary_assistance, assistance_minutes, pm_office_time')
-              .eq('route_id', currentRouteId)
-              .in('date', dates),
-            8000,
-            'route_history enrich query'
-          );
-          rh = res?.data || [];
-          rhErr = res?.error || null;
-        } catch (e) {
-          // REST fallback for enrich (optional)
-          const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-          const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-          const token = getAccessTokenFromStorage();
-          if (supabaseUrl && anonKey) {
-            const rows = await fetchRestJSON({
-              supabaseUrl,
-              anonKey,
-              token,
-              path: '/rest/v1/route_history',
-              timeoutMs: 12000,
-              label: 'REST route_history enrich',
-              query: {
-                select: 'date,exclude_from_averages,exclusion_reason,actual_office_time,office_722_time,office_time,auxiliary_assistance,assistance_minutes,pm_office_time',
-                route_id: `eq.${currentRouteId}`,
-                date: `in.(${dates.join(',')})`,
-              },
-            });
-            rh = Array.isArray(rows) ? rows : [];
-            rhErr = null;
-          } else {
-            throw e;
-          }
-        }
-
-        // Some older DBs may not have newer columns yet; be tolerant.
-        if (rhErr) {
-          const msg = String(rhErr.message || rhErr);
-          if (!msg.includes('exclude_from_averages') && !msg.includes('actual_office_time') && !msg.includes('office_722_time') && !msg.includes('auxiliary_assistance') && !msg.includes('assistance_minutes') && !msg.includes('pm_office_time')) {
-            throw rhErr;
-          }
-        }
-
-        const rhMap = new Map((rh || []).map((x) => [x.date, x]));
-
-        result = result.map((r) => {
-          const meta = rhMap.get(r.date) || {};
-
-          // Prefer an explicitly stored office-time value if present.
-          const stored722 =
-            Number(meta.actual_office_time ?? meta.office_722_time ?? meta.office_time ?? 0) || 0;
-
-          const next = {
-            ...r,
-            exclude_from_averages: !!meta.exclude_from_averages,
-            exclusion_reason: meta.exclusion_reason || null,
-            auxiliary_assistance: !!meta.auxiliary_assistance,
-            assistance_minutes: Number(meta.assistance_minutes) || 0,
-          };
-
-          if ((next.codes['722'] || 0) <= 0 && stored722 > 0) {
-            next.codes['722'] = stored722;
-            next.total_minutes += stored722;
-          }
-
-          // PM office (744) is stored on route_history.pm_office_time, not as
-          // an operation code, so fill it from there when no 744 code exists.
-          const stored744 = Number(meta.pm_office_time ?? 0) || 0;
-          if ((next.codes['744'] || 0) <= 0 && stored744 > 0) {
-            next.codes['744'] = stored744;
-            next.total_minutes += stored744;
-          }
-
-          // If we still don't have a 722 value, derive it from route start -> first 721 start.
-          if ((next.codes['722'] || 0) <= 0 && next.first_721_start) {
-            const derived = deriveOfficeTimeMinutes(routeStartTime, next.first_721_start);
-            if (derived > 0) {
-              next.codes['722'] = derived;
-              next.total_minutes += derived;
-            }
-          }
-
-          return next;
-        });
-      }
-    } catch (e) {
-      console.warn('[STREET TIME SERVICE] Could not enrich route_history:', e?.message || e);
-
-      // Fallback: still try to derive 722 if we can.
-      result = result.map((r) => {
-        if ((r.codes?.['722'] || 0) <= 0 && r.first_721_start) {
-          const derived = deriveOfficeTimeMinutes(routeStartTime, r.first_721_start);
-          if (derived > 0) {
-            return {
-              ...r,
-              codes: { ...r.codes, '722': derived },
-              total_minutes: (Number(r.total_minutes) || 0) + derived,
-            };
-          }
-        }
-        return r;
-      });
+  const loadCodes = async () => {
+    // Paginate: PostgREST caps a response at 1000 rows, and a season of
+    // timer + break rows passes that. The old single query silently
+    // truncated, on top of an 8s timeout a phone can miss.
+    const all = [];
+    for (let from = 0; from < 10000; from += 1000) {
+      const { data, error } = await withTimeout(
+        supabase.from('operation_codes')
+          .select('date, code, duration_minutes, start_time, route_id, session_id, end_time')
+          .eq('route_id', currentRouteId).not('end_time', 'is', null)
+          .order('date', { ascending: false }).range(from, from + 999),
+        20000, 'operation_codes summary query');
+      if (error) throw error;
+      all.push(...(data || []));
+      if (!data || data.length < 1000) break;
     }
+    return all;
+  };
 
-    console.log('[STREET TIME SERVICE] Grouped into', result.length, 'days');
-
-    return result;
-  } catch (error) {
-    console.error('Failed to load street time summary:', error);
-    throw error;
+  const [rhRes, codeRes] = await Promise.allSettled([loadRouteHistory(), loadCodes()]);
+  const routeHistory = rhRes.status === 'fulfilled' ? rhRes.value : [];
+  const operationCodes = codeRes.status === 'fulfilled' ? codeRes.value : [];
+  if (rhRes.status === 'rejected') console.warn('[STREET TIME SERVICE] route_history failed:', rhRes.reason?.message);
+  if (codeRes.status === 'rejected') console.warn('[STREET TIME SERVICE] operation_codes failed (timeline still shows route_history):', codeRes.reason?.message);
+  if (!routeHistory.length && !operationCodes.length && (rhRes.status === 'rejected' || codeRes.status === 'rejected')) {
+    throw rhRes.reason || codeRes.reason;
   }
+
+  let result = mergeHistoryDays({ operationCodes, routeHistory, routeId: currentRouteId });
+  result = result.map((r) => {
+    if ((r.codes['722'] || 0) <= 0 && r.first_721_start) {
+      const derived = deriveOfficeTimeMinutes(routeStartTime, r.first_721_start);
+      if (derived > 0) {
+        return { ...r, codes: { ...r.codes, '722': derived },
+                 total_minutes: r.total_minutes + derived };
+      }
+    }
+    return r;
+  });
+  console.log('[STREET TIME SERVICE]', routeHistory.length, 'route_history days,',
+    operationCodes.length, 'operation codes ->', result.length, 'timeline days');
+  return result;
 }
 
 /**

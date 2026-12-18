@@ -13,6 +13,7 @@ import { format, parseISO, differenceInDays } from 'date-fns';
 
 export default function StreetTimeHistoryScreen() {
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(null);
   const [historySummary, setHistorySummary] = useState([]);
   const [expandedDate, setExpandedDate] = useState(null);
   const [expandedCodes, setExpandedCodes] = useState([]);
@@ -65,6 +66,7 @@ export default function StreetTimeHistoryScreen() {
 
   const loadHistorySummary = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const summary = await getStreetTimeSummaryByDate(currentRouteId);
       setHistorySummary(summary);
@@ -72,6 +74,7 @@ export default function StreetTimeHistoryScreen() {
     } catch (error) {
       console.error('Failed to load history:', error);
       setHistorySummary([]);
+      setLoadError(error?.message || 'Could not load history');
     } finally {
       setLoading(false);
     }
@@ -376,8 +379,14 @@ export default function StreetTimeHistoryScreen() {
         <Card>
           <div className="text-center py-8">
             <History className="w-12 h-12 text-gray-400 mx-auto mb-3" />
-            <p className="text-gray-600 mb-1">No street time history found</p>
-            <p className="text-sm text-gray-500">{searchQuery || dateFilter !== 'all' ? 'Try adjusting your filters' : 'Start tracking routes to build your history'}</p>
+            {loadError ? (<>
+              <p className="text-gray-600 mb-1">History could not load</p>
+              <p className="text-sm text-gray-500 mb-3">Your days are still saved. This was a loading problem, not missing history.</p>
+              <Button onClick={loadHistorySummary}>Try again</Button>
+            </>) : (<>
+              <p className="text-gray-600 mb-1">No street time history found</p>
+              <p className="text-sm text-gray-500">{searchQuery || dateFilter !== 'all' ? 'Try adjusting your filters' : 'Start tracking routes to build your history'}</p>
+            </>)}
           </div>
         </Card>
       ) : (
