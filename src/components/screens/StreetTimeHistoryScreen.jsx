@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { History, Calendar, Clock, ChevronDown, ChevronUp, Search, TrendingUp, Trash2, AlertCircle, Check, Ban, Users } from 'lucide-react';
+import { History, Calendar, Clock, ChevronDown, ChevronUp, Search, TrendingUp, Trash2, AlertCircle, Check, Ban, Users, NotebookPen } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import ExclusionReasonModal from '../shared/ExclusionReasonModal';
@@ -12,6 +12,10 @@ import { formatMinutesAsTime } from '../../utils/time';
 import { VOLUME_FIELDS, formatVolume, hasRecordedVolumes } from '../../utils/historySummary';
 import { helpAdjustedStreetMinutes } from '../../utils/assistance';
 import { format, parseISO, differenceInDays } from 'date-fns';
+import { DayNotesBlock, NotesTimelineView } from '../shared/DayNotes';
+import { listDayNotes } from '../../services/dayNotesService';
+import { notesByDate } from '../../utils/dayNotes';
+import { getLocalDateString } from '../../utils/time';
 
 export default function StreetTimeHistoryScreen() {
   const [loading, setLoading] = useState(false);
@@ -33,6 +37,13 @@ export default function StreetTimeHistoryScreen() {
   // Current month open, older closed; this holds only his taps.
   const [monthOpen, setMonthOpen] = useState({});
   const [yearOpen, setYearOpen] = useState({});
+  // Private day notes (Dana, Dec 18, 2026): Days | Notes inside History,
+  // no new bottom tab. Notes are the carrier's own, all routes in the
+  // timeline; a day card shows only this route's (or unrouted) notes.
+  const [view, setView] = useState('days');
+  const [dayNotes, setDayNotes] = useState([]);
+  const [notesNotSetUp, setNotesNotSetUp] = useState(false);
+  const [notesLoading, setNotesLoading] = useState(true);
 
   const { currentRouteId, loadRouteHistory } = useRouteStore();
   const { deletingDate, deleteStreetTimeDay } = useDayDeletion();
@@ -67,6 +78,25 @@ export default function StreetTimeHistoryScreen() {
       loadHistorySummary();
     }
   }, [currentRouteId]);
+
+  const loadDayNotes = async () => {
+    try {
+      const { notes, notSetUp } = await listDayNotes();
+      setDayNotes(notes);
+      setNotesNotSetUp(notSetUp);
+    } catch (error) {
+      console.error('Failed to load notes:', error);
+    } finally {
+      setNotesLoading(false);
+    }
+  };
+
+  useEffect(() => { loadDayNotes(); }, []);
+
+  const routeNotesByDate = useMemo(
+    () => notesByDate(dayNotes.filter((n) => !n.route_id || n.route_id === currentRouteId)),
+    [dayNotes, currentRouteId]
+  );
 
   const loadHistorySummary = async () => {
     setLoading(true);
@@ -349,7 +379,27 @@ export default function StreetTimeHistoryScreen() {
         <h2 className="text-2xl font-bold text-gray-900">Daily Timeline</h2>
         <p className="text-sm text-gray-500">{filteredHistory.length > 0 ? `${filteredHistory.length} day(s) of timeline data` : 'No historical data yet'}</p>
         <p className="text-xs text-gray-400 mt-1">💡 Tap any day to view timeline details</p>
+        <div className="flex gap-2 mt-4">
+          {[['days', 'Days'], ['notes', 'My Notes']].map(([id, label]) => (
+            <button key={id} onClick={() => setView(id)}
+              className={`px-4 py-2 rounded-lg font-medium text-sm ${view === id ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-700'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
+
+      {view === 'notes' ? (
+        <NotesTimelineView
+          notes={dayNotes}
+          notSetUp={notesNotSetUp}
+          loading={notesLoading}
+          routeId={currentRouteId}
+          routeLabel={routeName}
+          today={getLocalDateString()}
+          onChanged={loadDayNotes}
+        />
+      ) : (<>
 
       {filteredHistory.length > 0 && (
         <div className="grid grid-cols-3 gap-3 mb-4">
@@ -498,6 +548,12 @@ export default function StreetTimeHistoryScreen() {
     Excluded{item.exclusion_reason ? `: ${formatExclusionReason(item.exclusion_reason)}` : ' from averages'}
   </p>
 ) }
+{(routeNotesByDate.get(item.date) || []).length > 0 && (
+  <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-gray-700 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded">
+    <NotebookPen className="w-3 h-3" />
+    {(routeNotesByDate.get(item.date) || []).length} note{(routeNotesByDate.get(item.date) || []).length === 1 ? '' : 's'}
+  </p>
+)}
                     </div>
                     <div className="flex items-center gap-2">
                       <div className="text-right">
@@ -649,6 +705,14 @@ export default function StreetTimeHistoryScreen() {
                     ) : (
                       <p className="text-sm text-gray-500 text-center py-4">No operation code details available</p>
                     )}
+                    <DayNotesBlock
+                      date={item.date}
+                      notes={routeNotesByDate.get(item.date) || []}
+                      notSetUp={notesNotSetUp}
+                      routeId={currentRouteId}
+                      routeLabel={routeName}
+                      onChanged={loadDayNotes}
+                    />
                   </div>
                 )}
               </Card>
@@ -693,6 +757,8 @@ export default function StreetTimeHistoryScreen() {
           </div>
         </Card>
       )}
+
+      </>)}
 
       <ExclusionReasonModal
         isOpen={showExclusionModal}

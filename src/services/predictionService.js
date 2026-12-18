@@ -1,9 +1,9 @@
 import { TIME_CONSTANTS } from '../utils/constants';
 import { USPS_STANDARDS } from '../utils/uspsConstants';
 import { parseTime, addMinutes, timeDifference } from '../utils/time';
-import { getDayType, canExceedStreetTimeLimit, isDecemberDate } from '../utils/holidays';
+import { getDayType, canExceedStreetTimeLimit } from '../utils/holidays';
 import { findSimilarDays } from './similarDayService';
-import { calculatePerRouteModelPrediction, MIN_DECEMBER_DAYS } from './perRouteModelService';
+import { calculatePerRouteModelPrediction, selectDecemberPool } from './perRouteModelService';
 import { estimateReturnTime, predictWaypointTimesDetailed } from './waypointPredictionService';
 import { officeResidualsFromHistory, computeDepartTimes, morningDeviations } from '../utils/departPrediction';
 import { typicalPmOfficeMinutes } from '../utils/paidCrossings';
@@ -189,9 +189,15 @@ export function calculateSmartPrediction(todayMail, history, routeConfig, weathe
   // copies (flags cleared, so similar-day matching keeps them),
   // excluded and blank-minutes help out. Never the raw history.
   const historyToUse = filterValidHistory(withHelpAdjustedStreet(history));
+  // Same December selector as the per-route model, run on this fallback's
+  // own cleaned days, and carried out on the prediction so the Today
+  // December line reports the pool that actually ran (Dana, Dec 18, 2026).
+  const decemberPool = selectDecemberPool(historyToUse, toDateString());
+  const withPool = (pred) => (pred ? { ...pred, poolInfo: decemberPool.poolInfo } : pred);
 
   if (!historyToUse || historyToUse.length < 3) {
-    return calculateSimplePrediction(historyToUse);
+    return withPool(calculateSimplePrediction(historyToUse))
+      || { streetTime: 0, method: 'estimate', matchesUsed: 0, poolInfo: decemberPool.poolInfo };
   }
 
   // G1 Fix: For rare day types (day-after-holiday, saturday, monday) the 30-day
@@ -210,11 +216,7 @@ export function calculateSmartPrediction(todayMail, history, routeConfig, weathe
   // December days never leak into rest-of-year predictions. This is the
   // similar-day fallback path; the per-route model above applies the
   // same rule when the route has enough clean history for the model.
-  const todayStr = toDateString();
-  const decemberDays = historyToUse.filter(day => isDecemberDate(day.date));
-  const previousMonthsDays = historyToUse.filter(day => !isDecemberDate(day.date));
-  const usingDecember = isDecemberDate(todayStr) && decemberDays.length >= MIN_DECEMBER_DAYS;
-  const predictionSource = usingDecember ? decemberDays : previousMonthsDays;
+  const predictionSource = decemberPool.daysUsed;
 
   const pickSameType = (source) => source
     .filter(day => {
@@ -234,17 +236,17 @@ export function calculateSmartPrediction(todayMail, history, routeConfig, weathe
       .slice(0, 15);
 
     if (recentDays.length < 3) {
-      return calculateSimplePrediction(predictionSource);
+      return withPool(calculateSimplePrediction(predictionSource));
     }
 
     const weighted = calculateVolumeWeightedPrediction(recentDays, todayMail, todayDayType, routeConfig);
     // If boxholder filtering returned null (insufficient boxholder data), fall back to simple
-    return weighted || calculateSimplePrediction(recentDays);
+    return withPool(weighted || calculateSimplePrediction(recentDays));
   }
 
   const weighted = calculateVolumeWeightedPrediction(similarDayTypes, todayMail, todayDayType, routeConfig);
   // If boxholder filtering returned null (insufficient boxholder data), fall back to simple
-  return weighted || calculateSimplePrediction(similarDayTypes);
+  return withPool(weighted || calculateSimplePrediction(similarDayTypes));
 }
 
 export async function calculateFullDayPrediction(todayMail, routeConfig, history, waypoints = null, routeId = null, waypointPauseMinutes = 0, breakStatus = null, weatherCtx = null) {
@@ -289,6 +291,9 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
       badge: badge,
       method: method,
       matchesUsed: 0,
+      // Keep the December pool the history path saw, so Today can say
+      // honestly that history is not being used yet (Dec 18, 2026).
+      poolInfo: streetPrediction?.poolInfo || null,
     };
   } else {
     totalStreetTime = streetPrediction.streetTime;

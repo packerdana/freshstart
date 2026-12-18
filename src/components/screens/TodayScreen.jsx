@@ -31,6 +31,8 @@ import { DEFAULT_ROUTE_CONFIG } from '../../utils/constants';
 import { getLocalDateString, formatTimeAMPM, parseLocalDate } from '../../utils/time';
 import { supabase } from '../../lib/supabase';
 import PredictionExplanation from '../shared/PredictionExplanation';
+import { DayNoteModal } from '../shared/DayNotes';
+import { decemberNumbersLine } from '../../services/perRouteModelService';
 
 export default function TodayScreen() {
   const { todayInputs, updateTodayInputs, history, getCurrentRouteConfig, currentRouteId, addHistoryEntry, waypoints, routeStarted, setRouteStarted, routes, switchToRoute, preRouteLoadingMinutes, streetPreloadSeconds, setStreetPreloadSeconds } = useRouteStore();
@@ -69,6 +71,9 @@ export default function TodayScreen() {
   const [eodReportData, setEodReportData] = useState(null);
   const [prediction, setPrediction] = useState(null);
   const [show3996Helper, setShow3996Helper] = useState(false);
+  // Private day note (Dana, Dec 18, 2026): button only on Today. No note
+  // text or count ever renders here — notes live in History.
+  const [showDayNote, setShowDayNote] = useState(false);
   
   // NEW: Forgot route feature
   const [showForgotRouteDialog, setShowForgotRouteDialog] = useState(false);
@@ -1515,6 +1520,29 @@ export default function TodayScreen() {
           </div>
         )}
       </div>
+
+      {/* December numbers + private note (Dana, Dec 18, 2026). The line
+          reads the poolInfo the prediction actually used — same selector
+          as the model, never a recount — and says STREET time, because
+          office is a volume formula and load has its own December pool. */}
+      <div className="flex items-center justify-between gap-3 -mt-2">
+        <p className="text-xs text-gray-600">
+          {decemberNumbersLine(prediction?.prediction?.poolInfo, today, prediction?.prediction?.method) || ''}
+        </p>
+        <button
+          onClick={() => setShowDayNote(true)}
+          className="flex-shrink-0 text-xs font-medium text-gray-600 border border-gray-300 rounded-full px-3 py-1.5 bg-white hover:bg-gray-50"
+        >
+          + Add Note
+        </button>
+      </div>
+      <DayNoteModal
+        isOpen={showDayNote}
+        onClose={() => setShowDayNote(false)}
+        date={today}
+        routeId={currentRouteId}
+        routeLabel={routes?.[currentRouteId]?.routeNumber || null}
+      />
 
       {prediction?.clockOutTime && !routeStarted && (
         <Card className="border-2 border-blue-600 shadow-md">

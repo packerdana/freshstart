@@ -249,6 +249,72 @@ export function cleanHistoryForModel(history, opts = {}) {
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
+
+/**
+ * The December pool, selected in ONE place (Dana, Dec 18, 2026: the Today
+ * screen has to tell the carrier which numbers the estimate is using, and
+ * that line must never be a recount that can drift from the model).
+ *
+ * The per-route model and the thin-route similar-day fallback both call
+ * this on their own cleaned days, and the UI reads the poolInfo the
+ * prediction actually used.
+ *
+ * Rule (Dana, Dec 13, 2026): December street times are used only once
+ * this route has MIN_DECEMBER_DAYS of its own December days, and then ALL
+ * of its December days are used, no blending and no other route's days.
+ * Before that minimum a December target falls back to previous months.
+ * A rest-of-year target always uses non-December days.
+ */
+export function selectDecemberPool(days, targetDateStr) {
+  const list = days || [];
+  const isDec = (d) => (d.isDecember != null ? !!d.isDecember : isDecemberDate(d.date));
+  const decemberDays = list.filter(isDec);
+  const previousMonthsDays = list.filter((d) => !isDec(d));
+  const targetIsDecember = isDecemberDate(targetDateStr);
+  const usingDecember = targetIsDecember && decemberDays.length >= MIN_DECEMBER_DAYS;
+  const daysUsed = usingDecember ? decemberDays : previousMonthsDays;
+  return {
+    decemberDays,
+    previousMonthsDays,
+    daysUsed,
+    targetIsDecember,
+    usingDecember,
+    poolInfo: {
+      poolName: usingDecember ? 'December' : 'previous-months',
+      decemberDays: decemberDays.length,
+      minDecemberDays: MIN_DECEMBER_DAYS,
+      daysUsed: daysUsed.length,
+      usingDecember,
+      decemberFallback: targetIsDecember && !usingDecember,
+    },
+  };
+}
+
+/**
+ * The quiet December line for Today (Dana, Dec 18, 2026). December only,
+ * and scoped to STREET time on purpose: office time is a volume formula
+ * with a depart correction that has no December pool, and load has its
+ * own December pool of loading entries. Saying "using your December days
+ * only" about the whole number would not be true.
+ *
+ * Weather note: in the per-route model the street base is December-only
+ * once the minimum is met, while the weather effect is learned from
+ * residuals of both pools, each day judged against its own pool. The line
+ * says what the street days are, which is the part Dana asked about.
+ */
+export function decemberNumbersLine(poolInfo, targetDateStr, method = null) {
+  if (!poolInfo || !isDecemberDate(targetDateStr)) return null;
+  const n = Number(poolInfo.decemberDays) || 0;
+  const min = Number(poolInfo.minDecemberDays) || MIN_DECEMBER_DAYS;
+  if (['evaluation', 'manual', 'estimate'].includes(method)) {
+    return `December numbers: ${n} of ${min} December days on this route — the street estimate is not using history yet.`;
+  }
+  if (poolInfo.usingDecember) {
+    return `December numbers: street time is using your December days only (${n} day${n === 1 ? '' : 's'}).`;
+  }
+  return `December numbers: street time is using normal days until you have ${min} December days (${n} of ${min}).`;
+}
+
 // ── Small OLS solver (normal equations + Gaussian elimination) ─────────────
 
 function solveLinearSystem(A, b) {
@@ -713,7 +779,6 @@ export function calculatePerRouteModelPrediction(todayMail, history, targetDateS
   }
 
   const dayType = getDayType(targetDateStr);
-  const targetIsDecember = isDecemberDate(targetDateStr);
 
   // December pool rule (Dana, Dec 13, 2026): December street times are
   // used only once this route has MIN_DECEMBER_DAYS of its own December
@@ -722,10 +787,8 @@ export function calculatePerRouteModelPrediction(todayMail, history, targetDateS
   // a December target falls back to this route's previous-months
   // (non-December) days. A rest-of-year target always uses non-December
   // days only, so December days never leak into the rest of the year.
-  const decemberDays = clean.filter((d) => d.isDecember);
-  const previousMonthsDays = clean.filter((d) => !d.isDecember);
-  const usingDecember = targetIsDecember && decemberDays.length >= MIN_DECEMBER_DAYS;
-  const daysUsed = usingDecember ? decemberDays : previousMonthsDays;
+  const { decemberDays, previousMonthsDays, daysUsed, usingDecember, poolInfo } =
+    selectDecemberPool(clean, targetDateStr);
 
   const decemberFit =
     decemberDays.length >= MIN_DECEMBER_DAYS ? fitRouteModel(decemberDays) : null;
@@ -814,17 +877,8 @@ export function calculatePerRouteModelPrediction(todayMail, history, targetDateS
   }
   const safeStreetTime = pointStreetTime + safeBias;
 
-  const poolInfo = {
-    poolName: usingDecember ? 'December' : 'previous-months',
-    decemberDays: decemberDays.length,
-    minDecemberDays: MIN_DECEMBER_DAYS,
-    daysUsed: daysUsed.length,
-    usingDecember,
-    // True when the target is in December but the route has not yet
-    // reached the December minimum, so the estimate is still based on
-    // previous months.
-    decemberFallback: targetIsDecember && !usingDecember,
-  };
+  // poolInfo comes from selectDecemberPool above — the same object the
+  // Today December line reads, so the line cannot drift from the model.
 
   const n = clean.length;
   const confidence = n >= 60 ? 'high' : n >= 30 ? 'good' : 'medium';
