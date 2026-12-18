@@ -19,3 +19,18 @@ r = mergeHistoryDays({
 assert.equal(r.length, 2); assert.equal(r[0].codes['721'], 515);
 assert.equal(r[0].total_minutes, 515+62+10);
 console.log('history summary ok');
+// Volumes: spurs->SPRs, feet stay feet, dash vs zero, all-zero = not recorded
+import { formatVolume, hasRecordedVolumes } from '../src/utils/historySummary.js';
+r = mergeHistoryDays({ routeHistory: [
+  { date:'2026-12-17', street_time:520, dps:1450, flats:2.25, letters:1.5, parcels:86, spurs:64, has_boxholder:true, day_type:'normal' },
+  { date:'2026-12-16', street_time:500, dps:0, flats:0, letters:0, parcels:0, spurs:0 },
+  { date:'2026-12-15', street_time:480, dps:900, flats:null, parcels:40, spurs:0 },
+]});
+assert.deepEqual(r[0].volumes, { dps:1450, flats:2.25, letters:1.5, parcels:86, sprs:64 });
+assert.equal(r[0].has_boxholder, true); assert.equal(r[0].day_type, null);
+assert.equal(hasRecordedVolumes(r[0].volumes), true);
+assert.equal(hasRecordedVolumes(r[1].volumes), false);
+assert.equal(formatVolume(r[2].volumes.flats, ' ft'), '—');
+assert.equal(formatVolume(r[2].volumes.sprs), '0');
+assert.equal(formatVolume(2.25, ' ft'), '2.25 ft');
+console.log('history volumes ok');

@@ -9,6 +9,7 @@ import { getStreetTimeSummaryByDate, getOperationCodesForDate, formatDuration } 
 import { setExcludeFromAverages } from '../../services/dataQualityService';
 import { useDayDeletion } from '../../hooks/useDayDeletion';
 import { formatMinutesAsTime } from '../../utils/time';
+import { VOLUME_FIELDS, formatVolume, hasRecordedVolumes } from '../../utils/historySummary';
 import { format, parseISO, differenceInDays } from 'date-fns';
 
 export default function StreetTimeHistoryScreen() {
@@ -27,8 +28,10 @@ export default function StreetTimeHistoryScreen() {
   const [showExclusionModal, setShowExclusionModal] = useState(false);
   const [exclusionModalDate, setExclusionModalDate] = useState(null);
   const [exclusionModalLoading, setExclusionModalLoading] = useState(false);
-  // Month grouping: Set of 'YYYY-MM' keys that are manually collapsed
-  const [collapsedMonths, setCollapsedMonths] = useState(new Set());
+  // Months collapsed by default (Dana, Dec 17: no endless scroll).
+  // Current month open, older closed; this holds only his taps.
+  const [monthOpen, setMonthOpen] = useState({});
+  const [yearOpen, setYearOpen] = useState({});
 
   const { currentRouteId, loadRouteHistory } = useRouteStore();
   const { deletingDate, deleteStreetTimeDay } = useDayDeletion();
@@ -140,14 +143,8 @@ export default function StreetTimeHistoryScreen() {
     setDayToDelete(null);
   };
 
-  const toggleMonth = (monthKey) => {
-    setCollapsedMonths(prev => {
-      const next = new Set(prev);
-      if (next.has(monthKey)) next.delete(monthKey);
-      else next.add(monthKey);
-      return next;
-    });
-  };
+  const toggleMonth = (monthKey, currentlyOpen) =>
+    setMonthOpen(prev => ({ ...prev, [monthKey]: !currentlyOpen }));
 
   const formatExclusionReason = (reason) => {
     const reasonLabels = {
@@ -220,10 +217,21 @@ export default function StreetTimeHistoryScreen() {
     });
     return Array.from(map.entries()).map(([key, items]) => {
       const [yr, mo] = key.split('-');
-      const label = format(new Date(Number(yr), Number(mo) - 1, 1), 'MMMM yyyy');
+      const label = format(new Date(Number(yr), Number(mo) - 1, 1), 'MMMM');
       return { key, label, items };
     });
   }, [filteredHistory]);
+
+  // Year > month > day (Dana, Dec 17)
+  const groupedYears = useMemo(() => {
+    const map = new Map();
+    groupedHistory.forEach((m) => {
+      const yr = m.key.substring(0, 4);
+      if (!map.has(yr)) map.set(yr, []);
+      map.get(yr).push(m);
+    });
+    return Array.from(map.entries()).map(([year, months]) => ({ year, months }));
+  }, [groupedHistory]);
 
   const getCodeColor = (code) => {
     if (String(code || '').startsWith('BRK_')) return 'bg-slate-50 text-slate-700 border-slate-200';
@@ -391,16 +399,43 @@ export default function StreetTimeHistoryScreen() {
         </Card>
       ) : (
         <div className="space-y-4">
-          {groupedHistory.map(({ key, label, items }) => {
-            const isMonthCollapsed = collapsedMonths.has(key);
+          {groupedYears.map(({ year, months }, yearIdx) => {
+            const yearDays = months.flatMap((m) => m.items);
+            const yearDefaultOpen = yearIdx === 0 || year === String(new Date().getFullYear()) || !!searchQuery || dateFilter !== 'all';
+            const isYearOpen = year in yearOpen ? yearOpen[year] : yearDefaultOpen;
+            const yearAvg = Math.round(yearDays.reduce((s, i) => s + i.total_minutes, 0) / yearDays.length);
+            return (
+            <div key={year}>
+              <button
+                onClick={() => setYearOpen(prev => ({ ...prev, [year]: !isYearOpen }))}
+                className="w-full flex items-center justify-between px-4 py-3 bg-gray-900 text-white rounded-xl mb-2 font-bold"
+              >
+                <span className="text-lg">{year}</span>
+                <span className="flex items-center gap-3 text-gray-300 text-xs font-normal">
+                  <span>{yearDays.length} day{yearDays.length !== 1 ? 's' : ''} · avg {formatMinutesAsTime(yearAvg)}</span>
+                  {isYearOpen ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
+                </span>
+              </button>
+              {isYearOpen && (
+              <div className="space-y-3 pl-2">
+          {months.map(({ key, label, items }, monthIdx) => {
+            const now = new Date();
+            const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            // Open by default: this month (or the newest month there is),
+            // and anything a search / short filter matched.
+            const defaultOpen = key === thisMonth || (yearIdx === 0 && monthIdx === 0) || !!searchQuery || dateFilter !== 'all';
+            const isOpen = key in monthOpen ? monthOpen[key] : defaultOpen;
+            const isMonthCollapsed = !isOpen;
             const monthAvg = Math.round(
               items.reduce((s, i) => s + i.total_minutes, 0) / items.length
             );
+            const monthParcels = items.reduce((s, i) => s + (i.volumes?.parcels || 0), 0);
+            const monthDps = items.reduce((s, i) => s + (i.volumes?.dps || 0), 0);
             return (
               <div key={key}>
                 {/* Month header */}
                 <button
-                  onClick={() => toggleMonth(key)}
+                  onClick={() => toggleMonth(key, isOpen)}
                   className="w-full flex items-center justify-between px-4 py-2.5 bg-blue-600 text-white rounded-xl mb-2 font-semibold text-sm"
                 >
                   <span className="flex items-center gap-2">
@@ -408,7 +443,10 @@ export default function StreetTimeHistoryScreen() {
                     {label}
                   </span>
                   <span className="flex items-center gap-3 text-blue-100 text-xs font-normal">
-                    <span>{items.length} day{items.length !== 1 ? 's' : ''} · avg {formatMinutesAsTime(monthAvg)}</span>
+                    <span className="text-right">
+                      {items.length} day{items.length !== 1 ? 's' : ''} · avg {formatMinutesAsTime(monthAvg)}
+                      {monthParcels > 0 && <span className="block text-blue-200">{monthParcels.toLocaleString()} parcels{monthDps > 0 ? ` · ${monthDps.toLocaleString()} DPS` : ''}</span>}
+                    </span>
                     {isMonthCollapsed
                       ? <ChevronDown className="w-4 h-4" />
                       : <ChevronUp className="w-4 h-4" />}
@@ -463,6 +501,32 @@ export default function StreetTimeHistoryScreen() {
                       </div>
                     ))}
                   </div>
+
+                  {hasRecordedVolumes(item.volumes) ? (
+                    <div className="grid grid-cols-5 gap-1 mb-1 text-center">
+                      {VOLUME_FIELDS.map(({ key, label, unit }) => (
+                        <div key={key} className="bg-gray-50 border border-gray-200 rounded-lg py-1.5 px-0.5">
+                          <div className="text-sm font-bold text-gray-900 tabular-nums leading-tight">
+                            {formatVolume(item.volumes?.[key], unit)}
+                          </div>
+                          <div className="text-[10px] text-gray-500 leading-tight">{label}</div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-gray-400 mb-1">Volumes not recorded</p>
+                  )}
+                  {(item.has_boxholder || item.cased_boxholder || item.day_type ||
+                    (item.curtailed_letters || 0) > 0 || (item.curtailed_flats || 0) > 0) && (
+                    <p className="text-xs text-gray-500">
+                      {[
+                        item.cased_boxholder ? 'Cased boxholder' : item.has_boxholder ? 'Boxholder' : null,
+                        item.day_type ? String(item.day_type).replace(/_/g, ' ') : null,
+                        (item.curtailed_letters || 0) > 0 ? `Curtailed letters ${formatVolume(item.curtailed_letters, ' ft')}` : null,
+                        (item.curtailed_flats || 0) > 0 ? `Curtailed flats ${formatVolume(item.curtailed_flats, ' ft')}` : null,
+                      ].filter(Boolean).join(' · ')}
+                    </p>
+                  )}
                 </div>
 
                 {isExpanded && (
@@ -569,6 +633,11 @@ export default function StreetTimeHistoryScreen() {
                   </div>
                 )}
               </div>
+            );
+          })}
+              </div>
+              )}
+            </div>
             );
           })}
         </div>

@@ -41,21 +41,30 @@ export async function getStreetTimeSummaryByDate(currentRouteId) {
 
   // route_history is the spine (see utils/historySummary.js). A failure in
   // either table alone must never blank the screen.
-  const RH = 'date,street_time,office_time,actual_office_time,office_722_time,pm_office_time,exclude_from_averages,exclusion_reason,auxiliary_assistance,assistance_minutes';
+  // Volumes: dps pieces, flats/letters FEET, parcels, spurs (= SPRs).
+  // Optional columns (boxholder etc.) were added later, so if the full
+  // select fails, retry core -- volumes must never blank History again.
+  const RH_CORE = 'date,street_time,office_time,actual_office_time,office_722_time,pm_office_time,exclude_from_averages,exclusion_reason,auxiliary_assistance,assistance_minutes,dps,flats,letters,parcels,spurs,day_type';
+  const RH = RH_CORE + ',has_boxholder,cased_boxholder,curtailed_letters,curtailed_flats';
+  const queryRH = async (cols) => {
+    const { data, error } = await withTimeout(
+      supabase.from('route_history').select(cols).eq('route_id', currentRouteId)
+        .order('date', { ascending: false }).limit(2000),
+      20000, 'route_history timeline query');
+    if (error) throw error;
+    return data || [];
+  };
   const loadRouteHistory = async () => {
     try {
-      const { data, error } = await withTimeout(
-        supabase.from('route_history').select(RH).eq('route_id', currentRouteId)
-          .order('date', { ascending: false }).limit(2000),
-        20000, 'route_history timeline query');
-      if (error) throw error;
-      return data || [];
+      return await queryRH(RH);
     } catch (e) {
-      console.warn('[STREET TIME SERVICE] route_history REST fallback:', e?.message || e);
-      const rows = await rest('/rest/v1/route_history',
-        { select: RH, route_id: `eq.${currentRouteId}`, order: 'date.desc', limit: 2000 },
-        'REST route_history timeline');
-      return Array.isArray(rows) ? rows : [];
+      console.warn('[STREET TIME SERVICE] route_history full select failed, core:', e?.message || e);
+      try { return await queryRH(RH_CORE); } catch (e2) {
+        const rows = await rest('/rest/v1/route_history',
+          { select: RH_CORE, route_id: `eq.${currentRouteId}`, order: 'date.desc', limit: 2000 },
+          'REST route_history timeline');
+        return Array.isArray(rows) ? rows : [];
+      }
     }
   };
 

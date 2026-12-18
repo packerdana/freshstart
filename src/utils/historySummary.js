@@ -11,6 +11,39 @@
 
 const num = (v) => Number(v) || 0;
 
+// null/undefined/'' = not recorded (show a dash). 0 stays 0.
+export const numOrNull = (v) => {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+// route_history units, verified against TodayScreen inputs and
+// routeHistoryService: dps = pieces, flats/letters = FEET (decimal,
+// "Flats (Ft)" / "Letters (Ft)"), parcels = count, SPRs are stored in
+// the DB column `spurs`. Never relabel feet as pieces.
+export const VOLUME_FIELDS = [
+  { key: 'dps', label: 'DPS', unit: '' },
+  { key: 'flats', label: 'Flats', unit: ' ft' },
+  { key: 'letters', label: 'Letters', unit: ' ft' },
+  { key: 'parcels', label: 'Parcels', unit: '' },
+  { key: 'sprs', label: 'SPRs', unit: '' },
+];
+
+export function formatVolume(value, unit = '') {
+  if (value === null || value === undefined) return '—';
+  // Feet come in quarter steps (2.25); counts are whole. Trim, don't pad.
+  const s = unit ? String(Math.round(value * 100) / 100) : String(Math.round(value));
+  return s + unit;
+}
+
+// saveRouteHistory writes 0 for blanks, so an all-zero/all-null day is a
+// day volumes were never entered -- no real day has 0 DPS and 0 parcels.
+// A single recorded 0 next to real numbers stays 0.
+export function hasRecordedVolumes(volumes) {
+  return VOLUME_FIELDS.some(({ key }) => (volumes?.[key] ?? 0) > 0);
+}
+
 export function emptyDay(date, routeId = null) {
   return {
     date,
@@ -23,6 +56,12 @@ export function emptyDay(date, routeId = null) {
     exclusion_reason: null,
     auxiliary_assistance: false,
     assistance_minutes: 0,
+    volumes: { dps: null, flats: null, letters: null, parcels: null, sprs: null },
+    curtailed_letters: null,
+    curtailed_flats: null,
+    has_boxholder: false,
+    cased_boxholder: false,
+    day_type: null,
     from_route_history: false,
     from_operation_codes: false,
   };
@@ -44,6 +83,18 @@ export function mergeHistoryDays({ operationCodes = [], routeHistory = [], route
     d.exclusion_reason = r.exclusion_reason || null;
     d.auxiliary_assistance = !!r.auxiliary_assistance;
     d.assistance_minutes = num(r.assistance_minutes);
+    d.volumes = {
+      dps: numOrNull(r.dps),
+      flats: numOrNull(r.flats),
+      letters: numOrNull(r.letters),
+      parcels: numOrNull(r.parcels),
+      sprs: numOrNull(r.spurs ?? r.sprs),
+    };
+    d.curtailed_letters = numOrNull(r.curtailed_letters);
+    d.curtailed_flats = numOrNull(r.curtailed_flats);
+    d.has_boxholder = !!r.has_boxholder;
+    d.cased_boxholder = !!r.cased_boxholder;
+    d.day_type = r.day_type && r.day_type !== 'normal' ? r.day_type : null;
     d._stored = {
       '722': num(r.actual_office_time ?? r.office_722_time ?? r.office_time),
       '721': num(r.street_time),
