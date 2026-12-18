@@ -494,12 +494,22 @@ export default function StreetTimeHistoryScreen() {
                     </div>
                   </div>
 
+                  {/* 722 / 721 / 744 always, dash when not recorded, so a
+                      missing 722 is visible instead of silently absent.
+                      Other codes (736/732) only when they happened. */}
                   <div className="flex flex-wrap gap-2 mb-3">
-                    {Object.entries(item.codes).filter(([_, minutes]) => minutes > 0).map(([code, minutes]) => (
+                    {[['722', '722 Office'], ['721', '721 Street'], ['744', '744 PM']].map(([code, label]) => (
                       <div key={code} className={`px-3 py-1 rounded-full text-xs font-semibold border ${getCodeColor(code)}`}>
-                        {code}: {formatDuration(minutes)}
+                        {label}: {(item.codes[code] || 0) > 0 ? formatDuration(item.codes[code]) : '—'}
                       </div>
                     ))}
+                    {Object.entries(item.codes)
+                      .filter(([code, minutes]) => minutes > 0 && !['722', '721', '744'].includes(code))
+                      .map(([code, minutes]) => (
+                        <div key={code} className={`px-3 py-1 rounded-full text-xs font-semibold border ${getCodeColor(code)}`}>
+                          {code}: {formatDuration(minutes)}
+                        </div>
+                      ))}
                   </div>
 
                   {hasRecordedVolumes(item.volumes) ? (

@@ -11,6 +11,14 @@
 
 const num = (v) => Number(v) || 0;
 
+// First POSITIVE value. ?? is not enough here: office_722_time is
+// `integer DEFAULT 0` and saveRouteHistory never writes it, and
+// actual_office_time is usually null (historyData.actualOfficeTime is
+// never set at completion) -- the real 722 is in office_time. The old
+// `actual ?? office_722_time ?? office_time` chain stopped at that
+// default 0, so History showed no 722 at all (Dana, Dec 17 2026).
+export const firstPositive = (...vals) => vals.map(num).find((n) => n > 0) || 0;
+
 // null/undefined/'' = not recorded (show a dash). 0 stays 0.
 export const numOrNull = (v) => {
   if (v === null || v === undefined || v === '') return null;
@@ -96,7 +104,10 @@ export function mergeHistoryDays({ operationCodes = [], routeHistory = [], route
     d.cased_boxholder = !!r.cased_boxholder;
     d.day_type = r.day_type && r.day_type !== 'normal' ? r.day_type : null;
     d._stored = {
-      '722': num(r.actual_office_time ?? r.office_722_time ?? r.office_time),
+      // 722 AM office: same value the End of Day card calls actual 722
+      // (clock-in to leaving office, load-truck minutes taken out when
+      // captured at Start Route). office_time is where it actually lands.
+      '722': firstPositive(r.actual_office_time, r.office_722_time, r.office_time),
       '721': num(r.street_time),
       '744': num(r.pm_office_time),
     };
