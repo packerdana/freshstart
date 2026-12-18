@@ -1,5 +1,11 @@
 import { supabase } from '../lib/supabase';
 import { getLocalDateString } from '../utils/time';
+import {
+  ANCHOR_WAYPOINTS,
+  findTemplateMatch,
+  hasExactTemplate,
+  templateFieldsFromWaypoint,
+} from '../utils/waypointTemplateSync';
 
 export const getTemplatesForRoute = async (routeId) => {
   try {
@@ -155,4 +161,111 @@ export const instantiateTemplates = async (routeId, date = null) => {
     console.error('Error instantiating templates:', error);
     throw error;
   }
+};
+
+// ---------------------------------------------------------------------------
+// Saved waypoint set, behind the scenes (Dec 18, 2026, Dana).
+// No Load/Save Template buttons any more: the route's saved stops load by
+// themselves each day, and adding / editing / deleting a stop TODAY keeps
+// the saved set in step. Status, delivery times, skipped/assistance and
+// historical-date edits are never synced (callers only invoke these from
+// today's Add/Edit/Delete).
+// ---------------------------------------------------------------------------
+
+/** Today add -> save the stop for next time. Exact duplicate is a no-op. */
+export const syncTemplateAfterDailyAdd = async (routeId, waypoint) => {
+  if (!routeId || !waypoint) return null;
+  const templates = await getTemplatesForRoute(routeId);
+  if (hasExactTemplate(templates, waypoint)) return null;
+  return createTemplate({ route_id: routeId, ...templateFieldsFromWaypoint(waypoint) });
+};
+
+/**
+ * Today edit (name / sequence / notes) -> update the matching saved stop.
+ * A legacy stop that was never in the saved set is added to it, so it is
+ * there next time. An ambiguous match is left alone rather than guessed.
+ */
+export const syncTemplateAfterDailyEdit = async (routeId, before, after) => {
+  if (!routeId || !before || !after) return null;
+  const templates = await getTemplatesForRoute(routeId);
+  const match = findTemplateMatch(templates, before);
+  const fields = templateFieldsFromWaypoint(after);
+  if (match) return updateTemplate(match.id, fields);
+  const atSeq = templates.filter((t) => Number(t.sequence_number) === Number(before.sequence_number));
+  if (atSeq.length > 1) return null; // ambiguous: do not guess
+  if (hasExactTemplate(templates, after)) return null;
+  return createTemplate({ route_id: routeId, ...fields });
+};
+
+/** Today delete -> remove the matching saved stop (one row, never a sweep). */
+export const syncTemplateAfterDailyDelete = async (routeId, before) => {
+  if (!routeId || !before) return null;
+  const templates = await getTemplatesForRoute(routeId);
+  const match = findTemplateMatch(templates, before);
+  if (!match) return null;
+  await deleteTemplate(match.id);
+  return match;
+};
+
+const ensureInFlight = new Map();
+
+/**
+ * Make sure today has this route's stops.
+ *
+ * 1. Today already has rows -> return them, touch nothing.
+ * 2. Route has a saved set -> load it for today.
+ * 3. Brand-new route ONLY (no saved set, no waypoint rows on any date,
+ *    no route history) -> create the 4 anchors as the saved set, then
+ *    load them for today.
+ * 4. Anything else (history or old waypoints, but no saved set) -> leave
+ *    it alone. An established route never gets anchors invented for it
+ *    just because today is empty.
+ *
+ * Concurrent/double-effect calls for a route share one in-flight run, and
+ * instantiateTemplates re-checks today before inserting.
+ */
+export const ensureRouteWaypointsForToday = (routeId) => {
+  if (!routeId) return Promise.resolve({ waypoints: [], templates: [], createdAnchors: false });
+  if (ensureInFlight.has(routeId)) return ensureInFlight.get(routeId);
+
+  const run = (async () => {
+    const today = getLocalDateString();
+    const { data: todayRows, error: todayError } = await supabase
+      .from('waypoints')
+      .select('*')
+      .eq('route_id', routeId)
+      .eq('date', today)
+      .order('sequence_number', { ascending: true });
+    if (todayError) throw todayError;
+
+    const templates = await getTemplatesForRoute(routeId);
+    if (todayRows && todayRows.length > 0) {
+      return { waypoints: todayRows, templates, createdAnchors: false };
+    }
+    if (templates.length > 0) {
+      const waypoints = await instantiateTemplates(routeId, today);
+      return { waypoints, templates, createdAnchors: false };
+    }
+
+    const [{ data: anyWaypoint, error: wpError }, { data: anyHistory, error: histError }] =
+      await Promise.all([
+        supabase.from('waypoints').select('id').eq('route_id', routeId).limit(1),
+        supabase.from('route_history').select('id').eq('route_id', routeId).limit(1),
+      ]);
+    if (wpError) throw wpError;
+    if (histError) throw histError;
+    if ((anyWaypoint && anyWaypoint.length > 0) || (anyHistory && anyHistory.length > 0)) {
+      return { waypoints: [], templates: [], createdAnchors: false };
+    }
+
+    const created = await bulkCreateTemplates(
+      ANCHOR_WAYPOINTS.map((a) => ({ route_id: routeId, name: a.name, sequence_number: a.sequence_number, notes: null }))
+    );
+    const waypoints = await instantiateTemplates(routeId, today);
+    return { waypoints, templates: created || [], createdAnchors: true };
+  })();
+
+  ensureInFlight.set(routeId, run);
+  run.finally(() => ensureInFlight.delete(routeId)).catch(() => {});
+  return run;
 };

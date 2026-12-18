@@ -277,7 +277,7 @@ function AppContent() {
       case 'routes':
         return <RoutesScreen />;
       case 'waypoints':
-        return <WaypointsScreen />;
+        return <WaypointsScreen onOpenSettings={() => setActiveTab('settings')} />;
       case 'history':
         return <StreetTimeHistoryScreen />;
       case 'timers':

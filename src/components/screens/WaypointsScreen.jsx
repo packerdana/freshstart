@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Search, Plus, Download, Trash2, MapPin, Check, Clock, TrendingUp, TrendingDown, Save, RefreshCw, Calendar, Copy, AlertCircle, Wrench, Flag } from 'lucide-react';
+import { Search, Plus, Download, Trash2, MapPin, Check, Clock, TrendingUp, TrendingDown, Calendar, Copy, AlertCircle, Wrench, Flag } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import useRouteStore from '../../stores/routeStore';
@@ -13,11 +13,12 @@ function hhmmFromDate(date) {
   return `${h}:${m}`;
 }
 import AddWaypointModal from '../shared/AddWaypointModal';
-import VoiceWaypointButton from '../shared/VoiceWaypointButton';
 import DatePicker from '../shared/DatePicker';
 import WaypointDebugModal from '../shared/WaypointDebugModal';
 import EndOfTourPredictionCard from '../shared/EndOfTourPredictionCard';
-import { exportWaypointsToJSON, markWaypointCompleted, markWaypointPending, getWaypointsForRoute, removeDuplicateWaypoints, createQuickSetupWaypoints } from '../../services/waypointsService';
+import { exportWaypointsToJSON, markWaypointCompleted, markWaypointPending, getWaypointsForRoute } from '../../services/waypointsService';
+import { syncTemplateAfterDailyAdd, syncTemplateAfterDailyEdit, syncTemplateAfterDailyDelete } from '../../services/waypointTemplateService';
+import { isAnchorsOnly } from '../../utils/waypointTemplateSync';
 import useBreakStore from '../../stores/breakStore';
 import { predictWaypointTimesDetailed } from '../../services/waypointPredictionService';
 import { calculateFullDayPrediction } from '../../services/predictionService';
@@ -26,7 +27,8 @@ import { fetchPaceBaselineForDate } from '../../services/waypointHistoryService'
 import { copyWaypointsToToday, verifyHistoricalDataExists } from '../../services/waypointRecoveryService';
 import { format } from 'date-fns';
 
-export default function WaypointsScreen() {
+/** @param {{ onOpenSettings?: () => void }} [props] */
+export default function WaypointsScreen({ onOpenSettings } = {}) {
   const [searchQuery, setSearchQuery] = useState('');
   const [showLiveHelp, setShowLiveHelp] = useState(true);
   const [activeFilter, setActiveFilter] = useState('all');
@@ -94,18 +96,29 @@ export default function WaypointsScreen() {
     getCurrentRouteConfig,
     history,
     todayInputs,
-    hasTemplates,
     loadWaypoints,
     addWaypoint,
     updateWaypoint,
     deleteWaypoint,
     clearAllWaypoints,
-    saveAsTemplate,
-    loadFromTemplate,
     loadTemplates,
+    autoPopulateWaypointsIfNeeded,
   } = useRouteStore();
 
   const routeConfig = getCurrentRouteConfig();
+
+  // First-open explanation, once per route, and only for a route with
+  // nothing but the anchors. An established route is never nagged.
+  const [introDismissed, setIntroDismissed] = useState(true);
+  useEffect(() => {
+    if (!currentRouteId) { setIntroDismissed(true); return; }
+    try { setIntroDismissed(localStorage.getItem(`rw-waypoint-intro-${currentRouteId}`) === '1'); }
+    catch { setIntroDismissed(false); }
+  }, [currentRouteId]);
+  const dismissIntro = () => {
+    setIntroDismissed(true);
+    try { localStorage.setItem(`rw-waypoint-intro-${currentRouteId}`, '1'); } catch {}
+  };
 
   // For waypoint pacing comparisons ("ahead/behind expected"), we anchor to the moment you
   // physically leave the Post Office (waypoint #0) when available. This matches carrier reality.
@@ -476,15 +489,34 @@ export default function WaypointsScreen() {
   }, [paceBaseline, waypoints, departureTimeStr, routeConfig]);
 
   useEffect(() => {
-    if (currentRouteId) {
-      loadWaypoints();
+    if (!currentRouteId) return;
+    // No Load Template button any more: if today is empty, the route's
+    // saved stops load by themselves (brand-new routes get the anchors).
+    (async () => {
+      const rows = await loadWaypoints();
       loadTemplates();
+      if (!rows || rows.length === 0) await autoPopulateWaypointsIfNeeded();
+    })();
+  }, [currentRouteId, loadWaypoints, loadTemplates, autoPopulateWaypointsIfNeeded]);
+
+  // Today's Add/Edit/Delete keep the route's saved stops in step, so the
+  // stop is there next time without any template buttons. Only today:
+  // historical rows have no Edit/Delete here, and status, delivery times
+  // and skipped/assistance never sync. A sync failure never loses today.
+  const syncSavedStops = async (fn) => {
+    try { await fn(); }
+    catch (e) {
+      console.warn('[waypoints] saved-stop sync failed:', e?.message || e);
+      alert('Saved for today, but the route’s saved stops could not be updated. Check Settings, My Routes, Waypoints when you get a chance.');
     }
-  }, [currentRouteId, loadWaypoints, loadTemplates]);
+  };
 
   const handleAddWaypoint = async (waypointData) => {
     try {
-      await addWaypoint(waypointData);
+      const created = await addWaypoint(waypointData);
+      if (viewMode === 'today') {
+        await syncSavedStops(() => syncTemplateAfterDailyAdd(currentRouteId, created || waypointData));
+      }
     } catch (error) {
       console.error('Failed to add waypoint:', error);
     }
@@ -496,18 +528,26 @@ export default function WaypointsScreen() {
   };
 
   const handleUpdateWaypoint = async (waypointData) => {
+    const before = editingWaypoint;
     try {
-      await updateWaypoint(editingWaypoint.id, waypointData);
+      const updated = await updateWaypoint(before.id, waypointData);
       setEditingWaypoint(null);
+      if (viewMode === 'today') {
+        await syncSavedStops(() => syncTemplateAfterDailyEdit(currentRouteId, before, updated || { ...before, ...waypointData }));
+      }
     } catch (error) {
       console.error('Failed to update waypoint:', error);
     }
   };
 
   const handleDeleteWaypoint = async (waypointId) => {
-    if (confirm('Are you sure you want to delete this waypoint?')) {
+    const before = (waypoints || []).find((w) => w.id === waypointId);
+    if (confirm('Delete this waypoint? It also comes off the route’s saved stops, so it will not be there next time.')) {
       try {
         await deleteWaypoint(waypointId);
+        if (viewMode === 'today' && before) {
+          await syncSavedStops(() => syncTemplateAfterDailyDelete(currentRouteId, before));
+        }
       } catch (error) {
         console.error('Failed to delete waypoint:', error);
       }
@@ -632,81 +672,6 @@ export default function WaypointsScreen() {
       await exportWaypointsToJSON(currentRouteId);
     } catch (error) {
       console.error('Failed to export waypoints:', error);
-    }
-  };
-
-  const handleSaveAsTemplate = async () => {
-    if (waypoints.length === 0) {
-      alert('Add some waypoints first before saving as a template');
-      return;
-    }
-
-    if (confirm(`Save these ${waypoints.length} waypoints as your route template? This will replace any existing template.`)) {
-      try {
-        await saveAsTemplate();
-        alert('Template saved! Your waypoints will auto-populate each day.');
-      } catch (error) {
-        console.error('Failed to save template:', error);
-        alert('Failed to save template. Please try again.');
-      }
-    }
-  };
-
-  const handleLoadFromTemplate = async () => {
-    if (!hasTemplates) {
-      alert('No template found. Create waypoints and save them as a template first.');
-      return;
-    }
-
-    if (waypoints.length > 0) {
-      if (!confirm('This will replace your current waypoints. Continue?')) {
-        return;
-      }
-      await clearAllWaypoints();
-    }
-
-    try {
-      await loadFromTemplate();
-      alert('Waypoints loaded from template!');
-    } catch (error) {
-      console.error('Failed to load from template:', error);
-      alert('Failed to load waypoints from template. Please try again.');
-    }
-  };
-
-  const handleQuickSetupWaypoints = async () => {
-    if (!currentRouteId) return;
-
-    const msg = waypoints.length === 0
-      ? 'Create 4 quick setup waypoints (Leave Post Office, 1st Stop, Last Stop, Return to Post Office)?'
-      : 'Add missing quick-setup anchors (won\'t delete your existing waypoints)?';
-
-    if (!confirm(msg)) return;
-
-    try {
-      const result = await createQuickSetupWaypoints(currentRouteId, null, waypoints);
-      await loadWaypoints();
-      alert(result.created > 0
-        ? `Added ${result.created} quick-setup waypoint(s).`
-        : 'Quick setup already exists.');
-    } catch (error) {
-      console.error('Failed to quick-setup waypoints:', error);
-      alert('Failed to create quick setup waypoints. Please try again.');
-    }
-  };
-
-  const handleRemoveDuplicates = async () => {
-    if (!currentRouteId) return;
-
-    if (confirm('Remove duplicate waypoints? This will keep only the first occurrence of each sequence number.')) {
-      try {
-        const result = await removeDuplicateWaypoints(currentRouteId);
-        await loadWaypoints();
-        alert(`Removed ${result.removed} duplicates. ${result.remaining} waypoints remaining.`);
-      } catch (error) {
-        console.error('Failed to remove duplicates:', error);
-        alert('Failed to remove duplicates. Please try again.');
-      }
     }
   };
 
@@ -947,6 +912,41 @@ export default function WaypointsScreen() {
         )}
       </div>
 
+      {viewMode === 'today' && currentRouteId && !waypointsLoading && !introDismissed && isAnchorsOnly(waypoints) && (
+        <Card className="mb-4 border-2 border-blue-200 bg-blue-50">
+          <p className="text-base font-bold text-gray-900 mb-2">What waypoints are</p>
+          <p className="text-sm text-gray-700 mb-2">
+            A waypoint is a stop you tap as you get to it. Tap Leave Post Office when you
+            pull out, then tap each stop along the way. That is how RouteWise tells you
+            whether you are ahead or behind your usual day, and when you should finish.
+          </p>
+          <p className="text-sm text-gray-700 mb-3">
+            You do not need a lot of them, and you do not have to set them all up now. Add
+            one out here as you run the route with Add Waypoint, or lay them out in
+            Settings, My Routes, this route, Waypoints. If you did not case today, street
+            time alone is fine: tap Leave, your stops, and Return. Your stops are saved
+            for this route and load by themselves next time.
+          </p>
+          <div className="flex gap-2">
+            {onOpenSettings && (
+              <Button
+                className="flex-1"
+                onClick={() => {
+                  try { sessionStorage.setItem('rw-open-waypoint-setup', currentRouteId); } catch {}
+                  dismissIntro();
+                  onOpenSettings();
+                }}
+              >
+                Set up my stops
+              </Button>
+            )}
+            <Button variant="secondary" className="flex-1" onClick={dismissIntro}>
+              Got it
+            </Button>
+          </div>
+        </Card>
+      )}
+
       {viewMode === 'today' && showLiveHelp && (
         <Card className="mb-4 border border-blue-200 bg-blue-50">
           <div className="flex items-start justify-between gap-3">
@@ -1068,37 +1068,8 @@ export default function WaypointsScreen() {
           </div>
         )}
 
-        {hasTemplates && waypoints.length === 0 && (
-          <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-lg">
-            <p className="text-sm text-blue-800 mb-1 font-medium">Template Available</p>
-            <p className="text-xs text-blue-700">
-              Click "Load Template" below to auto-populate your waypoints for today
-            </p>
-          </div>
-        )}
-
         {(
           <>
-            <Button
-              onClick={async () => {
-                if (viewMode !== 'today') {
-                  if (!confirm('Quick Setup creates today\'s 4 anchor waypoints. Switch to Today and continue?')) {
-                    return;
-                  }
-                  const today = getLocalDateString();
-                  setSelectedDate(today);
-                  setViewMode('today');
-                }
-                await handleQuickSetupWaypoints();
-              }}
-              variant="secondary"
-              className="w-full mb-3 flex items-center justify-center gap-2"
-              disabled={!currentRouteId}
-            >
-              <MapPin className="w-5 h-5" />
-              Quick Setup (4 Waypoints)
-            </Button>
-
             {viewMode === 'today' && (
               <>
                 <Button
@@ -1106,10 +1077,10 @@ export default function WaypointsScreen() {
                     setEditingWaypoint(null);
                     setIsModalOpen(true);
                   }}
-                  className="w-full mb-3 flex items-center justify-center gap-2"
+                  className="mb-3 flex items-center justify-center gap-2 px-4 py-2 text-sm"
                   disabled={!currentRouteId}
                 >
-                  <Plus className="w-5 h-5" />
+                  <Plus className="w-4 h-4" />
                   Add Waypoint
                 </Button>
 
@@ -1171,38 +1142,6 @@ export default function WaypointsScreen() {
               </>
             )}
 
-            <div className="flex gap-2 mb-4">
-              <Button
-                variant="secondary"
-                onClick={handleLoadFromTemplate}
-                className="flex-1 flex items-center justify-center gap-2"
-                disabled={!currentRouteId || !hasTemplates}
-              >
-                <RefreshCw className="w-4 h-4" />
-                Load Template
-              </Button>
-              <Button
-                variant="secondary"
-                onClick={handleSaveAsTemplate}
-                className="flex-1 flex items-center justify-center gap-2"
-                disabled={!currentRouteId || waypoints.length === 0}
-              >
-                <Save className="w-4 h-4" />
-                Save as Template
-              </Button>
-            </div>
-
-            {waypoints.length > 20 && (
-              <Button
-                variant="secondary"
-                onClick={handleRemoveDuplicates}
-                className="w-full mb-4 flex items-center justify-center gap-2 bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100"
-                disabled={!currentRouteId}
-              >
-                <AlertCircle className="w-4 h-4" />
-                Remove Duplicate Waypoints
-              </Button>
-            )}
           </>
         )}
 
@@ -1217,13 +1156,6 @@ export default function WaypointsScreen() {
           />
         </div>
 
-        {viewMode === 'today' && (
-          <VoiceWaypointButton
-            waypoints={waypoints}
-            disabled={!currentRouteId}
-            onCompleteWaypoint={(waypoint) => handleMarkCompleted(waypoint.id)}
-          />
-        )}
       </Card>
 
       <div className="flex gap-2 mb-4 overflow-x-auto">
@@ -1295,7 +1227,7 @@ export default function WaypointsScreen() {
             </p>
             <p className="text-sm text-gray-500">
               {waypoints.length === 0
-                ? 'Add waypoints to track your deliveries'
+                ? 'Add a stop as you run it, or set stops up in Settings, My Routes, Waypoints'
                 : 'Try adjusting your search or filters'}
             </p>
           </div>
@@ -1481,7 +1413,7 @@ export default function WaypointsScreen() {
         editWaypoint={editingWaypoint}
         defaultSequenceNumber={(() => {
           // Suggest the next available sequence number between anchors.
-          // Quick Setup uses 0, 1, 98, 99. We default to 2 (or next free).
+          // Anchors use 0, 1, 98, 99. We default to 2 (or next free).
           try {
             const used = new Set((waypoints || []).map((w) => Number(w.sequence_number)));
             for (let i = 2; i <= 97; i++) {

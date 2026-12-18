@@ -5,7 +5,7 @@ import { backfillDayTypesForRoute } from '../services/dayTypeBackfillService';
 import { calculateRouteAverages } from '../services/routeAveragesService';
 import { getWaypointsForRoute, createWaypoint, updateWaypoint, deleteWaypoint, deleteAllWaypoints } from '../services/waypointsService';
 import { createRoute as createRouteService, updateRoute as updateRouteService, deleteRoute as deleteRouteService, setActiveRoute as setActiveRouteService } from '../services/routeManagementService';
-import { getTemplatesForRoute, saveCurrentWaypointsAsTemplate, instantiateTemplates } from '../services/waypointTemplateService';
+import { getTemplatesForRoute, saveCurrentWaypointsAsTemplate, instantiateTemplates, ensureRouteWaypointsForToday } from '../services/waypointTemplateService';
 import { getLocalDateString } from '../utils/time';
 
 const getPersistedRouteSelection = () => {
@@ -362,6 +362,7 @@ const useRouteStore = create(
         try {
           const waypoints = await getWaypointsForRoute(routeId, date);
           set({ waypoints, waypointsLoading: false });
+          return waypoints;
         } catch (error) {
           console.error('Error loading waypoints:', error);
           set({ error: error.message, waypointsLoading: false });
@@ -501,26 +502,22 @@ const useRouteStore = create(
 
       autoPopulateWaypointsIfNeeded: async () => {
         const routeId = get().currentRouteId;
-        const waypoints = get().waypoints;
-        const hasTemplates = get().hasTemplates;
-
-        if (!routeId || waypoints.length > 0) {
-          return;
-        }
-
+        if (!routeId || get().waypoints.length > 0) return;
         try {
-          const templates = await getTemplatesForRoute(routeId);
-
-          if (templates.length > 0) {
-            console.log('Auto-populating waypoints from template');
-            const newWaypoints = await instantiateTemplates(routeId);
-            set({
-              waypoints: newWaypoints,
-              templates,
-              hasTemplates: true
-            });
-            return newWaypoints;
+          // Saved stops load by themselves; a brand-new route (no saved
+          // set, no waypoints ever, no history) gets the 4 anchors.
+          // Established routes are never invented for. See
+          // ensureRouteWaypointsForToday for the exact guards.
+          const { waypoints, templates } = await ensureRouteWaypointsForToday(routeId);
+          // The route may have changed, or today may have loaded, while
+          // this was in flight. Never clobber rows already on screen.
+          if (get().currentRouteId !== routeId) return;
+          if (waypoints.length > 0 && get().waypoints.length === 0) {
+            set({ waypoints, templates, hasTemplates: templates.length > 0 });
+          } else if (templates.length > 0) {
+            set({ templates, hasTemplates: true });
           }
+          return waypoints;
         } catch (error) {
           console.error('Error auto-populating waypoints:', error);
         }

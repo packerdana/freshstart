@@ -7,6 +7,7 @@ import RouteSetupModal from '../shared/RouteSetupModal';
 import RouteEvaluationModal from '../shared/RouteEvaluationModal';
 import DeleteTestDataModal from '../shared/DeleteTestDataModal';
 import DiagnosticsModal from '../shared/DiagnosticsModal';
+import RouteWaypointSetupModal from '../shared/RouteWaypointSetupModal';
 import useAuthStore from '../../stores/authStore';
 import useRouteStore from '../../stores/routeStore';
 import { createRoute, updateRoute, deleteRoute } from '../../services/routeHistoryService';
@@ -22,6 +23,20 @@ export default function SettingsScreen() {
   const [showDeleteDataModal, setShowDeleteDataModal] = useState(false);
   const [showDiagnosticsModal, setShowDiagnosticsModal] = useState(false);
   const [editingRoute, setEditingRoute] = useState(null);
+  const [waypointRoute, setWaypointRoute] = useState(null);
+
+  // The Waypoints screen's first-open explanation can send a carrier
+  // straight here: it leaves the route id, we open that route's setup.
+  useEffect(() => {
+    let wanted = null;
+    try {
+      wanted = sessionStorage.getItem('rw-open-waypoint-setup');
+    } catch {}
+    if (wanted && routes[wanted]) {
+      try { sessionStorage.removeItem('rw-open-waypoint-setup'); } catch {}
+      setWaypointRoute(routes[wanted]);
+    }
+  }, [routes]);
 
   // Route Weather (TEST BUILD): per-route location + history backfill.
   const [weatherLocation, setWeatherLocation] = useState(null);
@@ -296,6 +311,13 @@ export default function SettingsScreen() {
                       <Edit className="w-3 h-3" />
                       Edit
                     </button>
+                    <button
+                      onClick={() => setWaypointRoute(route)}
+                      className="text-xs text-blue-600 font-medium hover:text-blue-700 flex items-center gap-1"
+                    >
+                      <MapPin className="w-3 h-3" />
+                      Waypoints
+                    </button>
                     {route.id === currentRouteId && (
                       <button
                         onClick={() => setShowEvaluationModal(true)}
@@ -544,6 +566,10 @@ export default function SettingsScreen() {
         onClose={() => setShowDeleteDataModal(false)}
         onSuccess={handleDeleteDataSuccess}
       />
+
+      {waypointRoute && (
+        <RouteWaypointSetupModal route={waypointRoute} onClose={() => setWaypointRoute(null)} />
+      )}
 
       <DiagnosticsModal
         isOpen={showDiagnosticsModal}
