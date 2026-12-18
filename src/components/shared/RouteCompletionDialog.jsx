@@ -225,19 +225,19 @@ export default function RouteCompletionDialog({
                 />
                 <div>
                   <span className="font-semibold text-gray-900">Assistance / Gave Away Part of Route</span>
-                  <p className="text-xs text-gray-600">I got help or gave away part of my route (don’t use this day for clean averages)</p>
+                  <p className="text-xs text-gray-600">I got help or gave away part of my route. With the minutes, this day still counts, help-adjusted.</p>
                 </div>
               </label>
 
               {auxiliaryAssistance && (
                 <Input
-                  label="Minutes given away / assisted"
+                  label="Minutes of your street work someone else delivered"
                   type="number"
                   value={assistanceMinutes}
                   onChange={(e) => setAssistanceMinutes(e.target.value)}
                   placeholder="60"
                   min="0"
-                  helperText="Optional: estimate how many minutes you gave away or received"
+                  helperText="All helpers combined. Street work only, not office help. Blank minutes = this day is left out of the model and averages."
                 />
               )}
 

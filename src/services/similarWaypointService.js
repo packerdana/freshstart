@@ -146,7 +146,9 @@ export function volumeDistance(todayMail, todayDayType, day, weights) {
 
 /**
  * Clean candidate days for matching: the street model's own cleaning
- * (excluded days out, assistance/help days out, broken rows out),
+ * (excluded days out, broken rows out, and assistance/help days out
+ * HERE even though the street model now includes them help-adjusted:
+ * stops were skipped, so segment times are not the route's),
  * never the target date itself, and only days that actually recorded
  * volumes (a day with no DPS and no pieces was not logged, it was not
  * an empty route). Flats/letters are joined back from the raw history,
@@ -154,7 +156,7 @@ export function volumeDistance(todayMail, todayDayType, day, weights) {
  */
 export function cleanDaysForMatching(history, targetDateStr) {
   const rawByDate = new Map((history || []).map((d) => [d?.date, d]));
-  return cleanHistoryForModel(history)
+  return cleanHistoryForModel(history, { includeAssistance: false })
     .filter((d) => d.date !== targetDateStr && (d.dps > 0 || d.pieces > 0))
     .map((d) => ({
       ...d,

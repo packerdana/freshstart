@@ -118,7 +118,7 @@ export default function PredictionExplanation({ prediction, todayInputs }) {
           <span>
             Fitted from <span className="font-medium">{matchesUsed} of this route's own days</span> —
             this route's own DPS, parcel/SPR, boxholder, and day-type weights,
-            not a one-size-fits-all formula. Days with assistance are left out.
+            not a one-size-fits-all formula. Help days count help-adjusted: assistance minutes added back at 1.15×, because the route demanded that work whoever delivered it.
           </span>
         </div>
 

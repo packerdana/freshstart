@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { helpAdjustedStreetMinutes } from '../utils/assistance';
 import { USPS_STANDARDS, getWorkweekStart, calculatePenaltyOT } from '../utils/uspsConstants';
 import { toLocalDateKey } from '../utils/dateKey';
 
@@ -56,10 +57,10 @@ export const routeProtectionService = {
 
     const { data: history, error: historyError } = await supabase
       .from('route_history')
-      .select('street_time, street_time_normalized')
+      .select('date, street_time, street_time_normalized, exclude_from_averages, auxiliary_assistance, assistance_minutes')
       .eq('route_id', routeId)
       .order('date', { ascending: false })
-      .limit(10);
+      .limit(60);
 
     if (historyError || !history || history.length === 0) {
       return {
@@ -70,10 +71,14 @@ export const routeProtectionService = {
       };
     }
 
-    const avgStreetTime = history.reduce((sum, day) => {
-      const time = day.street_time_normalized || day.street_time || 0;
-      return sum + time;
-    }, 0) / history.length;
+    // Help-adjusted, last 10 usable days (Dana, Dec 17, 2026): a route
+    // that needs help every heavy day is overburdened, and raw street
+    // time hid exactly that.
+    const usable = helpAdjustedStreetMinutes(history).filter((v) => v != null).slice(0, 10);
+    if (!usable.length) {
+      return { isOverburdened: false, hasEvaluation: true, variance: 0, message: 'Insufficient history data' };
+    }
+    const avgStreetTime = usable.reduce((a, b) => a + b, 0) / usable.length;
 
     const avgStreetHours = avgStreetTime / 60;
     const evaluatedStreetHours = route.evaluated_street_time;

@@ -9,6 +9,7 @@ import useBreakStore from '../../stores/breakStore';
 import { routeProtectionService } from '../../services/routeProtectionService';
 import { formatMinutesAsTime, parseLocalDate, formatTimeAMPM, getLocalDateString } from '../../utils/time';
 import { overEightByWeekday, workweekHours } from '../../utils/routeStats';
+import { helpAdjustedStreetMinutes, meanOfUsable } from '../../utils/assistance';
 import { calculateRecordDays, formatRecordValue, formatRecordDate } from '../../services/recordStatsService';
 // Office Performance (% to Standard) removed (was confusing/inaccurate)
 // import { calculateAveragePerformance } from '../../utils/percentToStandard';
@@ -316,7 +317,12 @@ export default function StatsScreen() {
     const avgParcels = Math.round(
       safeHistory.reduce((sum, day) => sum + (day.parcels || 0), 0) / totalDays
     );
-    const avgStreetTime = safeHistory.reduce((sum, day) => sum + (day.streetTime || day.street_time || 0), 0) / totalDays;
+    // Street averages are help-adjusted, same cleaning as the model
+    // (Dana, Dec 17, 2026): assistance back at 1.15x, excluded and
+    // blank-minutes help out. Overtime and best day below stay RAW --
+    // those are time actually worked.
+    const adjustedStreet = helpAdjustedStreetMinutes(safeHistory);
+    const avgStreetTime = meanOfUsable(adjustedStreet);
 
     // Overtime: anything past tour length (default 8.5h) counts as OT.
     // We compute this from 722 (office) + 721 (street) + 744 (pm office) to avoid relying on saved overtime fields.
@@ -346,16 +352,10 @@ export default function StatsScreen() {
       return streetTime < bestTime ? day : best;
     }, safeHistory[0]);
 
-    const last7Days = safeHistory.filter(day => {
-      const dayDate = new Date(day.date);
-      const now = new Date();
-      const diffDays = (now - dayDate) / (1000 * 60 * 60 * 24);
-      return diffDays <= 7;
-    });
-
-    const avgLast7Street = last7Days.length > 0
-      ? last7Days.reduce((sum, day) => sum + (day.streetTime || day.street_time || 0), 0) / last7Days.length
-      : 0;
+    const avgLast7Street = meanOfUsable(safeHistory
+      .map((day, i) => ({ day, street: adjustedStreet[i] }))
+      .filter(({ day }) => (new Date() - new Date(day.date)) / (1000 * 60 * 60 * 24) <= 7)
+      .map(({ street }) => street));
 
     return {
       totalDays,
@@ -413,15 +413,11 @@ export default function StatsScreen() {
   const performanceMetrics = useMemo(() => {
     if (!stats || !history || history.length < 5) return null;
 
-    const recent = history.slice(0, 5);
-    const older = history.slice(5, 10);
-
-    if (older.length === 0) return null;
-
-    const recentAvg = recent.reduce((sum, day) =>
-      sum + (day.streetTime || day.street_time || 0), 0) / recent.length;
-    const olderAvg = older.reduce((sum, day) =>
-      sum + (day.streetTime || day.street_time || 0), 0) / older.length;
+    // Help-adjusted, gate referenced to the whole history, then sliced.
+    const adjusted = helpAdjustedStreetMinutes(history);
+    const recentAvg = meanOfUsable(adjusted.slice(0, 5));
+    const olderAvg = meanOfUsable(adjusted.slice(5, 10));
+    if (!recentAvg || !olderAvg) return null;
 
     const improvement = olderAvg - recentAvg;
     const improvementPercent = ((improvement / olderAvg) * 100).toFixed(1);
@@ -520,7 +516,11 @@ export default function StatsScreen() {
     const avg = (arr) => arr.reduce((s, n) => s + n, 0) / (arr.length || 1);
 
     const am722 = avg(days.map((d) => Number(d.officeTime ?? d.office_time ?? 0) || 0));
-    const street721Raw = avg(days.map((d) => Number(d.streetTimeNormalized ?? d.street_time_normalized ?? d.streetTime ?? d.street_time ?? 0) || 0));
+    // 721 average help-adjusted (whole-history gate, then this subset);
+    // 722/744 are the carrier's own office time either way.
+    const adjustedAll = helpAdjustedStreetMinutes(history);
+    const streetByDay = new Map(history.map((d, i) => [d, adjustedAll[i]]));
+    const street721Raw = meanOfUsable(days.map((d) => streetByDay.get(d)));
     const pm744Samples = days
       .map((d) => Number(d.pmOfficeTime ?? d.pm_office_time ?? 0) || 0)
       .filter((n) => n > 0)
@@ -729,7 +729,7 @@ export default function StatsScreen() {
               </div>
             </div>
             <p className="text-sm text-gray-500 mt-3">
-              From {routeImpact.cleanDays} days of this route's own history (days with assistance left out).
+              From {routeImpact.cleanDays} days of this route's own history, help days included help-adjusted (assistance minutes added back at 1.15×).
               Letters and flats don't move street time on any route with enough data — they're office time.
             </p>
           </>
@@ -765,7 +765,7 @@ export default function StatsScreen() {
           </div>
           <p className="text-xs text-gray-500 mt-3">
             Paid time = 722 + 721 + 744 minus the 30-min lunch, from your logged timers.
-            {overEight.assistanceLeftOut > 0 ? ` ${overEight.assistanceLeftOut} assistance day(s) left out — help received hides what the route itself demanded.` : ''}
+            {overEight.assistanceLeftOut > 0 ? ` ${overEight.assistanceLeftOut} assistance day(s) left out of this paid-hours count — this card is hours you actually worked; the model and street averages include those days help-adjusted.` : ''}
             {' '}A no-lunch day reads 30 min low. Your route's days only; nobody is being scored.
           </p>
         </Card>
@@ -1196,7 +1196,7 @@ export default function StatsScreen() {
             <div className="bg-white/70 rounded-lg p-4">
               <p className="text-sm text-gray-600 mb-1">721 Street (minus lunch)</p>
               <p className="text-xl font-bold text-gray-900">{averageTimes.street721}m</p>
-              <p className="text-sm text-gray-500 mt-1">Raw: {averageTimes.street721Raw}m</p>
+              <p className="text-sm text-gray-500 mt-1">Help-adjusted: {averageTimes.street721Raw}m</p>
             </div>
             <div className="bg-white/70 rounded-lg p-4">
               <p className="text-sm text-gray-600 mb-1">744 PM Office</p>
@@ -1694,7 +1694,7 @@ export default function StatsScreen() {
         <div className="space-y-3">
           <div className="bg-white/70 rounded-lg p-4">
             <div className="flex justify-between items-center">
-              <span className="text-sm font-semibold text-gray-700">Street Time (All Days)</span>
+              <span className="text-sm font-semibold text-gray-700">Street Time (help-adjusted)</span>
               <span className="text-xl font-bold text-blue-600">
                 {formatMinutesAsTime(stats.avgStreetTime)}
               </span>
@@ -2021,13 +2021,13 @@ export default function StatsScreen() {
                   />
                   <div className="flex-1">
                     <p className="font-semibold text-gray-900">Assistance / gave away part of route</p>
-                    <p className="text-sm text-gray-600">If yes, enter minutes.</p>
+                    <p className="text-sm text-gray-600">If yes, enter the minutes of your street work someone else delivered, all helpers combined.</p>
                   </div>
                 </label>
 
                 {fixDayForm.assistance && (
                   <Input
-                    label="Assistance minutes"
+                    label="Minutes of your street work someone else delivered (all helpers combined)"
                     type="number"
                     value={fixDayForm.assistanceMinutes}
                     onChange={(e) => setFixDayForm((s) => ({ ...s, assistanceMinutes: e.target.value }))}

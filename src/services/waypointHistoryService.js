@@ -16,14 +16,16 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
         : `[WAYPOINT HISTORY] Fetching deliveries for route ${routeId} since ${cutoffDateStr}`
     );
 
-    // Fetch route_history to get exclude_from_averages flags
+    // Fetch route_history flags: excluded days AND assistance days are
+    // out of waypoint timing. Help days are help-adjusted in the street
+    // model (utils/assistance.js), but stops were skipped, so their
+    // segment times are not the route's times (Dana, Dec 17, 2026).
     let excludedDates = new Set();
     try {
       let historyQuery = supabase
         .from('route_history')
-        .select('date, exclude_from_averages')
-        .eq('route_id', routeId)
-        .eq('exclude_from_averages', true);
+        .select('date, exclude_from_averages, auxiliary_assistance, assistance_minutes')
+        .eq('route_id', routeId);
 
       if (usingFilter) {
         historyQuery = historyQuery.in('date', dateFilter);
@@ -38,7 +40,9 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
       );
 
       if (!historyError && excludedRows && excludedRows.length > 0) {
-        excludedDates = new Set(excludedRows.map(r => r.date));
+        excludedDates = new Set(excludedRows
+          .filter(r => r.exclude_from_averages || r.auxiliary_assistance || Number(r.assistance_minutes) > 0)
+          .map(r => r.date));
         console.log(`[WAYPOINT HISTORY] Found ${excludedDates.size} excluded days to filter out`);
       }
     } catch (e) {

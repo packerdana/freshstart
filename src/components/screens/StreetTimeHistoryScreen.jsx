@@ -10,6 +10,7 @@ import { setExcludeFromAverages } from '../../services/dataQualityService';
 import { useDayDeletion } from '../../hooks/useDayDeletion';
 import { formatMinutesAsTime } from '../../utils/time';
 import { VOLUME_FIELDS, formatVolume, hasRecordedVolumes } from '../../utils/historySummary';
+import { helpAdjustedStreetMinutes } from '../../utils/assistance';
 import { format, parseISO, differenceInDays } from 'date-fns';
 
 export default function StreetTimeHistoryScreen() {
@@ -207,6 +208,23 @@ export default function StreetTimeHistoryScreen() {
 
   const filteredHistory = getFilteredHistory();
 
+  // Header averages are help-adjusted (Dana, Dec 17, 2026): the day's
+  // total with 721 replaced by its help-adjusted street time (assistance
+  // back at 1.15x), excluded / blank-minutes help / sanity-gate days out
+  // of the average. Day cards below stay RAW, with the assistance badge.
+  // Gate is referenced to the whole history, not the filtered view.
+  const adjustedTotalByItem = useMemo(() => {
+    const street = helpAdjustedStreetMinutes(historySummary, {
+      getRawStreet: (d) => Number(d.codes?.['721']) || 0,
+    });
+    return new Map(historySummary.map((d, i) => [d,
+      street[i] == null ? null : d.total_minutes - (Number(d.codes?.['721']) || 0) + street[i]]));
+  }, [historySummary]);
+  const headerAvg = (items) => {
+    const usable = items.map((i) => adjustedTotalByItem.get(i)).filter((v) => v != null);
+    return usable.length ? Math.round(usable.reduce((a, b) => a + b, 0) / usable.length) : null;
+  };
+
   // Group filtered days by calendar month for the grouped list view
   const groupedHistory = useMemo(() => {
     const map = new Map();
@@ -341,11 +359,9 @@ export default function StreetTimeHistoryScreen() {
           </Card>
           <Card className="text-center py-3 px-2">
             <div className="text-2xl font-bold text-green-600">
-              {formatMinutesAsTime(Math.round(
-                filteredHistory.reduce((s, i) => s + i.total_minutes, 0) / filteredHistory.length
-              ))}
+              {headerAvg(filteredHistory) != null ? formatMinutesAsTime(headerAvg(filteredHistory)) : '—'}
             </div>
-            <div className="text-xs text-gray-500 mt-1">Avg Per Day</div>
+            <div className="text-xs text-gray-500 mt-1">Avg Per Day (help-adjusted)</div>
           </Card>
           <Card className="text-center py-3 px-2">
             <div className="text-2xl font-bold text-amber-600">
@@ -403,7 +419,7 @@ export default function StreetTimeHistoryScreen() {
             const yearDays = months.flatMap((m) => m.items);
             const yearDefaultOpen = yearIdx === 0 || year === String(new Date().getFullYear()) || !!searchQuery || dateFilter !== 'all';
             const isYearOpen = year in yearOpen ? yearOpen[year] : yearDefaultOpen;
-            const yearAvg = Math.round(yearDays.reduce((s, i) => s + i.total_minutes, 0) / yearDays.length);
+            const yearAvg = headerAvg(yearDays);
             return (
             <div key={year}>
               <button
@@ -412,7 +428,7 @@ export default function StreetTimeHistoryScreen() {
               >
                 <span className="text-lg">{year}</span>
                 <span className="flex items-center gap-3 text-gray-300 text-xs font-normal">
-                  <span>{yearDays.length} day{yearDays.length !== 1 ? 's' : ''} · avg {formatMinutesAsTime(yearAvg)}</span>
+                  <span>{yearDays.length} day{yearDays.length !== 1 ? 's' : ''}{yearAvg != null ? ` · avg ${formatMinutesAsTime(yearAvg)} help-adjusted` : ''}</span>
                   {isYearOpen ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
                 </span>
               </button>
@@ -426,9 +442,7 @@ export default function StreetTimeHistoryScreen() {
             const defaultOpen = key === thisMonth || (yearIdx === 0 && monthIdx === 0) || !!searchQuery || dateFilter !== 'all';
             const isOpen = key in monthOpen ? monthOpen[key] : defaultOpen;
             const isMonthCollapsed = !isOpen;
-            const monthAvg = Math.round(
-              items.reduce((s, i) => s + i.total_minutes, 0) / items.length
-            );
+            const monthAvg = headerAvg(items);
             const monthParcels = items.reduce((s, i) => s + (i.volumes?.parcels || 0), 0);
             const monthDps = items.reduce((s, i) => s + (i.volumes?.dps || 0), 0);
             return (
@@ -444,7 +458,7 @@ export default function StreetTimeHistoryScreen() {
                   </span>
                   <span className="flex items-center gap-3 text-blue-100 text-xs font-normal">
                     <span className="text-right">
-                      {items.length} day{items.length !== 1 ? 's' : ''} · avg {formatMinutesAsTime(monthAvg)}
+                      {items.length} day{items.length !== 1 ? 's' : ''}{monthAvg != null ? ` · avg ${formatMinutesAsTime(monthAvg)} help-adjusted` : ''}
                       {monthParcels > 0 && <span className="block text-blue-200">{monthParcels.toLocaleString()} parcels{monthDps > 0 ? ` · ${monthDps.toLocaleString()} DPS` : ''}</span>}
                     </span>
                     {isMonthCollapsed

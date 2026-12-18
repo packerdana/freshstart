@@ -7,6 +7,7 @@ import { calculatePerRouteModelPrediction, MIN_DECEMBER_DAYS } from './perRouteM
 import { estimateReturnTime, predictWaypointTimesDetailed } from './waypointPredictionService';
 import { officeResidualsFromHistory, computeDepartTimes, morningDeviations } from '../utils/departPrediction';
 import { typicalPmOfficeMinutes } from '../utils/paidCrossings';
+import { withHelpAdjustedStreet } from '../utils/assistance';
 
 function getStreetTime(day) {
   if (day.streetTimeNormalized != null && day.streetTimeNormalized > 0) {
@@ -83,8 +84,13 @@ export function calculateSimplePrediction(history) {
     return null;
   }
 
-  const valid = filterValidHistory(history);
-  const base = valid.length >= 3 ? valid : history;
+  // Same cleaning as the model (Dec 17, 2026): help days in at 1.15x,
+  // excluded / blank-minutes help / sanity-gate days out. The old
+  // fallback averaged help days raw, so a new tester's number sagged
+  // every time they got help. Idempotent on already-adjusted copies.
+  const valid = filterValidHistory(withHelpAdjustedStreet(history));
+  const base = valid;
+  if (!base.length) return null;
   // History is ordered date DESC (newest first). slice(0, 15) = most recent 15 days.
   // Bug fix: was slice(-15) which returned the OLDEST 15 entries.
   const recentDays = base.slice(0, 15);
@@ -179,8 +185,10 @@ export function calculateSmartPrediction(todayMail, history, routeConfig, weathe
 
   const todayDayType = detectDayType();
 
-  const validHistory = filterValidHistory(history);
-  const historyToUse = validHistory.length >= 3 ? validHistory : history;
+  // Thin-route fallback, same cleaning as the model: help-adjusted
+  // copies (flags cleared, so similar-day matching keeps them),
+  // excluded and blank-minutes help out. Never the raw history.
+  const historyToUse = filterValidHistory(withHelpAdjustedStreet(history));
 
   if (!historyToUse || historyToUse.length < 3) {
     return calculateSimplePrediction(historyToUse);

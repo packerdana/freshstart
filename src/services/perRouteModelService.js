@@ -1,4 +1,5 @@
 import { getDayType, isDecemberDate } from '../utils/holidays.js';
+import { helpAdjustedStreetMinutes, isAssistanceDay } from '../utils/assistance.js';
 
 /**
  * perRouteModelService — TEST BUILD (branch: per-route-model-test)
@@ -12,10 +13,15 @@ import { getDayType, isDecemberDate } from '../utils/holidays.js';
  *
  * How it works:
  *  1. Clean the route's history the same way the Dec 12, 2026 analysis did:
- *     drop days flagged exclude_from_averages, drop days with
- *     assistance_minutes > 0 (help days poison every average — each minute
- *     of help removes ~1.1 minutes of recorded street time), and drop
- *     broken rows (street time under the app's 120-minute validity floor).
+ *     drop days flagged exclude_from_averages and broken rows (street
+ *     time under the app's 120-minute validity floor). Help days are
+ *     INCLUDED help-adjusted (Dana, Dec 17, 2026: the route demanded
+ *     the work whoever delivered it; dropping help days cut off the
+ *     heaviest days). Assistance minutes go back at a fixed pooled
+ *     1.15x — each logged minute removed ~1.16 recorded minutes, and
+ *     1:1 tested worse than dropping. Checked-but-blank help and
+ *     adjusted days outside a wide sanity band stay out.
+ *     See utils/assistance.js.
  *  2. Fit an ordinary-least-squares model on the clean days:
  *       street ~ day type (normal / Monday / Saturday / day-after-holiday)
  *              + DPS + (parcels + SPRs combined) + boxholder
@@ -205,26 +211,33 @@ export function effectiveWeather(dayWeather, priorDayWeather) {
  * Clean a route's history for model fitting — the Dec 12, 2026 analysis
  * rules. Returns normalized day objects.
  */
-export function cleanHistoryForModel(history) {
-  return (history || [])
-    .filter((day) => {
-      if (!day || !day.date) return false;
-      if (day.excludeFromAverages || day.exclude_from_averages) return false;
-      // Help days out: assistance records a shorter street time for the
-      // carrier, not a faster route.
-      if (num(day.assistanceMinutes ?? day.assistance_minutes) > 0) return false;
-      const st = getStreetTime(day);
-      if (!(st >= MIN_VALID_STREET_MINUTES)) return false;
-      return true;
-    })
-    .map((day) => {
+export function cleanHistoryForModel(history, opts = {}) {
+  // includeAssistance: false is for waypoint segments only — stops were
+  // skipped on a help day, so its segment times are not the route's.
+  const list = (history || []).filter((day) => day && day.date);
+  const adjusted = helpAdjustedStreetMinutes(list, {
+    includeAssistance: opts.includeAssistance !== false,
+    // Non-help days keep the model's usual street reading; help days
+    // start from RAW street inside the util's default getter, so an old
+    // normalized value can never get help added twice. Passing no
+    // getter here would lose streetTimeNormalized-only normal days, so
+    // choose per day.
+    getRawStreet: (day) => (isAssistanceDay(day)
+      ? (num(day.streetTime ?? day.street_time) || getStreetTime(day))
+      : getStreetTime(day)),
+  });
+  return list
+    .map((day, i) => ({ day, street: adjusted[i] }))
+    .filter(({ street }) => street != null && street >= MIN_VALID_STREET_MINUTES)
+    .map(({ day, street }) => {
       const parcels = num(day.parcels);
       const sprs = num(day.sprs ?? day.spurs);
       return {
         date: day.date,
         dayType: day.dayType || getDayType(day.date),
         isDecember: isDecemberDate(day.date),
-        streetTime: getStreetTime(day),
+        streetTime: street,
+        helpAdjusted: isAssistanceDay(day),
         dps: num(day.dps),
         parcels,
         sprs,

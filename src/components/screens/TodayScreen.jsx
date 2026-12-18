@@ -2399,13 +2399,13 @@ export default function TodayScreen() {
               </p>
 
               <Input
-                label="Minutes helped / given away"
+                label="Minutes of your street work someone else delivered"
                 type="number"
                 value={assistanceMinutesInput}
                 onChange={(e) => setAssistanceMinutesInput(e.target.value)}
                 placeholder="0"
                 min="0"
-                helperText="Enter minutes if you got help or gave away time; leave 0 if not"
+                helperText="All helpers combined, street work only. Leave 0 if you got no help."
               />
 
               <div className="flex gap-3 pt-4">
