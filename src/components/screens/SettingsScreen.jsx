@@ -13,6 +13,8 @@ import useRouteStore from '../../stores/routeStore';
 import { createRoute, updateRoute, deleteRoute } from '../../services/routeHistoryService';
 import { getRouteLocation, saveRouteLocation } from '../../services/weatherService';
 import { backfillWeatherForRoute } from '../../services/weatherBackfillService';
+import { currentBuildStamp } from '../../utils/buildInfo';
+import { WhatsNewModal } from '../shared/WhatsNew';
 
 export default function SettingsScreen() {
   const { user, signOut, loading } = useAuthStore();
@@ -24,6 +26,21 @@ export default function SettingsScreen() {
   const [showDiagnosticsModal, setShowDiagnosticsModal] = useState(false);
   const [editingRoute, setEditingRoute] = useState(null);
   const [waypointRoute, setWaypointRoute] = useState(null);
+  const [stampCopied, setStampCopied] = useState(false);
+  const [showWhatsNew, setShowWhatsNew] = useState(false);
+  const stamp = currentBuildStamp();
+  const copyStamp = async () => {
+    try {
+      await navigator.clipboard.writeText(stamp);
+    } catch {
+      const el = document.createElement('textarea');
+      el.value = stamp; document.body.appendChild(el); el.select();
+      try { document.execCommand('copy'); } catch {}
+      document.body.removeChild(el);
+    }
+    setStampCopied(true);
+    setTimeout(() => setStampCopied(false), 2000);
+  };
 
   // The Waypoints screen's first-open explanation can send a carrier
   // straight here: it leaves the route id, we open that route's setup.
@@ -525,25 +542,37 @@ export default function SettingsScreen() {
           </div>
         </div>
         <div className="space-y-3">
-          <div className="flex justify-between items-center p-3 bg-gray-50 rounded-lg">
-            <span className="text-sm text-gray-700">App Version</span>
-            <span className="text-sm font-mono text-gray-900">{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'}</span>
-          </div>
-          <div className="flex justify-between items-center p-3 bg-gray-50 rounded-lg">
-            <span className="text-sm text-gray-700">Last Updated</span>
-            <span className="text-sm text-gray-900">{format(currentTime, 'MMM yyyy')}</span>
-          </div>
+          <button
+            onClick={copyStamp}
+            className="w-full p-3 bg-gray-50 rounded-lg text-left hover:bg-gray-100 transition-colors"
+            aria-label="App version, tap to copy"
+          >
+            <span className="block text-xs text-gray-500">Version</span>
+            <span className="block text-sm font-medium text-gray-900 mt-0.5">{stamp}</span>
+            <span className="block text-[11px] text-gray-500 mt-1">
+              {stampCopied ? 'Copied.' : 'Tap to copy. Send this with any bug report.'}
+            </span>
+          </button>
+          <button
+            onClick={() => setShowWhatsNew(true)}
+            className="w-full flex justify-between items-center p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-left"
+          >
+            <span className="text-sm text-gray-700">What’s new</span>
+            <span className="text-xs text-gray-500">Read again</span>
+          </button>
           <div className="p-3 bg-blue-50 rounded-lg border border-blue-200">
             <p className="text-xs text-blue-900 font-semibold mb-1">Postal Route Tracker</p>
             <p className="text-xs text-blue-700">
               Track mail volume, predict street time, and analyze your delivery performance.
             </p>
             <p className="text-[11px] text-blue-700 mt-2">
-              Tip: when reporting a bug, include the App Version above so we know you’re on the latest deploy.
+              Tip: if something looks unfixed, check the version above first. An old date means your phone is still showing an old copy.
             </p>
           </div>
         </div>
       </Card>
+
+      {showWhatsNew && <WhatsNewModal showPast onClose={() => setShowWhatsNew(false)} />}
 
       <RouteSetupModal
         isOpen={showRouteModal}
