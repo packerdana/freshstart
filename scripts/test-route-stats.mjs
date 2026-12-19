@@ -4,6 +4,7 @@ import {
   paidMinutesOfDay,
   overEightByWeekday,
   workweekHours,
+  recentWorkweeks,
   parseDateKey,
 } from '../src/utils/routeStats.js';
 
@@ -97,6 +98,32 @@ const day = (date, paid, extra = {}) => ({
 {
   assert.deepEqual(overEightByWeekday([], today).rows, []);
   assert.equal(workweekHours([], today).totalMinutes, 0);
+}
+
+
+// Hours by week: 10 Sat-Fri weeks, helper in paid/OT and shown
+// separate, never in route paid/street, future and partial out.
+{
+  const history = [
+    day('2026-12-18', 480), // Fri current, +47 helper => 527, 47 OT
+    day('2026-12-12', 540),
+    day('2026-12-05', 500), day('2026-12-07', 500),
+    day('2026-11-28', 480),
+    day('2026-12-19', 600), // future vs Dec 18
+    { date: '2026-12-16', officeTime: 60, streetTime: 60, pmOfficeTime: 10 },
+  ];
+  const weeks = recentWorkweeks(history, new Date(2026, 11, 18, 12), 10, { '2026-12-18': { minutes: 47 }, '2026-12-16': { minutes: 30 } });
+  assert.equal(weeks.length, 10);
+  assert.deepEqual(weeks.slice(0,4).map(w=>w.startKey), ['2026-12-12','2026-12-05','2026-11-28','2026-11-21']);
+  assert.equal(weeks[0].isCurrent, true);
+  assert.equal(weeks[0].daysLogged, 2, 'partial day and its extra not invented into a day');
+  assert.equal(weeks[0].totalMinutes, 540 + 527);
+  assert.equal(weeks[0].overtimeMinutes, 60 + 47);
+  assert.equal(weeks[0].offRouteMinutes, 47);
+  assert.equal(weeks[0].days[1].routePaidMinutes, 480, 'helper not route/street time');
+  assert.equal(weeks[1].totalMinutes, 1000);
+  assert.equal(weeks[3].daysLogged, 0);
+  assert.equal(workweekHours(history, new Date(2026,11,18,12), {'2026-12-18':47}).totalMinutes, 1067);
 }
 
 console.log('route-stats tests passed');

@@ -147,45 +147,64 @@ export function overEightByWeekday(history, today = new Date(), sample = WEEKDAY
   };
 }
 
-/** Sat-Fri service week containing `today`, logged days only. */
-export function workweekHours(history, today = new Date()) {
-  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 12);
-  // Back up to Saturday (getDay 6), same rule as uspsConstants.
+function serviceWeekStart(date) {
+  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 12);
   const diff = start.getDay() === 6 ? 0 : -(start.getDay() + 1);
   start.setDate(start.getDate() + diff);
-  const end = new Date(start);
-  end.setDate(end.getDate() + 6);
-  const startKey = dateKeyOf(start);
-  const endKey = dateKeyOf(end);
+  return start;
+}
 
-  const days = usableDays(history, today)
-    .filter((d) => d.key >= startKey && d.key <= endKey)
-    .sort((a, b) => (a.key < b.key ? -1 : 1));
+function offRouteMinutesFor(offRouteMap, key) {
+  const v = offRouteMap?.[key];
+  const minutes = Number(typeof v === 'number' ? v : v?.minutes);
+  return Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes) : 0;
+}
 
-  let regular = 0;
-  let overtime = 0;
-  let penalty = 0;
+function summarizeWorkweek(usable, start, offRouteMap = {}) {
+  const end = new Date(start); end.setDate(end.getDate() + 6);
+  const startKey = dateKeyOf(start), endKey = dateKeyOf(end);
+  // Paid route time is the existing 722 + raw 721 + 744 - lunch.
+  // Recorded 732/736 is then ADDED here, for hours worked only: he
+  // worked the helper/collections time, but it is never street time
+  // and this function never feeds a prediction or street average.
+  const days = usable.filter((d) => d.key >= startKey && d.key <= endKey)
+    .sort((a, b) => (a.key < b.key ? -1 : 1))
+    .map((d) => {
+      const offRouteMinutes = offRouteMinutesFor(offRouteMap, d.key);
+      return { ...d, routePaidMinutes: d.paidMinutes, offRouteMinutes, paidMinutes: d.paidMinutes + offRouteMinutes };
+    });
+  let regular = 0, overtime = 0, penalty = 0;
   for (const d of days) {
     regular += Math.min(d.paidMinutes, PAID_DAY_MINUTES);
     overtime += Math.max(0, d.paidMinutes - PAID_DAY_MINUTES);
     penalty += Math.max(0, d.paidMinutes - PENALTY_DAY_MINUTES);
   }
   const total = regular + overtime;
-
   return {
-    weekStart: start,
-    weekEnd: end,
-    startKey,
-    endKey,
+    weekStart: start, weekEnd: end, startKey, endKey,
     daysLogged: days.length,
-    days: days.map((d) => ({ key: d.key, paidMinutes: d.paidMinutes, assistance: d.assistance })),
-    regularMinutes: regular,
-    overtimeMinutes: overtime,
-    penaltyMinutes: penalty,
+    days: days.map((d) => ({ key: d.key, paidMinutes: d.paidMinutes, routePaidMinutes: d.routePaidMinutes, offRouteMinutes: d.offRouteMinutes, assistance: d.assistance })),
+    regularMinutes: regular, overtimeMinutes: overtime, penaltyMinutes: penalty,
+    offRouteMinutes: days.reduce((sum, d) => sum + d.offRouteMinutes, 0),
     totalMinutes: total,
     minutesPast56: Math.max(0, total - WEEKLY_PENALTY_MINUTES),
     minutesTo60: WEEKLY_LIMIT_MINUTES - total,
     longestDayMinutes: days.length ? Math.max(...days.map((d) => d.paidMinutes)) : 0,
     daysPast12: days.filter((d) => d.paidMinutes > DAILY_LIMIT_MINUTES).length,
   };
+}
+
+/** Sat-Fri service week containing `today`, logged days only. */
+export function workweekHours(history, today = new Date(), offRouteMap = {}) {
+  return summarizeWorkweek(usableDays(history, today), serviceWeekStart(today), offRouteMap);
+}
+
+/** Current Sat-Fri week first, then earlier service weeks. */
+export function recentWorkweeks(history, today = new Date(), count = 10, offRouteMap = {}) {
+  const usable = usableDays(history, today);
+  const current = serviceWeekStart(today);
+  return Array.from({ length: Math.max(1, count) }, (_, i) => {
+    const start = new Date(current); start.setDate(start.getDate() - i * 7);
+    return { ...summarizeWorkweek(usable, start, offRouteMap), isCurrent: i === 0 };
+  });
 }

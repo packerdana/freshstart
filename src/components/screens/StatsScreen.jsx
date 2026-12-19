@@ -8,14 +8,14 @@ import useBreakStore from '../../stores/breakStore';
 // pmOfficeService removed (744 PM Office Time card removed)
 import { routeProtectionService } from '../../services/routeProtectionService';
 import { formatMinutesAsTime, parseLocalDate, formatTimeAMPM, getLocalDateString } from '../../utils/time';
-import { overEightByWeekday, workweekHours } from '../../utils/routeStats';
+import { overEightByWeekday, workweekHours, recentWorkweeks } from '../../utils/routeStats';
 import { helpAdjustedStreetMinutes, meanOfUsable } from '../../utils/assistance';
 import { calculateRecordDays, formatRecordValue, formatRecordDate } from '../../services/recordStatsService';
 // Office Performance (% to Standard) removed (was confusing/inaccurate)
 // import { calculateAveragePerformance } from '../../utils/percentToStandard';
 import { calculateFullDayPrediction } from '../../services/predictionService';
 import { getRouteImpactSummary } from '../../services/perRouteModelService';
-import { ensureRouteHistoryDay, updateRouteHistory, moveDayToRoute } from '../../services/routeHistoryService';
+import { ensureRouteHistoryDay, updateRouteHistory, moveDayToRoute, getRouteHistory } from '../../services/routeHistoryService';
 import { getStreetTimeSummaryByDate, getOperationCodesForDate } from '../../services/streetTimeHistoryService';
 import { syncPmOfficeToHistory } from '../../services/pmOfficeSyncService';
 import { formatUtcAsChicago } from '../../utils/timezone';
@@ -61,6 +61,16 @@ export default function StatsScreen() {
   const [currentTime, setCurrentTime] = useState(new Date());
   // Recorded 732/736 by date: out of every clock-out accuracy number.
   const [offRouteMap, setOffRouteMap] = useState({});
+  // Hours by Week needs more than the store's latest 90 rows can
+  // guarantee, so Stats reads 200 rows for that card only.
+  const [hoursHistory, setHoursHistory] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    if (currentRouteId) getRouteHistory(currentRouteId, 200)
+      .then((rows) => { if (!cancelled && Array.isArray(rows)) setHoursHistory(rows); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [currentRouteId]);
   useEffect(() => {
     let cancelled = false;
     if (currentRouteId) offRouteService.fetchOffRouteRows(currentRouteId)
@@ -300,7 +310,8 @@ export default function StatsScreen() {
   // 3996 / workweek cards (Dec 17, 2026): history only in the deps —
   // currentTime ticks every second and these do not need to.
   const overEight = useMemo(() => overEightByWeekday(history || []), [history]);
-  const weekHours = useMemo(() => workweekHours(history || []), [history]);
+  const weekHours = useMemo(() => workweekHours(hoursHistory || history || [], new Date(), offRouteMap), [hoursHistory, history, offRouteMap]);
+  const hoursByWeek = useMemo(() => recentWorkweeks(hoursHistory || history || [], new Date(), 10, offRouteMap), [hoursHistory, history, offRouteMap]);
 
   const stats = useMemo(() => {
     try {
@@ -820,9 +831,38 @@ export default function StatsScreen() {
           <p className="text-sm text-gray-700">No completed days logged on this route yet this week.</p>
         )}
         <p className="text-xs text-gray-500 mt-3">
-          From this route's logged timers (722 + 721 + 744 minus lunch). NS-day work, other routes,
+          From this route's logged timers (722 + 721 + 744 minus lunch), plus recorded helping/collections time. NS-day work, other routes,
           leave and training are not in this log, so payroll can differ. Pay-period totals need one
           known pay period start date, so no period total is guessed here.
+        </p>
+      </Card>
+
+      <Card className="mb-4">
+        <h3 className="text-lg font-bold text-gray-900 mb-1">Hours by week</h3>
+        <p className="text-sm text-gray-600 mb-3">Last 10 Sat–Fri service weeks, newest first.</p>
+        <div className="space-y-1.5">
+          {hoursByWeek.map((w) => (
+            <div key={w.startKey} className="bg-gray-50 rounded-lg px-3 py-2">
+              <p className="text-sm text-gray-800">
+                <span className="font-semibold">{format(w.weekStart, 'MMM d')} – {format(w.weekEnd, 'MMM d')}{w.isCurrent ? ' (this week so far)' : ''}:</span>{' '}
+                {w.daysLogged > 0 ? <><span className="font-bold">{formatDurationMinutes(w.totalMinutes)} paid</span> · {w.daysLogged} day{w.daysLogged === 1 ? '' : 's'} worked · {formatDurationMinutes(w.overtimeMinutes)} overtime past 8 a day</> : 'no completed days logged'}
+              </p>
+              {w.daysLogged > 0 && (
+                <p className="text-xs text-gray-600 mt-0.5">
+                  {formatDurationMinutes(w.regularMinutes)} regular
+                  {w.penaltyMinutes > 0 ? ` · ${formatDurationMinutes(w.penaltyMinutes)} past 10 a day` : ''}
+                  {w.offRouteMinutes > 0 ? ` · includes ${formatDurationMinutes(w.offRouteMinutes)} helping/collections` : ''}
+                </p>
+              )}
+            </div>
+          ))}
+        </div>
+        <p className="text-xs text-gray-500 mt-3">
+          Paid hours are this route's completed logged days: 722 + 721 + 744 minus the 30-min lunch,
+          plus recorded helping another route and collections, because you worked that time. Helping
+          time is never counted as this route's street time. Overtime here is past 8 paid hours in a day.
+          Excluded or incomplete days, NS-day work, other routes, leave and training are not in this log,
+          so payroll can differ. A no-lunch day reads 30 min low.
         </p>
       </Card>
 
