@@ -2,6 +2,7 @@ import { supabase } from '../lib/supabase';
 import { fetchRestJSON, getAccessTokenFromStorage, withTimeout } from './supabaseRestFallback';
 import { toLocalDateKey } from '../utils/dateKey';
 import { getDayType, getDayTypeLabel, isSameDecemberPool } from '../utils/holidays';
+import { offRouteByDate, offRouteOverlapMinutes, OFF_ROUTE_CODES } from '../utils/offRoute';
 
 export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = null) {
   try {
@@ -49,6 +50,18 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
       console.warn('[WAYPOINT HISTORY] Failed to fetch exclusion flags, continuing without them:', e?.message);
     }
 
+    // Work off route between two marks is not this route's segment
+    // time (Dana, Dec 18 2026). Best-effort: no rows = old behavior.
+    let offRouteMap = {};
+    try {
+      let oq = supabase.from('operation_codes')
+        .select('date, code, start_time, end_time, duration_minutes')
+        .eq('route_id', routeId).in('code', OFF_ROUTE_CODES);
+      oq = usingFilter ? oq.in('date', dateFilter) : oq.gte('date', cutoffDateStr);
+      const { data: offRows } = await withTimeout(oq, 5000, 'off-route lookup');
+      offRouteMap = offRouteByDate(offRows || []);
+    } catch { /* keep {} */ }
+
     let query = supabase
       .from('waypoints')
       .select('date, address, delivery_time, sequence_number')
@@ -84,7 +97,7 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
       const filteredDeliveries = deliveries.filter(d => !excludedDates.has(d.date));
       console.log(`[WAYPOINT HISTORY] Found ${deliveries.length} delivery records, ${filteredDeliveries.length} after exclusion filter`);
 
-      const historyByDate = groupDeliveriesByDate(filteredDeliveries);
+      const historyByDate = groupDeliveriesByDate(filteredDeliveries, offRouteMap);
 
       // Sort newest → oldest
       historyByDate.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
@@ -131,7 +144,7 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
       const filteredList = list.filter(d => !excludedDates.has(d.date));
       console.log(`[WAYPOINT HISTORY] REST fallback: ${list.length} deliveries, ${filteredList.length} after exclusion filter`);
 
-      const historyByDate = groupDeliveriesByDate(filteredList);
+      const historyByDate = groupDeliveriesByDate(filteredList, offRouteMap);
       historyByDate.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
       return historyByDate;
     }
@@ -141,7 +154,7 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
   }
 }
 
-function groupDeliveriesByDate(deliveries) {
+function groupDeliveriesByDate(deliveries, offRouteMap = {}) {
   const dateGroups = {};
 
   deliveries.forEach(delivery => {
@@ -188,7 +201,9 @@ function groupDeliveriesByDate(deliveries) {
       
       // Calculate duration from PREVIOUS waypoint (not from start!)
       const durationFromPreviousMs = deliveryTime - previousTime;
-      const durationFromPreviousMinutes = Math.round(durationFromPreviousMs / (1000 * 60));
+      const intervals = offRouteMap[date]?.intervals || [];
+      const durationFromPreviousMinutes = Math.round(durationFromPreviousMs / (1000 * 60)
+        - offRouteOverlapMinutes(previousTime.getTime(), deliveryTime.getTime(), intervals));
 
       // Guardrail: ignore obviously bad segment durations (usually caused by forgetting to end a day
       // or a bad timestamp). Cap to keep predictions sane.
@@ -196,7 +211,8 @@ function groupDeliveriesByDate(deliveries) {
       
       // Also calculate cumulative time from start (for reference/debugging)
       const cumulativeMs = deliveryTime - startTime;
-      const cumulativeMinutes = Math.round(cumulativeMs / (1000 * 60));
+      const cumulativeMinutes = Math.round(cumulativeMs / (1000 * 60)
+        - offRouteOverlapMinutes(startTime.getTime(), deliveryTime.getTime(), intervals));
 
       const safeSegment = Math.max(0, Math.min(SAFE_MAX_SEGMENT_MINUTES, durationFromPreviousMinutes));
 

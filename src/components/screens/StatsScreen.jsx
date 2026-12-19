@@ -21,6 +21,8 @@ import { syncPmOfficeToHistory } from '../../services/pmOfficeSyncService';
 import { formatUtcAsChicago } from '../../utils/timezone';
 import { deriveOfficeTimeMinutes, findFirst721 } from '../../utils/deriveOfficeTime';
 import { buildExpandedDayHistoryRows, shouldUseFixedCoreRows } from '../../utils/dayHistoryDisplay';
+import { offRouteService } from '../../services/offRouteService';
+import { offRouteByDate } from '../../utils/offRoute';
 import { Clock, TrendingUp, Calendar, Package, Timer, Target, Activity, Award, AlertTriangle, Shield, Trophy, History as HistoryIcon } from 'lucide-react';
 
 function formatDurationMinutes(totalMinutes) {
@@ -57,6 +59,14 @@ export default function StatsScreen() {
     notes: '',
   });
   const [currentTime, setCurrentTime] = useState(new Date());
+  // Recorded 732/736 by date: out of every clock-out accuracy number.
+  const [offRouteMap, setOffRouteMap] = useState({});
+  useEffect(() => {
+    let cancelled = false;
+    if (currentRouteId) offRouteService.fetchOffRouteRows(currentRouteId)
+      .then((rows) => { if (!cancelled) setOffRouteMap(offRouteByDate(rows)); });
+    return () => { cancelled = true; };
+  }, [currentRouteId]);
   const [todayPrediction, setTodayPrediction] = useState(null);
   // PM Office stats removed
   const [protectionStatus, setProtectionStatus] = useState(null);
@@ -258,7 +268,7 @@ export default function StatsScreen() {
 
     // Prediction error once the day is ended (actual - predicted).
     const predictionErrorMinutes = (actualClockOut && predClockOut)
-      ? Math.round((actualClockOut - predClockOut) / 1000 / 60)
+      ? Math.round((actualClockOut - predClockOut) / 1000 / 60) - (offRouteMap[getLocalDateString()]?.minutes || 0)
       : null;
 
     const officeMinutes = Number(todayInputs.actualOfficeTime || 0);
@@ -285,7 +295,7 @@ export default function StatsScreen() {
       predStreetMinutes,
       paceMinPerStop,
     };
-  }, [todayPrediction, currentTime, todayInputs, currentRouteId, routes]);
+  }, [todayPrediction, currentTime, todayInputs, currentRouteId, routes, offRouteMap]);
 
   // 3996 / workweek cards (Dec 17, 2026): history only in the deps —
   // currentTime ticks every second and these do not need to.
@@ -572,7 +582,8 @@ export default function StatsScreen() {
       .map((d) => {
         // Prefer true clock-out prediction when available.
         const predicted = toMins(d.predictedClockOut || d.predictedReturnTime);
-        const actual = toMins(d.actualClockOut);
+        const actualRaw = toMins(d.actualClockOut);
+        const actual = actualRaw == null ? null : actualRaw - (offRouteMap[d.date]?.minutes || 0);
         if (predicted == null || actual == null) return null;
         return {
           date: d.date,
@@ -601,7 +612,7 @@ export default function StatsScreen() {
       minY,
       maxY,
     };
-  }, [history]);
+  }, [history, offRouteMap]);
 
   // % to Standard uses total 722 time, so no extra setup data is required.
   const hasCasingWithdrawalData = true;
@@ -937,7 +948,7 @@ export default function StatsScreen() {
             <div className="bg-white/70 rounded-lg p-4">
               <p className="text-sm text-gray-600 mb-1">What this is</p>
               <p className="text-sm text-gray-700">
-                Predicted clock-out vs actual clock-out (saved when you end the day).
+                Predicted clock-out vs route-only clock-out. Recorded work off route (helping another route / collections) is taken out.
               </p>
             </div>
           </div>

@@ -1,6 +1,6 @@
 import { Crosshair } from 'lucide-react';
 import Card from '../Card';
-import { predictionScoreboard, clockMissMinutes, clockToMinutes } from '../../../utils/endOfDayInsights';
+import { predictionScoreboard, routeOnlyAccuracy, clockToMinutes } from '../../../utils/endOfDayInsights';
 
 const pretty = (v) => {
   const m = clockToMinutes(v);
@@ -16,10 +16,13 @@ const missWords = (m) => (m === null ? '' : m === 0 ? 'right on it' : m > 0 ? `$
  *  at completion, not the morning number, and are labeled that way. */
 export default function MorningNumberScoreboardCard({ reportData }) {
   const i = reportData.insights || {};
-  const board = predictionScoreboard(i.history || [], { todayDate: reportData.date });
+  const board = predictionScoreboard(i.history || [], { todayDate: reportData.date, offRouteByDate: i.offRouteByDate || {} });
   const morning = i.morningPrediction?.clockOut || null;
   const todayPredicted = morning || reportData.predictedClockOut;
-  const todayMiss = clockMissMinutes(todayPredicted, reportData.actualClockOut);
+  const acc = routeOnlyAccuracy(todayPredicted, reportData.actualClockOut, i.offRouteMinutes ?? reportData.workOffRouteTime ?? 0);
+  const todayMiss = acc ? acc.miss : null;
+  const routeOnly = acc?.routeOnlyClockOutMinutes != null
+    ? `${String(Math.floor(acc.routeOnlyClockOutMinutes / 60)).padStart(2, '0')}:${String(acc.routeOnlyClockOutMinutes % 60).padStart(2, '0')}` : null;
   if (todayMiss === null && !board.morning && !board.lastLive) return null;
 
   const Pool = ({ title, pool, note }) => pool && (
@@ -42,7 +45,10 @@ export default function MorningNumberScoreboardCard({ reportData }) {
       {todayMiss !== null && (
         <p className="text-sm text-gray-800 mb-3">
           {morning ? 'Morning number' : 'Last live estimate'} <strong>{pretty(todayPredicted)}</strong>,
-          clocked out <strong>{pretty(reportData.actualClockOut)}</strong> — {missWords(todayMiss)}.
+          clocked out <strong>{pretty(reportData.actualClockOut)}</strong>
+          {acc.extraMinutes > 0
+            ? <> — but <strong>{acc.extraMinutes} min</strong> of that was work off route (helping another route / collections), not counted. Route-only clock-out <strong>{pretty(routeOnly)}</strong>, {missWords(todayMiss)}.</>
+            : <> — {missWords(todayMiss)}.</>}
           {!morning && ' No morning snapshot for today; that starts with the next day you run.'}
         </p>
       )}
@@ -52,7 +58,7 @@ export default function MorningNumberScoreboardCard({ reportData }) {
         <Pool title="Older days, last live estimate" pool={board.lastLive}
           note="Before snapshots, the app only saved what it last said at the end of the day, after waypoints and breaks had moved it. That flatters the app, so it is kept separate." />
       </div>
-      <p className="text-xs text-gray-500 mt-2">Plus means the day ran later than the number. Assistance and excluded days left out.</p>
+      <p className="text-xs text-gray-500 mt-2">Plus means the route ran later than the number. Recorded work off route is taken out of every day here. Assistance and excluded days left out.</p>
     </Card>
   );
 }

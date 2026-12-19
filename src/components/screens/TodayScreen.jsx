@@ -27,6 +27,7 @@ import { pmOfficeService } from '../../services/pmOfficeService';
 import { syncPmOfficeToHistory } from '../../services/pmOfficeSyncService';
 import { streetTimeService } from '../../services/streetTimeService';
 import { offRouteService } from '../../services/offRouteService';
+import { offRouteByDate } from '../../utils/offRoute';
 import { DEFAULT_ROUTE_CONFIG } from '../../utils/constants';
 import { getLocalDateString, formatTimeAMPM, parseLocalDate } from '../../utils/time';
 import { supabase } from '../../lib/supabase';
@@ -271,7 +272,7 @@ export default function TodayScreen() {
       console.log('📊 [loadStreetTimeSession] Active session:', session ? 'Found' : 'None');
       
       console.log('📊 [loadStreetTimeSession] Getting total street time for today...');
-      const totalMinutes = await offRouteService.getTotalStreetTimeToday();
+      const totalMinutes = await offRouteService.getTotalStreetTimeToday(currentRouteId);
       const preload = Math.max(0, Number(useRouteStore.getState().streetPreloadSeconds || 0) || 0);
       const totalSeconds = Math.floor(totalMinutes * 60) + preload; // include pre-route load seconds
       console.log('📊 [loadStreetTimeSession] Total:', totalMinutes, 'min =', totalSeconds, 'sec');
@@ -824,7 +825,7 @@ export default function TodayScreen() {
       const activeOffRoute = await offRouteService.getActiveOffRouteSession();
       if (activeOffRoute) {
         console.log('⚠️ Found active off-route session during route completion - ending it automatically...');
-        await offRouteService.endOffRouteActivity(offRouteSession?.id || null);
+        await offRouteService.endOffRouteActivity({ resumeStreet: false }); // completing: never invent a 721 tail
         console.log('✓ Off-route timer auto-ended');
       
       // Reload sessions to update UI
@@ -1180,6 +1181,11 @@ export default function TodayScreen() {
 
       addHistoryEntry(savedHistory);
 
+      // Recorded 732/736 for today + scoreboard history (read-only).
+      // Accuracy takes it out; street_time already excludes it.
+      const offRouteMap = offRouteByDate(await offRouteService.fetchOffRouteRows(currentRouteId));
+      const todayOffRoute = offRouteMap[historyData.date] || { minutes: 0, intervals: [] };
+
       const reportData = {
         date: historyData.date,
         routeNumber: currentRoute?.routeNumber || 'Unknown',
@@ -1207,7 +1213,7 @@ export default function TodayScreen() {
         pmOfficeTime: historyData.pmOfficeTime || 0,
         overtime: historyData.overtime || 0,
         penaltyOvertime: 0,
-        workOffRouteTime: 0,
+        workOffRouteTime: todayOffRoute.minutes,
         auxiliaryAssistance: historyData.auxiliaryAssistance || false,
         mailNotDelivered: historyData.mailNotDelivered || false,
         notes: historyData.notes || null,
@@ -1218,6 +1224,9 @@ export default function TodayScreen() {
         insights: {
           routeId: currentRouteId,
           history: history || [],
+          offRouteByDate: offRouteMap,
+          offRouteMinutes: todayOffRoute.minutes,
+          offRouteIntervals: todayOffRoute.intervals,
           morningPrediction: todayInputs.dailyLog?.morningPrediction?.date === historyData.date
             ? todayInputs.dailyLog.morningPrediction : null,
           actualLoadMinutes: prediction?.loadTruckTimeSource === 'actual' ? prediction.loadTruckTime : null,
@@ -2423,7 +2432,7 @@ export default function TodayScreen() {
             <div className="p-6">
               <h2 className="text-xl font-bold text-gray-900 mb-2">Assistance detected</h2>
               <p className="text-sm text-gray-600 mb-4">
-                It looks like you had relay assistance activity today. If you got help or gave away part of your route, record it so your averages stay accurate.
+                You recorded work off route today. That time is already kept out of this route's street time and out of the app's accuracy. Only enter minutes here if somebody ALSO delivered part of your route for you.
               </p>
 
               <Input

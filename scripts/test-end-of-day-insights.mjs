@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { whereTheDayWent, predictionScoreboard, slowestStretch, clockMissMinutes } from '../src/utils/endOfDayInsights.js';
+import { whereTheDayWent, predictionScoreboard, slowestStretch, clockMissMinutes, routeOnlyAccuracy } from '../src/utils/endOfDayInsights.js';
 
 /** End of Day insights (Dana, Dec 17 2026): where the day went,
  *  morning scoreboard (snapshot vs last-live kept apart), slowest stretch. */
@@ -80,5 +80,40 @@ assert.equal(whereTheDayWent({}), null);
   assert.equal(r.slowest.n, 3, 'today excluded from usual');
   assert.equal(r.droppedForBreaks, 1);
   assert.equal(r.skippedMarks, 1);
+}
+// Work off route (Dana, Dec 18 2026): morning 4:50, out 5:37, but
+// part was a missed spur under helping another route. Fixture extra
+// 32 min (his real recorded minutes are his data, not a fixture).
+{
+  const a = routeOnlyAccuracy('16:50', '17:37', 32);
+  assert.equal(a.rawMiss, 47);
+  assert.equal(a.miss, 15, 'extra not counted against the app');
+  assert.equal(a.routeOnlyClockOutMinutes, 17 * 60 + 5);
+  assert.equal(routeOnlyAccuracy('16:50', '17:37', 0).miss, 47, 'no extra = old behavior');
+  assert.equal(routeOnlyAccuracy(null, '17:37', 32), null);
+  const h = [{ date: '2026-12-18', dailyLog: { morningPrediction: { clockOut: '16:50' } }, actualClockOut: '17:37' }];
+  const sb = predictionScoreboard(h, { todayDate: '2026-12-19', offRouteByDate: { '2026-12-18': { minutes: 32 } } });
+  assert.equal(sb.morning.avgMiss, 15, 'scoreboard history route-only too');
+  assert.equal(sb.morning.within15, 1);
+  const w = whereTheDayWent({ actualStreetMinutes: 495, predictedStreetMinutes: 480,
+    predictedClockOut: '16:50', actualClockOut: '17:37', offRouteMinutes: 32 });
+  assert.equal(w.clockMiss, 15); assert.equal(w.rawClockMiss, 47);
+  assert.equal(w.offRouteMinutes, 32);
+  assert.equal(w.piecesTotal + w.remainder, w.clockMiss, 'extra not hidden in everything-else');
+}
+{
+  const { offRouteMinutes, offRouteByDate, offRouteOverlapMinutes } = await import('../src/utils/offRoute.js');
+  const rows = [
+    { date: '2026-12-18', code: '736', start_time: '2026-12-18T22:50:00Z', end_time: '2026-12-18T23:22:00Z', duration_minutes: 32 },
+    { date: '2026-12-18', code: '736', start_time: '2026-12-18T23:00:00Z', end_time: '2026-12-18T23:10:00Z', duration_minutes: 10 }, // overlap, once
+    { date: '2026-12-18', code: '721', start_time: '2026-12-18T15:00:00Z', end_time: '2026-12-18T22:50:00Z' }, // street, never
+    { date: '2026-12-18', code: '732', start_time: '2026-12-18T20:00:00Z', end_time: null }, // running
+  ];
+  assert.equal(offRouteMinutes(rows), 32);
+  assert.equal(offRouteByDate(rows)['2026-12-18'].minutes, 32);
+  const iv = offRouteByDate(rows)['2026-12-18'].intervals;
+  assert.equal(offRouteOverlapMinutes(Date.parse('2026-12-18T22:00:00Z'), Date.parse('2026-12-18T23:30:00Z'), iv), 32);
+  assert.equal(offRouteMinutes([{ code: '736', duration_minutes: 20, end_time: 'x' }]), 20, 'duration-only row');
+  assert.equal(offRouteMinutes([]), 0);
 }
 console.log('end-of-day insights: ok');

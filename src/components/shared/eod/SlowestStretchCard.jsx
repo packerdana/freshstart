@@ -23,7 +23,7 @@ export default function SlowestStretchCard({ reportData }) {
         const samePool = (days || []).filter((d) => isSameDecemberPool(d.date, reportData.date));
         const useSame = samePool.length >= 4;
         const pool = (useSame ? samePool : days || []).slice(0, 30);
-        const r = slowestStretch(i.todayMarks, pool, i.breakEvents || [], { todayDate: reportData.date });
+        const r = slowestStretch(i.todayMarks, pool, i.breakEvents || [], { todayDate: reportData.date, offRouteIntervals: i.offRouteIntervals || [] });
         if (!cancelled) setResult(r?.slowest ? { ...r, poolLabel: useSame ? 'this route’s usual, same season' : 'this route’s usual, last 30 days (season pool too thin)' } : null);
       } catch { if (!cancelled) setResult(null); }
     })();

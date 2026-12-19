@@ -12,6 +12,8 @@
  * scorekeeping, honest n, missing pieces labeled instead of filled.
  */
 
+import { offRouteOverlapMinutes } from './offRoute.js';
+
 const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null);
 const pos = (v) => { const n = num(v); return n !== null && n > 0 ? n : null; };
 
@@ -42,6 +44,24 @@ export function clockMissMinutes(predicted, actual) {
   if (d < -720) d += 1440;
   if (d > 720) d -= 1440;
   return d;
+}
+
+/** Accuracy with recorded work off route taken out (Dana, Dec 18
+ *  2026: morning 4:50, clocked out 5:37, but he went back out for a
+ *  missed spur under helping another route). The morning number
+ *  never contained 732/736, so the score is clock-out minus those
+ *  recorded minutes. Honest label: that is the route-only clock-out,
+ *  not a claimed "route done at" time (PM office may sit either side
+ *  of the extra). */
+export function routeOnlyAccuracy(predicted, actual, extraMinutes = 0) {
+  const rawMiss = clockMissMinutes(predicted, actual);
+  if (rawMiss === null) return null;
+  const extra = Math.max(0, Math.round(Number(extraMinutes) || 0));
+  const actualMins = clockToMinutes(actual);
+  return {
+    rawMiss, extraMinutes: extra, miss: rawMiss - extra,
+    routeOnlyClockOutMinutes: actualMins === null ? null : ((actualMins - extra) % 1440 + 1440) % 1440,
+  };
 }
 
 /**
@@ -100,9 +120,13 @@ export function whereTheDayWent(input = {}) {
 
   if (!pieces.length) return null;
   const piecesTotal = pieces.reduce((s, p) => s + p.minutes, 0);
-  const clockMiss = clockMissMinutes(input.predictedClockOut, input.actualClockOut);
+  // Pieces are 722/721/744 only, so the clock miss they reconcile to
+  // is route-only too; recorded extra is its own line, not "everything else".
+  const acc = routeOnlyAccuracy(input.predictedClockOut, input.actualClockOut, input.offRouteMinutes);
+  const clockMiss = acc ? acc.miss : null;
   return {
     pieces, missing, piecesTotal, clockMiss,
+    rawClockMiss: acc ? acc.rawMiss : null, offRouteMinutes: acc ? acc.extraMinutes : 0,
     remainder: clockMiss === null ? null : clockMiss - piecesTotal,
   };
 }
@@ -127,7 +151,7 @@ const hasAssistance = (d) => !!(d?.auxiliaryAssistance ?? d?.auxiliary_assistanc
  * Miss = actual - predicted (+ = day ran later than the number).
  * Assistance and excluded days out, same as the 3996 card.
  */
-export function predictionScoreboard(history = [], { todayDate = null, limit = 10 } = {}) {
+export function predictionScoreboard(history = [], { todayDate = null, limit = 10, offRouteByDate = {} } = {}) {
   const days = (history || [])
     .filter((d) => d?.date && d.date !== todayDate && !d.excludeFromAverages && !d.exclude_from_averages && !hasAssistance(d))
     .sort((a, b) => (a.date < b.date ? 1 : -1));
@@ -136,9 +160,10 @@ export function predictionScoreboard(history = [], { todayDate = null, limit = 1
     const rows = [];
     for (const d of days) {
       const predicted = pick(d);
-      const miss = clockMissMinutes(predicted, d.actualClockOut ?? d.actual_clock_out);
-      if (miss === null || Math.abs(miss) > 600) continue;
-      rows.push({ date: d.date, predicted, actual: d.actualClockOut ?? d.actual_clock_out, miss });
+      const acc = routeOnlyAccuracy(predicted, d.actualClockOut ?? d.actual_clock_out,
+        offRouteByDate?.[d.date]?.minutes ?? offRouteByDate?.[d.date] ?? 0);
+      if (!acc || Math.abs(acc.miss) > 600) continue;
+      rows.push({ date: d.date, predicted, actual: d.actualClockOut ?? d.actual_clock_out, miss: acc.miss, offRouteMinutes: acc.extraMinutes });
       if (rows.length >= limit) break;
     }
     if (!rows.length) return null;
@@ -182,7 +207,7 @@ export function breakOverlapMinutes(startMs, endMs, breakEvents = []) {
  * todayMarks: [{name, sequence, timeMs}] completed, any order
  * historyDays: [{date, waypoint_timings:[{name,sequence,durationFromPrevious}]}]
  */
-export function slowestStretch(todayMarks = [], historyDays = [], breakEvents = [], { todayDate = null } = {}) {
+export function slowestStretch(todayMarks = [], historyDays = [], breakEvents = [], { todayDate = null, offRouteIntervals = [] } = {}) {
   const marks = (todayMarks || [])
     .filter((m) => m?.name && Number.isFinite(m.timeMs))
     .sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0));
@@ -208,7 +233,9 @@ export function slowestStretch(todayMarks = [], historyDays = [], breakEvents = 
   for (let i = 1; i < marks.length; i += 1) {
     const prev = marks[i - 1]; const cur = marks[i];
     if (cur.sequence != null && prev.sequence != null && cur.sequence - prev.sequence !== 1) { skippedMarks += 1; continue; }
-    const actual = Math.round((cur.timeMs - prev.timeMs) / 60000);
+    // Helping another route between two marks is not a slow stretch.
+    const actual = Math.round((cur.timeMs - prev.timeMs) / 60000
+      - offRouteOverlapMinutes(prev.timeMs, cur.timeMs, offRouteIntervals));
     if (actual <= 0 || actual > 300) continue;
     if (breakOverlapMinutes(prev.timeMs, cur.timeMs, breakEvents) > 2) { droppedForBreaks += 1; continue; }
     const samples = usual.get(cur.name) || [];
