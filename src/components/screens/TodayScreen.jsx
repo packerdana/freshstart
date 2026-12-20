@@ -848,6 +848,25 @@ export default function TodayScreen() {
         setStreetTimeSession(null);
         setStreetTime(0);
         setAccumulatedStreetSeconds(0);
+      } else if (completedStreetTimeMinutes > 0) {
+        // 721 was stopped earlier this visit (e.g. starting 744).
+        actualStreetMinutes = completedStreetTimeMinutes;
+      } else {
+        // 721 already ended and the in-memory total is gone: it lives
+        // only in this screen's state, so switching tabs, reloading,
+        // or the phone closing the app between stopping 721 (744 /
+        // off-route) and End Tour used to open the dialog at 0:00
+        // (Dana, Dec 19 2026). The ended segments are still in
+        // operation_codes, so read the total back, plus the load-truck
+        // preload exactly as loadStreetTimeSession counts it.
+        // No 721 today at all still reads 0 and asks for manual entry.
+        const dbMinutes = await offRouteService.getTotalStreetTimeToday(currentRouteId);
+        if (dbMinutes > 0) {
+          const preload = Math.max(0, Number(useRouteStore.getState().streetPreloadSeconds || 0) || 0);
+          actualStreetMinutes = Math.round(dbMinutes + preload / 60);
+          setCompletedStreetTimeMinutes(actualStreetMinutes);
+          console.log(`\u2713 Street time recovered from ended 721 segments: ${actualStreetMinutes} minutes`);
+        }
       }
       
       const predictedStreetMinutes = Math.round(prediction?.streetTime || 0);

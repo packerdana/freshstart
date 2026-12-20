@@ -31,7 +31,12 @@ import { format } from 'date-fns';
 export default function WaypointsScreen({ onOpenSettings } = {}) {
   const [searchQuery, setSearchQuery] = useState('');
   const [showLiveHelp, setShowLiveHelp] = useState(true);
-  const [activeFilter, setActiveFilter] = useState('all');
+  // Pending is the default today (Dana, Dec 19): on route he wants what
+  // is left, not to scroll past finished stops. The stop just tapped
+  // done stays visible on Pending (justCompletedId below) so an
+  // accidental tap can still be tapped again to undo it. Historical
+  // dates switch to All, since a finished day has nothing pending.
+  const [activeFilter, setActiveFilter] = useState('pending');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingWaypoint, setEditingWaypoint] = useState(null);
   const [viewMode, setViewMode] = useState('today');
@@ -54,6 +59,10 @@ export default function WaypointsScreen({ onOpenSettings } = {}) {
   const [anchorNote, setAnchorNote] = useState(null);
   const [paceBaseline, setPaceBaseline] = useState(null);
   const [paceComparison, setPaceComparison] = useState(null);
+  // Stop just tapped done this visit. Kept visible even on the Pending
+  // filter so an accidental tap can be tapped again to undo it.
+  const [justCompletedId, setJustCompletedId] = useState(null);
+  const [undoBusyId, setUndoBusyId] = useState(null);
 
   // Expected time sanity: if computed expected times look like "yesterday" (e.g., after midnight),
   // auto-roll them forward by +24h. Banner offers a one-tap reset to route default.
@@ -745,31 +754,61 @@ export default function WaypointsScreen({ onOpenSettings } = {}) {
         console.warn('Could not compute pace comparison:', e);
       }
 
+      setJustCompletedId(waypointId);
       await loadWaypoints();
     } catch (error) {
       console.error('Failed to mark waypoint completed:', error);
+      alert('Could not mark that stop done. Check your connection and try again.');
     }
   };
 
-  const handleMarkPending = async (waypointId) => {
+  const handleMarkPending = async (waypoint) => {
+    const waypointId = waypoint?.id ?? waypoint;
+    if (!waypointId || undoBusyId) return;
     try {
+      setUndoBusyId(waypointId);
       const updated = await markWaypointPending(waypointId);
+      // A Forgot? completion left an "Estimated" tag in the notes; take
+      // it back off, or the real tap later would still read Estimated.
+      const notes = typeof waypoint?.notes === 'string'
+        ? waypoint.notes.replace(/\s*•?\s*Estimated \(Forgot: [^)]+\)/g, '').trim() || null
+        : waypoint?.notes ?? null;
       await updateWaypoint(waypointId, {
         status: updated.status,
-        delivery_time: updated.delivery_time
+        delivery_time: updated.delivery_time,
+        notes,
       });
+      // Expected (live), End of Tour and pace are all computed from the
+      // completed stops, so reloading puts every time back on its own.
+      // Only the pace card is held in state; drop it if it was this stop.
+      if (Number(paceComparison?.sequence) === Number(waypoint?.sequence_number)) {
+        setPaceComparison(null);
+      }
+      if (justCompletedId === waypointId) setJustCompletedId(null);
       await loadWaypoints();
     } catch (error) {
-      console.error('Failed to mark waypoint pending:', error);
+      console.error('Failed to undo waypoint:', error);
+      alert('Could not undo that stop. It is still marked done. Check your connection and tap it again.');
+    } finally {
+      setUndoBusyId(null);
     }
   };
 
-  // TEST UX: tapping the main waypoint row toggles completion. (The old
-  // Complete/Uncomplete button was removed; the row tap is the only toggle.)
+  // Dana, Dec 19, 2026: tap a stop to mark it done, tap the same stop
+  // again to undo it. The row tap already toggled, but nothing on the
+  // card said so (the old Uncomplete button was removed), a failed undo
+  // was silent, and on the Pending filter the stop vanished before it
+  // could be tapped again. One confirm, so a stray tap while scrolling
+  // cannot wipe a real time.
   const handleToggleWaypoint = (waypoint) => {
-    if (viewMode !== 'today') return;
+    if (viewMode !== 'today' || undoBusyId) return;
     if (waypoint.status === 'completed') {
-      handleMarkPending(waypoint.id);
+      const when = waypoint.delivery_time ? format(new Date(waypoint.delivery_time), 'h:mm a') : null;
+      const ok = confirm(
+        `Undo #${waypoint.sequence_number} ${waypoint.address}?` +
+        (when ? `\n\nIts ${when} time comes off and the stop goes back to not delivered.` : '')
+      );
+      if (ok) handleMarkPending(waypoint);
     } else {
       handleMarkCompleted(waypoint.id);
     }
@@ -799,8 +838,11 @@ export default function WaypointsScreen({ onOpenSettings } = {}) {
     const today = getLocalDateString();
     if (newDate === today) {
       setViewMode('today');
+      setActiveFilter('pending');
     } else {
       setViewMode('historical');
+      // A past day is mostly or all completed; Pending would open empty.
+      setActiveFilter('all');
       loadHistoricalWaypoints(newDate);
     }
   };
@@ -821,6 +863,7 @@ export default function WaypointsScreen({ onOpenSettings } = {}) {
       alert(`Successfully recovered ${result.count} waypoints to today!`);
 
       setViewMode('today');
+      setActiveFilter('pending');
       setSelectedDate(today);
       await loadWaypoints();
     } catch (error) {
@@ -839,14 +882,14 @@ export default function WaypointsScreen({ onOpenSettings } = {}) {
   const isLoading = viewMode === 'today' ? waypointsLoading : historicalLoading;
 
   const filters = [
-    { id: 'all', label: `All (${displayWaypoints.length})` },
-    { id: 'completed', label: `Done (${displayWaypoints.filter(w => w.status === 'completed').length})` },
     { id: 'pending', label: `Pending (${displayWaypoints.filter(w => w.status === 'pending').length})` },
+    { id: 'completed', label: `Done (${displayWaypoints.filter(w => w.status === 'completed').length})` },
+    { id: 'all', label: `All (${displayWaypoints.length})` },
   ];
 
   const filteredWaypoints = displayWaypoints.filter(waypoint => {
     if (activeFilter === 'completed' && waypoint.status !== 'completed') return false;
-    if (activeFilter === 'pending' && waypoint.status !== 'pending') return false;
+    if (activeFilter === 'pending' && waypoint.status !== 'pending' && waypoint.id !== justCompletedId) return false;
     if (searchQuery && !waypoint.address.toLowerCase().includes(searchQuery.toLowerCase())) {
       return false;
     }
@@ -1223,12 +1266,18 @@ export default function WaypointsScreen({ onOpenSettings } = {}) {
           <div className="text-center py-8">
             <MapPin className="w-12 h-12 text-gray-400 mx-auto mb-3" />
             <p className="text-gray-600 mb-1">
-              {waypoints.length === 0 ? 'No waypoints yet' : 'No waypoints match your filters'}
+              {displayWaypoints.length === 0
+                ? 'No waypoints yet'
+                : viewMode === 'today' && activeFilter === 'pending' && !searchQuery
+                  ? 'All stops done'
+                  : 'No waypoints match your filters'}
             </p>
             <p className="text-sm text-gray-500">
-              {waypoints.length === 0
+              {displayWaypoints.length === 0
                 ? 'Add a stop as you run it, or set stops up in Settings, My Routes, Waypoints'
-                : 'Try adjusting your search or filters'}
+                : viewMode === 'today' && activeFilter === 'pending' && !searchQuery
+                  ? 'Nothing pending. Tap Done or All above to see finished stops, or to undo one.'
+                  : 'Try adjusting your search or filters'}
             </p>
           </div>
         </Card>
@@ -1317,21 +1366,26 @@ export default function WaypointsScreen({ onOpenSettings } = {}) {
 
                               return (
                                 <>
-                                  <div className="flex items-center gap-1 text-xs text-gray-500 mt-1">
-                                    <Clock className="w-3 h-3" />
-                                    Expected: {format(finalTime, 'h:mm a')}
+                                  {/* Big, high-contrast times (Dana, Dec 19, 2026): these
+                                      two lines get read at a glance in the van, so the
+                                      times run larger than the address, not smaller. */}
+                                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-2 leading-tight">
+                                    <Clock className="w-5 h-5 flex-shrink-0 text-gray-700" />
+                                    <span className="text-base font-semibold text-gray-700">Expected:</span>
+                                    <span className="text-xl font-bold text-gray-900 tabular-nums">{format(finalTime, 'h:mm a')}</span>
                                     {shouldApplyLiveOffset(seqNum, scheduleOffset) && (
-                                      <span className="text-[10px] text-gray-400 ml-1">(live)</span>
+                                      <span className="text-sm font-semibold text-blue-700">(live)</span>
                                     )}
                                   </div>
                                   {waypoint.id === nextPendingWaypointId && nextStopEndOfTour.earliest && (
-                                    <div className="flex items-center gap-1 text-xs font-medium text-gray-600 mt-1">
-                                      <Flag className="w-3 h-3" />
-                                      End of Tour: {format(nextStopEndOfTour.earliest, 'h:mm a')}
+                                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-1.5 leading-tight">
+                                      <Flag className="w-5 h-5 flex-shrink-0 text-blue-800" />
+                                      <span className="text-base font-semibold text-blue-800">End of Tour:</span>
+                                      <span className="text-xl font-bold text-blue-900 tabular-nums">{format(nextStopEndOfTour.earliest, 'h:mm a')}</span>
                                       {nextStopEndOfTour.latest &&
                                         nextStopEndOfTour.earliest.getTime() !== nextStopEndOfTour.latest.getTime() &&
                                         nextStopEndOfTour.remainingBreakLunchMinutes > 0 && (
-                                          <span className="font-normal text-gray-500">
+                                          <span className="text-xl font-bold text-blue-900 tabular-nums">
                                             – {format(nextStopEndOfTour.latest, 'h:mm a')}
                                           </span>
                                         )}
@@ -1346,6 +1400,11 @@ export default function WaypointsScreen({ onOpenSettings } = {}) {
 
                           {waypoint.notes && (
                             <p className="text-sm text-gray-400 mt-1">{waypoint.notes}</p>
+                          )}
+                          {viewMode === 'today' && waypoint.status === 'completed' && (
+                            <p className="text-base font-bold text-blue-900 mt-2">
+                              {undoBusyId === waypoint.id ? 'Undoing…' : 'Tap this stop again to undo'}
+                            </p>
                           )}
                         </div>
                       </div>

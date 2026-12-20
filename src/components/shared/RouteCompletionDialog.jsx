@@ -21,7 +21,14 @@ export default function RouteCompletionDialog({
   
   const [streetTimeHours, setStreetTimeHours] = useState(initialHours.toString());
   const [streetTimeMinutes, setStreetTimeMinutes] = useState(initialMins.toString());
-  const [actualClockOut, setActualClockOut] = useState('');
+  // Default to right now, local time, so End Tour is just a tap
+  // (Dana, Dec 19 2026: he was typing 5:49 PM by hand). This dialog
+  // only mounts when opened, so the initializer runs at open time.
+  // Still editable if he clocked out earlier.
+  const [actualClockOut, setActualClockOut] = useState(() => {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  });
   const [auxiliaryAssistance, setAuxiliaryAssistance] = useState(!!initialAuxiliaryAssistance);
   const [assistanceMinutes, setAssistanceMinutes] = useState(String(initialAssistanceMinutes || ''));
   const [mailNotDelivered, setMailNotDelivered] = useState(false);
@@ -212,7 +219,7 @@ export default function RouteCompletionDialog({
               type="time"
               value={actualClockOut}
               onChange={(e) => setActualClockOut(e.target.value)}
-              helperText="Optional: Your actual clock out time"
+              helperText="Filled in with the current time. Change it only if you clocked out earlier."
             />
 
             <div className="space-y-3">
