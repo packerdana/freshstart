@@ -110,7 +110,6 @@ export default function PredictionExplanation({ prediction, todayInputs }) {
         <div className="flex items-center gap-2">
           <span className="text-lg">📬</span>
           <span className="font-semibold text-sm text-gray-900">How today's estimate was calculated</span>
-          <span className="ml-auto rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">TEST MODEL</span>
         </div>
 
         <div className="flex items-start gap-2">

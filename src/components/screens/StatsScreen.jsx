@@ -717,7 +717,6 @@ export default function StatsScreen() {
       <Card className="mb-4 bg-gradient-to-br from-indigo-50 to-blue-50 border-2 border-indigo-300">
         <div className="flex items-center justify-between mb-2">
           <h3 className="text-lg font-bold text-gray-900">What moves your street time</h3>
-          <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-xs font-semibold text-white">TEST</span>
         </div>
         {routeImpact && !routeImpact.insufficient ? (
           <>
