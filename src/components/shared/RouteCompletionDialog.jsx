@@ -21,7 +21,14 @@ export default function RouteCompletionDialog({
   
   const [streetTimeHours, setStreetTimeHours] = useState(initialHours.toString());
   const [streetTimeMinutes, setStreetTimeMinutes] = useState(initialMins.toString());
-  const [actualClockOut, setActualClockOut] = useState('');
+  // Default to right now, local time, so End Tour is just a tap
+  // (Dana, Dec 19 2026: he was typing 5:49 PM by hand). This dialog
+  // only mounts when opened, so the initializer runs at open time.
+  // Still editable if he clocked out earlier.
+  const [actualClockOut, setActualClockOut] = useState(() => {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  });
   const [auxiliaryAssistance, setAuxiliaryAssistance] = useState(!!initialAuxiliaryAssistance);
   const [assistanceMinutes, setAssistanceMinutes] = useState(String(initialAssistanceMinutes || ''));
   const [mailNotDelivered, setMailNotDelivered] = useState(false);
@@ -115,7 +122,7 @@ export default function RouteCompletionDialog({
   };
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
       <div className="bg-white rounded-lg max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden">
         <div className="p-6 pb-0 shrink-0">
           <h2 className="text-2xl font-bold text-gray-900 mb-2">End Tour</h2>
@@ -212,7 +219,7 @@ export default function RouteCompletionDialog({
               type="time"
               value={actualClockOut}
               onChange={(e) => setActualClockOut(e.target.value)}
-              helperText="Optional: Your actual clock out time"
+              helperText="Filled in with the current time. Change it only if you clocked out earlier."
             />
 
             <div className="space-y-3">
@@ -225,19 +232,19 @@ export default function RouteCompletionDialog({
                 />
                 <div>
                   <span className="font-semibold text-gray-900">Assistance / Gave Away Part of Route</span>
-                  <p className="text-xs text-gray-600">I got help or gave away part of my route (don’t use this day for clean averages)</p>
+                  <p className="text-xs text-gray-600">I got help or gave away part of my route. With the minutes, this day still counts, help-adjusted.</p>
                 </div>
               </label>
 
               {auxiliaryAssistance && (
                 <Input
-                  label="Minutes given away / assisted"
+                  label="Minutes of your street work someone else delivered"
                   type="number"
                   value={assistanceMinutes}
                   onChange={(e) => setAssistanceMinutes(e.target.value)}
                   placeholder="60"
                   min="0"
-                  helperText="Optional: estimate how many minutes you gave away or received"
+                  helperText="All helpers combined. Street work only, not office help. Blank minutes = this day is left out of the model and averages."
                 />
               )}
 

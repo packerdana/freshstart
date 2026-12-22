@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { getLocalDateString } from '../utils/time';
+import { OFF_ROUTE_CODES } from '../utils/offRoute';
 
 export const offRouteService = {
   /**
@@ -45,7 +46,10 @@ export const offRouteService = {
         start_time: new Date().toISOString(),
         route_id: routeId,
         expected_duration_minutes: expectedDurationMinutes,
-        metadata: metadata, // Store location or helping_route
+        // paused_street: only resume 721 at the end if we paused one.
+        // Going back out AFTER the route must not invent a new 721
+        // segment that then counts as street time (Dana, Dec 18 2026).
+        metadata: { ...metadata, paused_street: !!pausedStreetSession }, // location / helping_route
       })
       .select()
       .single();
@@ -65,7 +69,9 @@ export const offRouteService = {
    * 
    * @returns {Object} { endedOffRouteSession, resumedStreetSession }
    */
-  async endOffRouteActivity() {
+  async endOffRouteActivity(opts = {}) {
+    // Old callers pass a session id / null here; only an object counts.
+    const resumeStreet = (opts && typeof opts === 'object' ? opts.resumeStreet : undefined) !== false;
     const { data: { session } } = await supabase.auth.getSession();
     if (!session?.user) throw new Error('Not authenticated');
     
@@ -78,10 +84,22 @@ export const offRouteService = {
     
     console.log(`✓ Ended ${endedOffRouteSession.code} timer (duration: ${endedOffRouteSession.duration_minutes} min)`);
     
-    // Step 2: Resume 721 street timer (start new segment)
-    const resumedStreetSession = await this._resumeStreetTimer(endedOffRouteSession.route_id);
-    
-    console.log(`✓ Resumed 721 street timer (new segment started at ${new Date().toLocaleTimeString()})`);
+    // Step 2: Resume 721 ONLY if starting this segment paused one
+    // (and the caller wants it; route completion does not). Legacy
+    // rows have no flag: a 721 that ended right when this started
+    // was the paused one.
+    let shouldResume = resumeStreet && !!endedOffRouteSession.metadata?.paused_street;
+    if (resumeStreet && endedOffRouteSession.metadata?.paused_street === undefined) {
+      const startedMs = new Date(endedOffRouteSession.start_time).getTime();
+      const { data: streetRows } = await supabase
+        .from('operation_codes').select('end_time')
+        .eq('code', '721').eq('date', endedOffRouteSession.date)
+        .eq('route_id', endedOffRouteSession.route_id)
+        .not('end_time', 'is', null);
+      shouldResume = (streetRows || []).some((r) => Math.abs(new Date(r.end_time).getTime() - startedMs) <= 120000);
+    }
+    const resumedStreetSession = shouldResume
+      ? await this._resumeStreetTimer(endedOffRouteSession.route_id) : null;
     
     return {
       endedOffRouteSession,
@@ -248,7 +266,7 @@ export const offRouteService = {
    * Get all 721 segments for today and calculate total street time
    * (Excludes time spent on 732/736)
    */
-  async getTotalStreetTimeToday() {
+  async getTotalStreetTimeToday(routeId = null) {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session?.user) return 0;
     
@@ -256,13 +274,15 @@ export const offRouteService = {
     const today = getLocalDateString();
     const sessionPattern = `rw_%_${user.email?.split('@')[0] || user.id}`;
     
-    const { data: streetSegments } = await supabase
+    let query = supabase
       .from('operation_codes')
       .select('duration_minutes, start_time, end_time')
       .eq('code', '721')
       .eq('date', today)
-      .like('session_id', sessionPattern)
-      .order('start_time', { ascending: true });
+      .like('session_id', sessionPattern);
+    // This route only: another route's 721 today is not this street time.
+    if (routeId) query = query.or(`route_id.eq.${routeId},route_id.is.null`);
+    const { data: streetSegments } = await query.order('start_time', { ascending: true });
     
     if (!streetSegments || streetSegments.length === 0) return 0;
     
@@ -287,6 +307,24 @@ export const offRouteService = {
     return totalMinutes;
   },
   
+  /** Recorded 732/736 rows for a route, best-effort ([] on failure,
+   *  so accuracy just reads the old way instead of breaking). */
+  async fetchOffRouteRows(routeId, { dates = null, daysBack = 180 } = {}) {
+    if (!routeId) return [];
+    try {
+      let q = supabase.from('operation_codes')
+        .select('date, code, start_time, end_time, duration_minutes')
+        .eq('route_id', routeId).in('code', OFF_ROUTE_CODES);
+      if (dates?.length) q = q.in('date', dates);
+      else {
+        const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - daysBack);
+        q = q.gte('date', cutoff.toISOString().slice(0, 10));
+      }
+      const { data, error } = await q.order('start_time', { ascending: true });
+      return error ? [] : (data || []);
+    } catch { return []; }
+  },
+
   /**
    * Format seconds as time display
    */

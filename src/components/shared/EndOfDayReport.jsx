@@ -3,6 +3,9 @@ import { formatMinutesAsTime } from '../../utils/time';
 import { calculatePercentToStandard } from '../../utils/percentToStandard';
 import Card from './Card';
 import Button from './Button';
+import WhereTheDayWentCard from './eod/WhereTheDayWentCard';
+import MorningNumberScoreboardCard from './eod/MorningNumberScoreboardCard';
+import SlowestStretchCard from './eod/SlowestStretchCard';
 
 export default function EndOfDayReport({ reportData, onClose }) {
   const {
@@ -58,16 +61,18 @@ export default function EndOfDayReport({ reportData, onClose }) {
 
   const formatVariance = (varianceMinutes) => {
     if (varianceMinutes === null || varianceMinutes === undefined) return null;
-    const sign = varianceMinutes > 0 ? '+' : '';
+    const sign = varianceMinutes > 0 ? '+' : varianceMinutes < 0 ? '-' : '';
     return `${sign}${formatMinutesAsTime(Math.abs(varianceMinutes))}`;
   };
 
   const officeVariance = calculateVariance(predictedOfficeTime, actualOfficeTime);
   const streetVariance = calculateVariance(predictedStreetTime, actualStreetTime);
-  const evaluatedVariance = evaluatedStreetTime ? calculateVariance(evaluatedStreetTime, actualStreetTime) : null;
+  // Dana, Dec 17 2026: street variance is actual vs predicted only.
+  // Evaluated stays on the table for reference, it is not the variance base.
+  const hasStreetVariance = streetVariance !== null;
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
       <div className="bg-white rounded-lg max-w-3xl w-full max-h-[90vh] overflow-y-auto">
         <div className="p-6">
           <div className="flex items-center justify-between mb-6">
@@ -232,20 +237,13 @@ export default function EndOfDayReport({ reportData, onClose }) {
                 <div>
                   <div className="flex justify-between items-center mb-2">
                     <span className="text-sm font-semibold text-gray-700">Street Time</span>
-                    {streetVariance !== null && (
-                      <span className={`text-xs font-medium px-2 py-1 rounded ${
-                        streetVariance > 0 ? 'bg-amber-100 text-amber-700' : streetVariance < 0 ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-700'
-                      }`}>
-                        {formatVariance(streetVariance)}
-                      </span>
-                    )}
                   </div>
                   <table className="w-full text-sm">
                     <thead>
                       <tr className="border-b border-gray-300">
                         <th className="text-left py-1 px-2 text-xs font-semibold text-gray-600">Type</th>
                         <th className="text-right py-1 px-2 text-xs font-semibold text-gray-600">Time</th>
-                        {evaluatedStreetTime && <th className="text-right py-1 px-2 text-xs font-semibold text-gray-600">Variance</th>}
+                        {hasStreetVariance && <th className="text-right py-1 px-2 text-xs font-semibold text-gray-600">Variance vs Predicted</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -255,7 +253,7 @@ export default function EndOfDayReport({ reportData, onClose }) {
                           <td className="text-right py-2 px-2 font-semibold text-blue-700 tabular-nums">
                             {formatMinutesAsTime(predictedStreetTime)}
                           </td>
-                          {evaluatedStreetTime && <td></td>}
+                          {hasStreetVariance && <td></td>}
                         </tr>
                       )}
                       <tr className={evaluatedStreetTime ? 'border-b border-gray-200' : ''}>
@@ -263,12 +261,12 @@ export default function EndOfDayReport({ reportData, onClose }) {
                         <td className="text-right py-2 px-2 font-semibold text-gray-900 tabular-nums">
                           {actualStreetTime ? formatMinutesAsTime(actualStreetTime) : 'N/A'}
                         </td>
-                        {evaluatedStreetTime && (
+                        {hasStreetVariance && (
                           <td className="text-right py-2 px-2">
                             <span className={`text-xs font-medium px-2 py-1 rounded ${
-                              evaluatedVariance > 0 ? 'bg-amber-100 text-amber-700' : evaluatedVariance < 0 ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-700'
+                              streetVariance > 0 ? 'bg-amber-100 text-amber-700' : streetVariance < 0 ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-700'
                             }`}>
-                              {formatVariance(evaluatedVariance)}
+                              {formatVariance(streetVariance)}
                             </span>
                           </td>
                         )}
@@ -279,7 +277,7 @@ export default function EndOfDayReport({ reportData, onClose }) {
                           <td className="text-right py-2 px-2 font-semibold text-indigo-700 tabular-nums">
                             {formatMinutesAsTime(evaluatedStreetTime)}
                           </td>
-                          <td></td>
+                          {hasStreetVariance && <td></td>}
                         </tr>
                       )}
                     </tbody>
@@ -287,6 +285,11 @@ export default function EndOfDayReport({ reportData, onClose }) {
                 </div>
               </div>
             </Card>
+
+            {/* Dana Dec 17 2026: three standalone cards, remove any one by deleting its line + file. */}
+            <WhereTheDayWentCard reportData={reportData} />
+            <MorningNumberScoreboardCard reportData={reportData} />
+            <SlowestStretchCard reportData={reportData} />
 
             {officePerformance && (
               <Card className="bg-gradient-to-br from-indigo-50 to-blue-50 border-2 border-indigo-200">
@@ -317,6 +320,24 @@ export default function EndOfDayReport({ reportData, onClose }) {
                         On standard
                       </span>
                     )}
+                  </p>
+                  {/* Dana Dec 17 2026: actual must sit next to the percent, not only
+                      in the table's last row. The app captures ONE 722 total
+                      (clock-in to leave-office, minus recorded load-truck time);
+                      letters/flats/pull-down are never timed separately, so the
+                      component Actual cells below are honestly dashes. */}
+                  <div className="grid grid-cols-2 gap-2 mt-3">
+                    <div className="bg-gray-50 rounded p-2">
+                      <div className="text-xs text-gray-600">Your actual (722)</div>
+                      <div className="text-xl font-bold text-gray-900 tabular-nums">{officePerformance.actualMinutes} min</div>
+                    </div>
+                    <div className="bg-gray-50 rounded p-2">
+                      <div className="text-xs text-gray-600">{predictedOfficeTime > 0 ? 'Standard used (predicted office)' : 'Standard used (DOIS)'}</div>
+                      <div className="text-xl font-bold text-gray-900 tabular-nums">{officePerformance.standardTotal} min</div>
+                    </div>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-2">
+                    Actual 722 is clock-in to leaving the office, minus recorded load-truck time. It includes casing, pull-down and fixed tasks, not PM office.
                   </p>
                 </div>
 
@@ -368,7 +389,7 @@ export default function EndOfDayReport({ reportData, onClose }) {
                       </tr>
                       <tr className="bg-indigo-50">
                         <td className="py-2 px-2">
-                          <div className="font-bold text-indigo-900">Total (Predicted)</div>
+                          <div className="font-bold text-indigo-900">Total</div><div className="text-xs text-gray-500">Standard used vs your actual 722</div>
                         </td>
                         <td className="text-right py-2 px-2 font-bold text-indigo-700 tabular-nums">
                           {officePerformance.standardTotal} min
@@ -383,10 +404,21 @@ export default function EndOfDayReport({ reportData, onClose }) {
 
                 <div className="mt-3 p-2 bg-blue-50 border border-blue-300 rounded text-xs">
                   <p className="text-blue-800">
-                    <strong>Note:</strong> % to Standard is calculated using USPS DOIS formula. 
-                    This is for carrier reference only and is not contractually binding.
+                    <strong>Note:</strong> Letters, flats and pull-down above are the DOIS standard split only.
+                    The app records one 722 total, it does not time those pieces separately, so their Actual cells are dashes rather than invented numbers.
+                    For carrier reference only, not contractually binding.
                   </p>
                 </div>
+              </Card>
+            )}
+
+            {!officePerformance && mailVolumes && (mailVolumes.letters > 0 || mailVolumes.flats > 0) && (
+              <Card className="bg-gray-50 border border-gray-200">
+                <div className="flex items-center gap-2 mb-2">
+                  <Target className="w-5 h-5 text-gray-500" />
+                  <h3 className="font-bold text-gray-900">Office Performance (% to Standard)</h3>
+                </div>
+                <p className="text-sm text-gray-700">Your actual (722): <span className="font-bold">—</span> No 722 time was captured today, so there is no percent to show.</p>
               </Card>
             )}
 

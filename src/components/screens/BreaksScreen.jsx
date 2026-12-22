@@ -156,7 +156,7 @@ export default function BreaksScreen() {
         </Card>
 
         {loadTruckWarning && (
-          <Card className="mb-4 bg-yellow-50 border-2 border-yellow-400">
+          <Card className="mb-4">
             <div className="flex items-center gap-3">
               <span className="text-3xl">⚠️</span>
               <div>
@@ -356,7 +356,7 @@ export default function BreaksScreen() {
           <div className="flex items-center gap-3 mb-3">
             <div className="text-3xl">🚚</div>
             <div className="flex-1">
-              <h3 className="font-bold text-gray-900">LOAD TRUCK TIMER</h3>
+              <h3 className="font-bold text-gray-900">Load Truck Timer</h3>
               <p className="text-sm text-gray-600">Track pre-route loading time</p>
               <p className="text-xs text-gray-500">Time will be included in 721 street time</p>
             </div>
@@ -393,17 +393,17 @@ export default function BreaksScreen() {
 
         {/* Allocation Status */}
         <div className="grid grid-cols-3 gap-2 mb-4">
-          <div className="p-3 bg-gray-50 rounded border border-gray-200">
+          <div className="p-3 bg-gray-50 rounded-lg border border-gray-200">
             <div className="text-xl mb-1">{lunchTaken ? '✅' : '☐'}</div>
             <p className="text-xs font-semibold text-gray-700">Lunch</p>
             <p className="text-xs text-gray-500">30 min</p>
           </div>
-          <div className="p-3 bg-gray-50 rounded border border-gray-200">
+          <div className="p-3 bg-gray-50 rounded-lg border border-gray-200">
             <div className="text-xl mb-1">{break1Taken ? '✅' : '☐'}</div>
             <p className="text-xs font-semibold text-gray-700">Break #1</p>
             <p className="text-xs text-gray-500">10 min</p>
           </div>
-          <div className="p-3 bg-gray-50 rounded border border-gray-200">
+          <div className="p-3 bg-gray-50 rounded-lg border border-gray-200">
             <div className="text-xl mb-1">{break2Taken ? '✅' : '☐'}</div>
             <p className="text-xs font-semibold text-gray-700">Break #2</p>
             <p className="text-xs text-gray-500">10 min</p>
@@ -446,7 +446,7 @@ export default function BreaksScreen() {
             <p className="text-xs font-semibold text-gray-700 mb-2">Comfort Stops Logged:</p>
             <div className="space-y-1 max-h-24 overflow-y-auto">
               {comfortStops.map((stop, idx) => (
-                <div key={idx} className="flex items-center justify-between text-xs bg-gray-50 p-2 rounded border border-gray-200">
+                <div key={idx} className="flex items-center justify-between text-xs bg-gray-50 p-2 rounded-lg border border-gray-200">
                   <div>
                     <span className="font-semibold text-gray-700">{stop.label}</span>
                     {stop.secondsElapsed && (

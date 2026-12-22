@@ -4,21 +4,25 @@ import Card from '../shared/Card';
 import Button from '../shared/Button';
 import Input from '../shared/Input';
 import useRouteStore from '../../stores/routeStore';
+import useBreakStore from '../../stores/breakStore';
 // pmOfficeService removed (744 PM Office Time card removed)
 import { routeProtectionService } from '../../services/routeProtectionService';
 import { formatMinutesAsTime, parseLocalDate, formatTimeAMPM, getLocalDateString } from '../../utils/time';
-import { getWorkweekStart } from '../../utils/uspsConstants';
+import { overEightByWeekday, workweekHours, recentWorkweeks } from '../../utils/routeStats';
+import { helpAdjustedStreetMinutes, meanOfUsable } from '../../utils/assistance';
 import { calculateRecordDays, formatRecordValue, formatRecordDate } from '../../services/recordStatsService';
 // Office Performance (% to Standard) removed (was confusing/inaccurate)
 // import { calculateAveragePerformance } from '../../utils/percentToStandard';
 import { calculateFullDayPrediction } from '../../services/predictionService';
 import { getRouteImpactSummary } from '../../services/perRouteModelService';
-import { ensureRouteHistoryDay, updateRouteHistory, moveDayToRoute } from '../../services/routeHistoryService';
+import { ensureRouteHistoryDay, updateRouteHistory, moveDayToRoute, getRouteHistory } from '../../services/routeHistoryService';
 import { getStreetTimeSummaryByDate, getOperationCodesForDate } from '../../services/streetTimeHistoryService';
 import { syncPmOfficeToHistory } from '../../services/pmOfficeSyncService';
 import { formatUtcAsChicago } from '../../utils/timezone';
 import { deriveOfficeTimeMinutes, findFirst721 } from '../../utils/deriveOfficeTime';
 import { buildExpandedDayHistoryRows, shouldUseFixedCoreRows } from '../../utils/dayHistoryDisplay';
+import { offRouteService } from '../../services/offRouteService';
+import { offRouteByDate } from '../../utils/offRoute';
 import { Clock, TrendingUp, Calendar, Package, Timer, Target, Activity, Award, AlertTriangle, Shield, Trophy, History as HistoryIcon } from 'lucide-react';
 
 function formatDurationMinutes(totalMinutes) {
@@ -55,10 +59,27 @@ export default function StatsScreen() {
     notes: '',
   });
   const [currentTime, setCurrentTime] = useState(new Date());
+  // Recorded 732/736 by date: out of every clock-out accuracy number.
+  const [offRouteMap, setOffRouteMap] = useState({});
+  // Hours by Week needs more than the store's latest 90 rows can
+  // guarantee, so Stats reads 200 rows for that card only.
+  const [hoursHistory, setHoursHistory] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    if (currentRouteId) getRouteHistory(currentRouteId, 200)
+      .then((rows) => { if (!cancelled && Array.isArray(rows)) setHoursHistory(rows); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [currentRouteId]);
+  useEffect(() => {
+    let cancelled = false;
+    if (currentRouteId) offRouteService.fetchOffRouteRows(currentRouteId)
+      .then((rows) => { if (!cancelled) setOffRouteMap(offRouteByDate(rows)); });
+    return () => { cancelled = true; };
+  }, [currentRouteId]);
   const [todayPrediction, setTodayPrediction] = useState(null);
   // PM Office stats removed
   const [protectionStatus, setProtectionStatus] = useState(null);
-  const [weeklyStats, setWeeklyStats] = useState(null);
 
   // Today's timeline
   const [todayOps, setTodayOps] = useState([]);
@@ -141,7 +162,10 @@ export default function StatsScreen() {
           history || [],
           waypoints || [],
           currentRouteId,
-          0
+          Math.round((useBreakStore.getState().waypointPausedSeconds || 0) / 60),
+          // Timestamped breaks, so live waypoint pace never counts a
+          // break or lunch as slow pace (Dec 17, 2026).
+          { breakEvents: useBreakStore.getState().breakEvents || [] }
         );
         setTodayPrediction(pred);
       } catch (e) {
@@ -175,13 +199,9 @@ export default function StatsScreen() {
     if (!activeRoute?.id) return;
 
     try {
-      const [status, weekly] = await Promise.all([
-        routeProtectionService.getRouteProtectionStatus(activeRoute.id),
-        routeProtectionService.calculateWeeklyStats(activeRoute.id)
-      ]);
+      const status = await routeProtectionService.getRouteProtectionStatus(activeRoute.id);
 
       setProtectionStatus(status);
-      setWeeklyStats(weekly);
     } catch (error) {
       console.error('Error loading protection data:', error);
     }
@@ -258,7 +278,7 @@ export default function StatsScreen() {
 
     // Prediction error once the day is ended (actual - predicted).
     const predictionErrorMinutes = (actualClockOut && predClockOut)
-      ? Math.round((actualClockOut - predClockOut) / 1000 / 60)
+      ? Math.round((actualClockOut - predClockOut) / 1000 / 60) - (offRouteMap[getLocalDateString()]?.minutes || 0)
       : null;
 
     const officeMinutes = Number(todayInputs.actualOfficeTime || 0);
@@ -285,7 +305,13 @@ export default function StatsScreen() {
       predStreetMinutes,
       paceMinPerStop,
     };
-  }, [todayPrediction, currentTime, todayInputs, currentRouteId, routes]);
+  }, [todayPrediction, currentTime, todayInputs, currentRouteId, routes, offRouteMap]);
+
+  // 3996 / workweek cards (Dec 17, 2026): history only in the deps —
+  // currentTime ticks every second and these do not need to.
+  const overEight = useMemo(() => overEightByWeekday(history || []), [history]);
+  const weekHours = useMemo(() => workweekHours(hoursHistory || history || [], new Date(), offRouteMap), [hoursHistory, history, offRouteMap]);
+  const hoursByWeek = useMemo(() => recentWorkweeks(hoursHistory || history || [], new Date(), 10, offRouteMap), [hoursHistory, history, offRouteMap]);
 
   const stats = useMemo(() => {
     try {
@@ -312,7 +338,12 @@ export default function StatsScreen() {
     const avgParcels = Math.round(
       safeHistory.reduce((sum, day) => sum + (day.parcels || 0), 0) / totalDays
     );
-    const avgStreetTime = safeHistory.reduce((sum, day) => sum + (day.streetTime || day.street_time || 0), 0) / totalDays;
+    // Street averages are help-adjusted, same cleaning as the model
+    // (Dana, Dec 17, 2026): assistance back at 1.15x, excluded and
+    // blank-minutes help out. Overtime and best day below stay RAW --
+    // those are time actually worked.
+    const adjustedStreet = helpAdjustedStreetMinutes(safeHistory);
+    const avgStreetTime = meanOfUsable(adjustedStreet);
 
     // Overtime: anything past tour length (default 8.5h) counts as OT.
     // We compute this from 722 (office) + 721 (street) + 744 (pm office) to avoid relying on saved overtime fields.
@@ -342,16 +373,10 @@ export default function StatsScreen() {
       return streetTime < bestTime ? day : best;
     }, safeHistory[0]);
 
-    const last7Days = safeHistory.filter(day => {
-      const dayDate = new Date(day.date);
-      const now = new Date();
-      const diffDays = (now - dayDate) / (1000 * 60 * 60 * 24);
-      return diffDays <= 7;
-    });
-
-    const avgLast7Street = last7Days.length > 0
-      ? last7Days.reduce((sum, day) => sum + (day.streetTime || day.street_time || 0), 0) / last7Days.length
-      : 0;
+    const avgLast7Street = meanOfUsable(safeHistory
+      .map((day, i) => ({ day, street: adjustedStreet[i] }))
+      .filter(({ day }) => (new Date() - new Date(day.date)) / (1000 * 60 * 60 * 24) <= 7)
+      .map(({ street }) => street));
 
     return {
       totalDays,
@@ -409,15 +434,11 @@ export default function StatsScreen() {
   const performanceMetrics = useMemo(() => {
     if (!stats || !history || history.length < 5) return null;
 
-    const recent = history.slice(0, 5);
-    const older = history.slice(5, 10);
-
-    if (older.length === 0) return null;
-
-    const recentAvg = recent.reduce((sum, day) =>
-      sum + (day.streetTime || day.street_time || 0), 0) / recent.length;
-    const olderAvg = older.reduce((sum, day) =>
-      sum + (day.streetTime || day.street_time || 0), 0) / older.length;
+    // Help-adjusted, gate referenced to the whole history, then sliced.
+    const adjusted = helpAdjustedStreetMinutes(history);
+    const recentAvg = meanOfUsable(adjusted.slice(0, 5));
+    const olderAvg = meanOfUsable(adjusted.slice(5, 10));
+    if (!recentAvg || !olderAvg) return null;
 
     const improvement = olderAvg - recentAvg;
     const improvementPercent = ((improvement / olderAvg) * 100).toFixed(1);
@@ -516,7 +537,11 @@ export default function StatsScreen() {
     const avg = (arr) => arr.reduce((s, n) => s + n, 0) / (arr.length || 1);
 
     const am722 = avg(days.map((d) => Number(d.officeTime ?? d.office_time ?? 0) || 0));
-    const street721Raw = avg(days.map((d) => Number(d.streetTimeNormalized ?? d.street_time_normalized ?? d.streetTime ?? d.street_time ?? 0) || 0));
+    // 721 average help-adjusted (whole-history gate, then this subset);
+    // 722/744 are the carrier's own office time either way.
+    const adjustedAll = helpAdjustedStreetMinutes(history);
+    const streetByDay = new Map(history.map((d, i) => [d, adjustedAll[i]]));
+    const street721Raw = meanOfUsable(days.map((d) => streetByDay.get(d)));
     const pm744Samples = days
       .map((d) => Number(d.pmOfficeTime ?? d.pm_office_time ?? 0) || 0)
       .filter((n) => n > 0)
@@ -568,7 +593,8 @@ export default function StatsScreen() {
       .map((d) => {
         // Prefer true clock-out prediction when available.
         const predicted = toMins(d.predictedClockOut || d.predictedReturnTime);
-        const actual = toMins(d.actualClockOut);
+        const actualRaw = toMins(d.actualClockOut);
+        const actual = actualRaw == null ? null : actualRaw - (offRouteMap[d.date]?.minutes || 0);
         if (predicted == null || actual == null) return null;
         return {
           date: d.date,
@@ -597,7 +623,7 @@ export default function StatsScreen() {
       minY,
       maxY,
     };
-  }, [history]);
+  }, [history, offRouteMap]);
 
   // % to Standard uses total 722 time, so no extra setup data is required.
   const hasCasingWithdrawalData = true;
@@ -605,7 +631,7 @@ export default function StatsScreen() {
   if (loading) {
     return (
       <div className="p-4 max-w-2xl mx-auto">
-        <h2 className="text-2xl font-bold text-gray-900 mb-6">Statistics</h2>
+        <h2 className="text-2xl font-bold text-gray-900 mb-6">Performance</h2>
         <Card>
           <p className="text-center text-gray-600">Loading statistics...</p>
         </Card>
@@ -647,9 +673,6 @@ export default function StatsScreen() {
       </div>
     );
   }
-
-  const weekStart = getWorkweekStart(currentTime);
-  const weekEnd = new Date(weekStart.getTime() + 6 * 86400000);
 
   const getDayDetail = async (date) => {
     if (!currentRouteId || !date) return;
@@ -728,7 +751,7 @@ export default function StatsScreen() {
               </div>
             </div>
             <p className="text-sm text-gray-500 mt-3">
-              From {routeImpact.cleanDays} days of this route's own history (days with assistance left out).
+              From {routeImpact.cleanDays} days of this route's own history, help days included help-adjusted (assistance minutes added back at 1.15×).
               Letters and flats don't move street time on any route with enough data — they're office time.
             </p>
           </>
@@ -738,6 +761,109 @@ export default function StatsScreen() {
             days of history and has {routeImpact?.cleanDays ?? 0} so far. The numbers below still work as before.
           </p>
         )}
+      </Card>
+
+      {/* 3996 card + workweek hours (Dana, Dec 17, 2026). This route's
+          own logged days only, definitions stated on the cards; math
+          in utils/routeStats. No pay period: no anchor date exists in
+          the data, and guessing one would put wrong hours on screen. */}
+      {overEight.rows.length > 0 && (
+        <Card className="mb-4">
+          <h3 className="text-lg font-bold text-gray-900 mb-1">How often this route goes over 8</h3>
+          <p className="text-sm text-gray-600 mb-3">
+            Last {overEight.last30.days} logged days: over 8 paid hours on {overEight.last30.overDays}
+            {overEight.last30.overDays > 0 ? `, by ${overEight.last30.avgMinutesOver} min on average` : ''}.
+          </p>
+          <div className="space-y-1.5">
+            {overEight.rows.map((r) => (
+              <p key={r.weekday} className="text-sm text-gray-800 bg-gray-50 rounded-lg px-3 py-2">
+                <span className="font-semibold">{r.label}:</span>{' '}
+                {r.overDays > 0
+                  ? `over 8 on ${r.overDays} of the last ${r.days}, avg ${r.avgMinutesOver} min over`
+                  : `inside 8 on the last ${r.days}`}
+                {' '}(avg day {formatDurationMinutes(r.avgPaidMinutes)})
+              </p>
+            ))}
+          </div>
+          <p className="text-xs text-gray-500 mt-3">
+            Paid time = 722 + 721 + 744 minus the 30-min lunch, from your logged timers.
+            {overEight.assistanceLeftOut > 0 ? ` ${overEight.assistanceLeftOut} assistance day(s) left out of this paid-hours count — this card is hours you actually worked; the model and street averages include those days help-adjusted.` : ''}
+            {' '}A no-lunch day reads 30 min low. Your route's days only; nobody is being scored.
+          </p>
+        </Card>
+      )}
+
+      <Card className="mb-4">
+        <h3 className="text-lg font-bold text-gray-900 mb-1">This workweek so far</h3>
+        <p className="text-sm text-gray-600 mb-3">
+          {format(weekHours.weekStart, 'EEE MMM d')} – {format(weekHours.weekEnd, 'EEE MMM d')} (Sat–Fri service week),
+          {' '}{weekHours.daysLogged} day(s) logged on this route
+        </p>
+        {weekHours.daysLogged > 0 ? (
+          <>
+            <div className="grid grid-cols-4 gap-2 text-center">
+              <div className="bg-gray-50 rounded-lg p-2">
+                <p className="text-xs text-gray-600">Paid</p>
+                <p className="text-base font-bold text-gray-900">{formatDurationMinutes(weekHours.totalMinutes)}</p>
+              </div>
+              <div className="bg-gray-50 rounded-lg p-2">
+                <p className="text-xs text-gray-600">Regular</p>
+                <p className="text-base font-bold text-gray-900">{formatDurationMinutes(weekHours.regularMinutes)}</p>
+              </div>
+              <div className="bg-gray-50 rounded-lg p-2">
+                <p className="text-xs text-gray-600">Overtime</p>
+                <p className="text-base font-bold text-gray-900">{formatDurationMinutes(weekHours.overtimeMinutes)}</p>
+              </div>
+              <div className="bg-gray-50 rounded-lg p-2">
+                <p className="text-xs text-gray-600">Past 10/day</p>
+                <p className="text-base font-bold text-gray-900">{formatDurationMinutes(weekHours.penaltyMinutes)}</p>
+              </div>
+            </div>
+            <p className="text-sm text-gray-700 mt-3">
+              Longest day {formatDurationMinutes(weekHours.longestDayMinutes)} paid
+              {weekHours.daysPast12 > 0 ? ` · ${weekHours.daysPast12} day(s) past 12 paid hours` : ''}
+              {weekHours.minutesPast56 > 0
+                ? ` · ${formatDurationMinutes(weekHours.minutesPast56)} past 56 for the week`
+                : ` · ${formatDurationMinutes(Math.max(0, weekHours.minutesTo60))} short of 60`}
+            </p>
+          </>
+        ) : (
+          <p className="text-sm text-gray-700">No completed days logged on this route yet this week.</p>
+        )}
+        <p className="text-xs text-gray-500 mt-3">
+          From this route's logged timers (722 + 721 + 744 minus lunch), plus recorded helping/collections time. NS-day work, other routes,
+          leave and training are not in this log, so payroll can differ. Pay-period totals need one
+          known pay period start date, so no period total is guessed here.
+        </p>
+      </Card>
+
+      <Card className="mb-4">
+        <h3 className="text-lg font-bold text-gray-900 mb-1">Hours by week</h3>
+        <p className="text-sm text-gray-600 mb-3">Last 10 Sat–Fri service weeks, newest first.</p>
+        <div className="space-y-1.5">
+          {hoursByWeek.map((w) => (
+            <div key={w.startKey} className="bg-gray-50 rounded-lg px-3 py-2">
+              <p className="text-sm text-gray-800">
+                <span className="font-semibold">{format(w.weekStart, 'MMM d')} – {format(w.weekEnd, 'MMM d')}{w.isCurrent ? ' (this week so far)' : ''}:</span>{' '}
+                {w.daysLogged > 0 ? <><span className="font-bold">{formatDurationMinutes(w.totalMinutes)} paid</span> · {w.daysLogged} day{w.daysLogged === 1 ? '' : 's'} worked · {formatDurationMinutes(w.overtimeMinutes)} overtime past 8 a day</> : 'no completed days logged'}
+              </p>
+              {w.daysLogged > 0 && (
+                <p className="text-xs text-gray-600 mt-0.5">
+                  {formatDurationMinutes(w.regularMinutes)} regular
+                  {w.penaltyMinutes > 0 ? ` · ${formatDurationMinutes(w.penaltyMinutes)} past 10 a day` : ''}
+                  {w.offRouteMinutes > 0 ? ` · includes ${formatDurationMinutes(w.offRouteMinutes)} helping/collections` : ''}
+                </p>
+              )}
+            </div>
+          ))}
+        </div>
+        <p className="text-xs text-gray-500 mt-3">
+          Paid hours are this route's completed logged days: 722 + 721 + 744 minus the 30-min lunch,
+          plus recorded helping another route and collections, because you worked that time. Helping
+          time is never counted as this route's street time. Overtime here is past 8 paid hours in a day.
+          Excluded or incomplete days, NS-day work, other routes, leave and training are not in this log,
+          so payroll can differ. A no-lunch day reads 30 min low.
+        </p>
       </Card>
 
       <Card className="mb-4 bg-gradient-to-br from-slate-50 to-blue-50 border-2 border-slate-200">
@@ -750,7 +876,7 @@ export default function StatsScreen() {
         </div>
 
         <div className="grid grid-cols-2 gap-3 mb-3">
-          <div className="bg-white/70 rounded-lg p-3">
+          <div className="bg-white/70 rounded-lg p-4">
             <p className="text-sm text-gray-600 mb-1">Office Time So Far</p>
             <p className="text-xl font-bold text-gray-900">
               {Math.round(todayStats.officeMinutes)}m
@@ -762,7 +888,7 @@ export default function StatsScreen() {
             )}
           </div>
 
-          <div className="bg-white/70 rounded-lg p-3">
+          <div className="bg-white/70 rounded-lg p-4">
             <p className="text-sm text-gray-600 mb-1">Actual Clock-Out</p>
             <p className="text-xl font-bold text-gray-900">
               {todayStats.actualClockOut ? formatTimeAMPM(todayStats.actualClockOut) : '--'}
@@ -771,7 +897,7 @@ export default function StatsScreen() {
           </div>
         </div>
 
-        <div className="bg-white/70 rounded-lg p-3">
+        <div className="bg-white/70 rounded-lg p-4">
           <div className="flex items-center justify-between mb-2">
             <p className="text-sm font-semibold text-gray-900">Today timeline</p>
             <p className="text-sm text-gray-600">{getLocalDateString()}</p>
@@ -815,7 +941,7 @@ export default function StatsScreen() {
                     : (row.end_time ? formatUtcAsChicago(row.end_time) : '--');
 
                   return (
-                    <div key={row.id} className="flex items-center justify-between bg-white rounded p-2 text-sm">
+                    <div key={row.id} className="flex items-center justify-between bg-white rounded-lg p-3 text-sm">
                       <div>
                         <p className="font-semibold text-gray-900">{row.code} — {label}</p>
                         <p className="text-sm text-gray-600">{start} → {end}</p>
@@ -854,20 +980,20 @@ export default function StatsScreen() {
         ) : (
           <>
             <div className="grid grid-cols-2 gap-3 mb-3">
-            <div className="bg-white/70 rounded-lg p-3">
+            <div className="bg-white/70 rounded-lg p-4">
               <p className="text-sm text-gray-600 mb-1">Avg Error (abs)</p>
               <p className="text-xl font-bold text-gray-900">{predictionAccuracy.avgAbsError}m</p>
               <p className="text-sm text-gray-600 mt-1">Within 5m: {predictionAccuracy.within5}/{predictionAccuracy.rows.length}</p>
             </div>
-            <div className="bg-white/70 rounded-lg p-3">
+            <div className="bg-white/70 rounded-lg p-4">
               <p className="text-sm text-gray-600 mb-1">What this is</p>
               <p className="text-sm text-gray-700">
-                Predicted clock-out vs actual clock-out (saved when you end the day).
+                Predicted clock-out vs route-only clock-out. Recorded work off route (helping another route / collections) is taken out.
               </p>
             </div>
           </div>
 
-          <div className="bg-white/70 rounded-lg p-3">
+          <div className="bg-white/70 rounded-lg p-4">
             <svg viewBox="0 0 360 140" className="w-full h-36">
               {(() => {
                 const rows = predictionAccuracy.rows;
@@ -1092,7 +1218,7 @@ export default function StatsScreen() {
                 </div>
               )}
               {protectionStatus.overburdened.isOverburdened && (
-                <div className="bg-white rounded p-2 text-sm">
+                <div className="bg-white rounded-lg p-3 text-sm">
                   <p className="font-semibold text-red-700">
                     Route overburdened by {protectionStatus.overburdened.variance.toFixed(0)} minutes
                   </p>
@@ -1114,23 +1240,23 @@ export default function StatsScreen() {
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <div className="bg-white/70 rounded-lg p-3">
+            <div className="bg-white/70 rounded-lg p-4">
               <p className="text-sm text-gray-600 mb-1">722 AM Office</p>
               <p className="text-xl font-bold text-gray-900">{averageTimes.am722}m</p>
             </div>
-            <div className="bg-white/70 rounded-lg p-3">
+            <div className="bg-white/70 rounded-lg p-4">
               <p className="text-sm text-gray-600 mb-1">721 Street (minus lunch)</p>
               <p className="text-xl font-bold text-gray-900">{averageTimes.street721}m</p>
-              <p className="text-sm text-gray-500 mt-1">Raw: {averageTimes.street721Raw}m</p>
+              <p className="text-sm text-gray-500 mt-1">Help-adjusted: {averageTimes.street721Raw}m</p>
             </div>
-            <div className="bg-white/70 rounded-lg p-3">
+            <div className="bg-white/70 rounded-lg p-4">
               <p className="text-sm text-gray-600 mb-1">744 PM Office</p>
               <p className="text-xl font-bold text-gray-900">{averageTimes.pm744}m</p>
               {averageTimes.pm744P85 ? (
                 <p className="text-sm text-gray-500 mt-1">P85 cap: {averageTimes.pm744P85}m</p>
               ) : null}
             </div>
-            <div className="bg-white/70 rounded-lg p-3 border border-indigo-200">
+            <div className="bg-white/70 rounded-lg p-4 border border-indigo-200">
               <p className="text-sm text-gray-600 mb-1">Average Route Time</p>
               <p className="text-xl font-bold text-indigo-700">{formatMinutesAsTime(averageTimes.total)}</p>
               <p className="text-sm text-gray-500 mt-1">(722 + 721 − 30 + 744)</p>
@@ -1235,7 +1361,7 @@ export default function StatsScreen() {
               return (
                 <div key={d.date} className="bg-white/70 rounded-lg border border-slate-200 overflow-hidden">
                   <button
-                    className="w-full text-left p-3"
+                    className="w-full text-left p-4"
                     onClick={() => getDayDetail(d.date)}
                     type="button"
                   >
@@ -1257,7 +1383,7 @@ export default function StatsScreen() {
                   </button>
 
                   {isOpen ? (
-                    <div className="border-t border-slate-200 p-3">
+                    <div className="border-t border-slate-200 p-4">
                       <div className="flex items-center justify-between mb-2">
                         <button
                           className="text-sm font-semibold text-blue-700 underline"
@@ -1365,7 +1491,7 @@ export default function StatsScreen() {
                               : `${start} → ${end}`;
 
                             return (
-                              <div key={row.id} className="flex items-center justify-between bg-white rounded p-2 text-sm">
+                              <div key={row.id} className="flex items-center justify-between bg-white rounded-lg p-3 text-sm">
                                 <div>
                                   <p className="font-semibold text-gray-900">{row.code} — {label}{row?._fixed ? ' (fixed)' : ''}</p>
                                   <p className="text-sm text-gray-600">{subline}</p>
@@ -1396,45 +1522,6 @@ export default function StatsScreen() {
         {showMoreStats ? 'Hide the extra numbers ↑' : 'Show more numbers (averages, workweek, accuracy, volume log…) ↓'}
       </button>
 
-      {weeklyStats && (
-        <Card className={`mb-4 ${showMoreStats ? '' : 'hidden'}`}>
-          <div className="flex items-center gap-3 mb-3">
-            <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center">
-              <Calendar className="w-5 h-5 text-blue-600" />
-            </div>
-            <div className="flex-1">
-              <h3 className="font-bold text-gray-900">Current Workweek</h3>
-              <p className="text-sm text-gray-600">
-                {format(weekStart, 'MMM d')} - {format(weekEnd, 'MMM d')} (Sat-Fri)
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <p className="text-sm text-gray-600">Total Hours</p>
-              <p className="text-lg font-bold text-gray-900">{weeklyStats.totalHours.toFixed(1)}</p>
-            </div>
-            <div>
-              <p className="text-sm text-gray-600">Regular OT</p>
-              <p className="text-lg font-bold text-blue-600">{weeklyStats.totalRegularOT.toFixed(1)}h</p>
-            </div>
-            <div>
-              <p className="text-sm text-gray-600">Penalty OT</p>
-              <p className="text-lg font-bold text-red-600">{weeklyStats.totalPenaltyOT.toFixed(1)}h</p>
-            </div>
-          </div>
-
-          {weeklyStats.approachingWeeklyPenalty && (
-            <div className="mt-3 p-2 bg-orange-50 border border-orange-300 rounded text-sm flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-orange-600" />
-              <span className="text-orange-800 font-semibold">
-                Approaching 56-hour weekly penalty threshold
-              </span>
-            </div>
-          )}
-        </Card>
-      )}
 
 
       {hasActiveRoute && (
@@ -1445,25 +1532,25 @@ export default function StatsScreen() {
           </div>
           <div className="grid grid-cols-2 gap-3">
             {todayInputs.dps > 0 && (
-              <div className="bg-white/70 rounded-lg p-3">
+              <div className="bg-white/70 rounded-lg p-4">
                 <p className="text-sm text-gray-600 mb-1">DPS</p>
                 <p className="text-xl font-bold text-gray-900">{todayInputs.dps}</p>
               </div>
             )}
             {todayInputs.flats > 0 && (
-              <div className="bg-white/70 rounded-lg p-3">
+              <div className="bg-white/70 rounded-lg p-4">
                 <p className="text-sm text-gray-600 mb-1">Flats</p>
                 <p className="text-xl font-bold text-gray-900">{todayInputs.flats.toFixed(1)} ft</p>
               </div>
             )}
             {todayInputs.letters > 0 && (
-              <div className="bg-white/70 rounded-lg p-3">
+              <div className="bg-white/70 rounded-lg p-4">
                 <p className="text-sm text-gray-600 mb-1">Letters</p>
                 <p className="text-xl font-bold text-gray-900">{todayInputs.letters.toFixed(1)} ft</p>
               </div>
             )}
             {todayInputs.parcels > 0 && (
-              <div className="bg-white/70 rounded-lg p-3">
+              <div className="bg-white/70 rounded-lg p-4">
                 <p className="text-sm text-gray-600 mb-1">Parcels</p>
                 <p className="text-xl font-bold text-gray-900">{todayInputs.parcels}</p>
               </div>
@@ -1488,11 +1575,11 @@ export default function StatsScreen() {
           </div>
 
           <div className="grid grid-cols-3 gap-3 mb-4">
-            <div className="bg-white/70 rounded-lg p-3 text-center">
+            <div className="bg-white/70 rounded-lg p-4 text-center">
               <p className="text-sm text-gray-600 mb-1">Days Tracked</p>
               <p className="text-2xl font-bold text-violet-600">{casingStats.totalDays}</p>
             </div>
-            <div className="bg-white/70 rounded-lg p-3 text-center">
+            <div className="bg-white/70 rounded-lg p-4 text-center">
               <p className="text-sm text-gray-600 mb-1">Avg Variance</p>
               <p className={`text-2xl font-bold ${
                 Math.abs(casingStats.avgVariance) <= 5 ? 'text-green-600' :
@@ -1501,14 +1588,14 @@ export default function StatsScreen() {
                 {casingStats.avgVariance > 0 ? '+' : ''}{casingStats.avgVariance}m
               </p>
             </div>
-            <div className="bg-white/70 rounded-lg p-3 text-center">
+            <div className="bg-white/70 rounded-lg p-4 text-center">
               <p className="text-sm text-gray-600 mb-1">Accuracy</p>
               <p className="text-2xl font-bold text-violet-600">{casingStats.accuracy}%</p>
               <p className="text-sm text-gray-500">±5 min</p>
             </div>
           </div>
 
-          <div className="bg-white/70 rounded-lg p-3 mb-3">
+          <div className="bg-white/70 rounded-lg p-4 mb-3">
             <div className="grid grid-cols-3 gap-2 text-center text-sm">
               <div>
                 <p className="text-green-600 font-bold text-lg">{casingStats.earlyCount}</p>
@@ -1530,7 +1617,7 @@ export default function StatsScreen() {
               <h4 className="text-sm font-semibold text-gray-700 mb-2">Recent Days</h4>
               <div className="space-y-2">
                 {casingStats.recentDays.map((day, index) => (
-                  <div key={index} className="bg-white/70 rounded p-2 text-sm">
+                  <div key={index} className="bg-white/70 rounded-lg p-3 text-sm">
                     <div className="flex justify-between items-center gap-2">
                       <span className="font-medium text-gray-700">
                         {format(parseLocalDate(day.date), 'MMM d')}
@@ -1629,7 +1716,7 @@ export default function StatsScreen() {
             </h3>
             <span className="text-2xl">🏆</span>
           </div>
-          <div className="bg-white/70 rounded-lg p-3">
+          <div className="bg-white/70 rounded-lg p-4">
             <div className="flex justify-between items-center">
               <div>
                 <p className="text-sm text-gray-600">
@@ -1656,16 +1743,16 @@ export default function StatsScreen() {
           Average Times
         </h3>
         <div className="space-y-3">
-          <div className="bg-white/70 rounded-lg p-3">
+          <div className="bg-white/70 rounded-lg p-4">
             <div className="flex justify-between items-center">
-              <span className="text-sm font-semibold text-gray-700">Street Time (All Days)</span>
+              <span className="text-sm font-semibold text-gray-700">Street Time (help-adjusted)</span>
               <span className="text-xl font-bold text-blue-600">
                 {formatMinutesAsTime(stats.avgStreetTime)}
               </span>
             </div>
           </div>
           {stats.avgLast7Street > 0 && (
-            <div className="bg-white/70 rounded-lg p-3">
+            <div className="bg-white/70 rounded-lg p-4">
               <div className="flex justify-between items-center">
                 <span className="text-sm font-semibold text-gray-700">Last 7 Days</span>
                 <span className="text-xl font-bold text-blue-600">
@@ -1675,7 +1762,7 @@ export default function StatsScreen() {
             </div>
           )}
           {averages.normal && (
-            <div className="bg-white/70 rounded-lg p-3">
+            <div className="bg-white/70 rounded-lg p-4">
               <div className="flex justify-between items-center">
                 <span className="text-sm font-semibold text-gray-700">Normal Day</span>
                 <span className="text-xl font-bold text-blue-600">
@@ -1685,7 +1772,7 @@ export default function StatsScreen() {
             </div>
           )}
           {averages.monday && (
-            <div className="bg-white/70 rounded-lg p-3">
+            <div className="bg-white/70 rounded-lg p-4">
               <div className="flex justify-between items-center">
                 <span className="text-sm font-semibold text-gray-700">Monday</span>
                 <span className="text-xl font-bold text-blue-600">
@@ -1703,21 +1790,21 @@ export default function StatsScreen() {
           Overview
         </h3>
         <div className="grid grid-cols-2 gap-4">
-          <div className="bg-gray-50 rounded-lg p-3">
+          <div className="bg-gray-50 rounded-lg p-4">
             <p className="text-sm text-gray-600 mb-1">Total Days Tracked</p>
             <p className="text-2xl font-bold text-gray-900">{stats.totalDays}</p>
           </div>
-          <div className="bg-gray-50 rounded-lg p-3">
+          <div className="bg-gray-50 rounded-lg p-4">
             <p className="text-sm text-gray-600 mb-1">Last 30 Days</p>
             <p className="text-2xl font-bold text-gray-900">{stats.last30Days}</p>
           </div>
-          <div className="bg-gray-50 rounded-lg p-3">
+          <div className="bg-gray-50 rounded-lg p-4">
             <p className="text-sm text-gray-600 mb-1">Avg Overtime</p>
             <p className={`text-xl font-bold ${stats.avgOvertime > 0 ? 'text-red-600' : 'text-green-600'}`}>
               {stats.avgOvertime > 0 ? `+${formatMinutesAsTime(stats.avgOvertime)}` : 'None'}
             </p>
           </div>
-          <div className="bg-gray-50 rounded-lg p-3">
+          <div className="bg-gray-50 rounded-lg p-4">
             <p className="text-sm text-gray-600 mb-1">Total Overtime</p>
             <p className={`text-xl font-bold ${stats.totalOvertime > 0 ? 'text-red-600' : 'text-green-600'}`}>
               {stats.totalOvertime > 0 ? `+${formatMinutesAsTime(stats.totalOvertime)}` : 'None'}
@@ -1745,7 +1832,7 @@ export default function StatsScreen() {
               } catch {}
 
               return (
-                <div key={String(d.date || Math.random())} className="bg-white/70 rounded-lg p-3 border border-amber-200">
+                <div key={String(d.date || Math.random())} className="bg-white/70 rounded-lg p-4 border border-amber-200">
                   <div className="flex items-center justify-between gap-3">
                     <div className="text-sm font-semibold text-gray-800">{label}</div>
                     <div className="text-sm text-amber-800">{d.flags.join(' • ')}</div>
@@ -1766,15 +1853,15 @@ export default function StatsScreen() {
           Average Mail Volume
         </h3>
         <div className="grid grid-cols-3 gap-3">
-          <div className="bg-gray-50 rounded-lg p-3 text-center">
+          <div className="bg-gray-50 rounded-lg p-4 text-center">
             <p className="text-sm text-gray-600 mb-1">DPS</p>
             <p className="text-xl font-bold text-gray-900">{stats.avgDPS}</p>
           </div>
-          <div className="bg-gray-50 rounded-lg p-3 text-center">
+          <div className="bg-gray-50 rounded-lg p-4 text-center">
             <p className="text-sm text-gray-600 mb-1">Flats</p>
             <p className="text-xl font-bold text-gray-900">{stats.avgFlats.toFixed(1)}</p>
           </div>
-          <div className="bg-gray-50 rounded-lg p-3 text-center">
+          <div className="bg-gray-50 rounded-lg p-4 text-center">
             <p className="text-sm text-gray-600 mb-1">Parcels</p>
             <p className="text-xl font-bold text-gray-900">{stats.avgParcels}</p>
           </div>
@@ -1789,7 +1876,7 @@ export default function StatsScreen() {
           </h3>
           <div className="space-y-3">
             {recordDays.dps.value > 0 && (
-              <div className="bg-white/70 rounded-lg p-3">
+              <div className="bg-white/70 rounded-lg p-4">
                 <div className="flex justify-between items-start">
                   <div className="flex-1">
                     <p className="text-sm font-semibold text-gray-700 mb-1">DPS</p>
@@ -1804,7 +1891,7 @@ export default function StatsScreen() {
               </div>
             )}
             {recordDays.letters.value > 0 && (
-              <div className="bg-white/70 rounded-lg p-3">
+              <div className="bg-white/70 rounded-lg p-4">
                 <div className="flex justify-between items-start">
                   <div className="flex-1">
                     <p className="text-sm font-semibold text-gray-700 mb-1">Letters</p>
@@ -1819,7 +1906,7 @@ export default function StatsScreen() {
               </div>
             )}
             {recordDays.flats.value > 0 && (
-              <div className="bg-white/70 rounded-lg p-3">
+              <div className="bg-white/70 rounded-lg p-4">
                 <div className="flex justify-between items-start">
                   <div className="flex-1">
                     <p className="text-sm font-semibold text-gray-700 mb-1">Flats</p>
@@ -1834,7 +1921,7 @@ export default function StatsScreen() {
               </div>
             )}
             {recordDays.parcels.value > 0 && (
-              <div className="bg-white/70 rounded-lg p-3">
+              <div className="bg-white/70 rounded-lg p-4">
                 <div className="flex justify-between items-start">
                   <div className="flex-1">
                     <p className="text-sm font-semibold text-gray-700 mb-1">Parcels</p>
@@ -1849,7 +1936,7 @@ export default function StatsScreen() {
               </div>
             )}
             {recordDays.spurs.value > 0 && (
-              <div className="bg-white/70 rounded-lg p-3">
+              <div className="bg-white/70 rounded-lg p-4">
                 <div className="flex justify-between items-start">
                   <div className="flex-1">
                     <p className="text-sm font-semibold text-gray-700 mb-1">SPRs</p>
@@ -1868,7 +1955,7 @@ export default function StatsScreen() {
       )}
 
       {fixDayOpen && fixDayRecord && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
           <div className="bg-white rounded-lg max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden">
             <div className="p-6 pb-0 shrink-0">
               <h2 className="text-xl font-bold text-gray-900 mb-1">Fix This Day</h2>
@@ -1985,13 +2072,13 @@ export default function StatsScreen() {
                   />
                   <div className="flex-1">
                     <p className="font-semibold text-gray-900">Assistance / gave away part of route</p>
-                    <p className="text-sm text-gray-600">If yes, enter minutes.</p>
+                    <p className="text-sm text-gray-600">If yes, enter the minutes of your street work someone else delivered, all helpers combined.</p>
                   </div>
                 </label>
 
                 {fixDayForm.assistance && (
                   <Input
-                    label="Assistance minutes"
+                    label="Minutes of your street work someone else delivered (all helpers combined)"
                     type="number"
                     value={fixDayForm.assistanceMinutes}
                     onChange={(e) => setFixDayForm((s) => ({ ...s, assistanceMinutes: e.target.value }))}

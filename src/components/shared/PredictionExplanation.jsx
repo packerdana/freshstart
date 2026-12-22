@@ -118,7 +118,7 @@ export default function PredictionExplanation({ prediction, todayInputs }) {
           <span>
             Fitted from <span className="font-medium">{matchesUsed} of this route's own days</span> —
             this route's own DPS, parcel/SPR, boxholder, and day-type weights,
-            not a one-size-fits-all formula. Days with assistance are left out.
+            not a one-size-fits-all formula. Help days count help-adjusted: assistance minutes added back at 1.15×, because the route demanded that work whoever delivered it.
           </span>
         </div>
 
@@ -146,6 +146,101 @@ export default function PredictionExplanation({ prediction, todayInputs }) {
             Pieces detail (combined term above is what counts — the parcel/SPR
             split comes from one scan count and is unstable):{' '}
             {split.map((l) => `${l.label.trim()}: ${fmtSigned(l.minutes)}`).join(' · ')}
+          </div>
+        )}
+
+        {p.weatherInfo && (() => {
+          // Weather is always shown, counted or not (Dana, Dec 17, 2026:
+          // snow overnight, slippery roads, and the app said nothing).
+          const w = p.weatherInfo;
+          const signedMin = (mins) =>
+            `${mins < 0 ? '−' : '+'}${Math.abs(Math.round(mins || 0))} min`;
+          const t = w.todayWeather;
+          const conditions = t
+            ? [
+                t.snowfallIn
+                  ? `yesterday + today snow ${Number(t.snowfallIn.toFixed(1))} in`
+                  : 'no snow yesterday or today',
+                t.precipIn ? `precip ${t.precipIn} in` : null,
+                t.tempMinF != null ? `low ${Math.round(t.tempMinF)}°F` : null,
+              ].filter(Boolean).join(', ')
+            : null;
+          let text;
+          if (w.used) {
+            text = (
+              <>
+                <span className="font-medium">Weather: {signedMin(w.adjustment)}.</span>{' '}
+                {conditions}. Learned from {w.taggedDays} weather-tagged days in
+                this route's full history and compared with a normal{' '}
+                {w.poolName === 'December' ? 'December' : 'previous-months'} day,
+                so ordinary {w.poolName === 'December' ? 'December' : 'seasonal'} snow
+                is not counted twice.
+                {w.slopes?.snowfallPerIn > 0 && (
+                  <> Snow runs about {signedMin(w.slopes.snowfallPerIn)} per inch on this route.</>
+                )}
+              </>
+            );
+          } else if (w.status === 'unavailable') {
+            text = (
+              <>
+                <span className="font-medium">Weather: +0 min</span> — today's
+                weather could not be loaded, so weather is not counted in this
+                estimate.
+              </>
+            );
+          } else if (w.status === 'not-enough-pool') {
+            text = (
+              <>
+                <span className="font-medium">Weather: +0 min</span> — not enough
+                weather-tagged {w.poolName === 'December' ? 'December' : 'previous-months'} days
+                yet ({w.poolTaggedDays} of {w.minPoolTaggedDays}), so weather is
+                not counted yet.{conditions ? ` Today: ${conditions}.` : ''}{' '}
+                Settings → Route Weather → Backfill weather history can fill in
+                past days.
+              </>
+            );
+          } else if (w.status === 'no-fit') {
+            text = (
+              <>
+                <span className="font-medium">Weather: +0 min</span> — the app
+                could not learn a clear weather effect from this route's days
+                yet, so weather is not counted.
+                {conditions ? ` Today: ${conditions}.` : ''}
+              </>
+            );
+          } else {
+            text = (
+              <>
+                <span className="font-medium">Weather: +0 min</span> — not enough
+                weather-tagged days yet ({w.taggedDays} of {w.minDays} in this
+                route's full history), so weather is not counted yet.
+                {conditions ? ` Today: ${conditions}.` : ''}{' '}
+                Settings → Route Weather → Backfill weather history can fill in
+                past days.
+              </>
+            );
+          }
+          return (
+            <div className="flex items-start gap-2">
+              <span>🌦️</span>
+              <span>{text}</span>
+            </div>
+          );
+        })()}
+
+        {p.safeEstimate?.applied && (
+          <div className="flex items-start gap-2">
+            <span>🛡️</span>
+            <span>
+              Safe morning number:{' '}
+              <span className="font-medium">{fmtMins(p.safeStreetTime)}</span> —
+              the estimate above {p.safeEstimate.biasMinutes >= 0 ? 'plus' : 'minus'}{' '}
+              {fmtMins(Math.abs(p.safeEstimate.biasMinutes))}. That margin is the{' '}
+              {p.safeEstimate.percentile}th percentile of how far this route's
+              actual days landed from the model's estimate across the{' '}
+              {p.safeEstimate.poolDays} days used, so the projected return on
+              the Today screen is a time this route beats about 4 days out of 5.
+            </span>
           </div>
         )}
 

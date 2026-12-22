@@ -37,6 +37,9 @@ function fitLoadMinutes(entries, packageCount) {
 
   let minutes = avg;
   let usedFit = false;
+  // The same line that prices today, kept so each pool day can be
+  // judged against it (residuals for the safe depart margin).
+  let predict = () => avg;
 
   const xs = points.map((p) => p.x);
   const spread = Math.max(...xs) - Math.min(...xs);
@@ -53,7 +56,8 @@ function fitLoadMinutes(entries, packageCount) {
       const ratePerPackage = num / den;
       if (ratePerPackage > 0) {
         const base = avg - ratePerPackage * meanX;
-        minutes = base + ratePerPackage * packageCount;
+        predict = (x) => base + ratePerPackage * x;
+        minutes = predict(packageCount);
         usedFit = true;
       }
     }
@@ -63,7 +67,14 @@ function fitLoadMinutes(entries, packageCount) {
   minutes = Math.max(minutes, minObserved);
   minutes = Math.max(1, minutes);
 
-  return { minutes, usedFit };
+  // Actual - fitted load minutes for every pool entry (unclamped fit,
+  // so a genuinely long load still shows up as risk). The safe depart
+  // margin in utils/departPrediction combines these with office
+  // residuals; December loads keep their December pool here, which is
+  // exactly where the volatility is.
+  const residuals = points.map((pt) => pt.y - predict(pt.x));
+
+  return { minutes, usedFit, residuals };
 }
 
 export class SmartLoadMonitor {
@@ -148,6 +159,7 @@ export class SmartLoadMonitor {
       pool,
       decemberCount,
       poolSize: entries.length,
+      residuals: fit.residuals || [],
     };
   }
 

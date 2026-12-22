@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { History, Calendar, Clock, ChevronDown, ChevronUp, Search, TrendingUp, Trash2, AlertCircle, Check, Ban } from 'lucide-react';
+import { History, Calendar, Clock, ChevronDown, ChevronUp, Search, TrendingUp, Trash2, AlertCircle, Check, Ban, Users, NotebookPen } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import ExclusionReasonModal from '../shared/ExclusionReasonModal';
@@ -9,10 +9,17 @@ import { getStreetTimeSummaryByDate, getOperationCodesForDate, formatDuration } 
 import { setExcludeFromAverages } from '../../services/dataQualityService';
 import { useDayDeletion } from '../../hooks/useDayDeletion';
 import { formatMinutesAsTime } from '../../utils/time';
+import { VOLUME_FIELDS, formatVolume, hasRecordedVolumes } from '../../utils/historySummary';
+import { helpAdjustedStreetMinutes } from '../../utils/assistance';
 import { format, parseISO, differenceInDays } from 'date-fns';
+import { DayNotesBlock, NotesTimelineView } from '../shared/DayNotes';
+import { listDayNotes } from '../../services/dayNotesService';
+import { notesByDate } from '../../utils/dayNotes';
+import { getLocalDateString } from '../../utils/time';
 
 export default function StreetTimeHistoryScreen() {
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(null);
   const [historySummary, setHistorySummary] = useState([]);
   const [expandedDate, setExpandedDate] = useState(null);
   const [expandedCodes, setExpandedCodes] = useState([]);
@@ -26,8 +33,17 @@ export default function StreetTimeHistoryScreen() {
   const [showExclusionModal, setShowExclusionModal] = useState(false);
   const [exclusionModalDate, setExclusionModalDate] = useState(null);
   const [exclusionModalLoading, setExclusionModalLoading] = useState(false);
-  // Month grouping: Set of 'YYYY-MM' keys that are manually collapsed
-  const [collapsedMonths, setCollapsedMonths] = useState(new Set());
+  // Months collapsed by default (Dana, Dec 17: no endless scroll).
+  // Current month open, older closed; this holds only his taps.
+  const [monthOpen, setMonthOpen] = useState({});
+  const [yearOpen, setYearOpen] = useState({});
+  // Private day notes (Dana, Dec 18, 2026): Days | Notes inside History,
+  // no new bottom tab. Notes are the carrier's own, all routes in the
+  // timeline; a day card shows only this route's (or unrouted) notes.
+  const [view, setView] = useState('days');
+  const [dayNotes, setDayNotes] = useState([]);
+  const [notesNotSetUp, setNotesNotSetUp] = useState(false);
+  const [notesLoading, setNotesLoading] = useState(true);
 
   const { currentRouteId, loadRouteHistory } = useRouteStore();
   const { deletingDate, deleteStreetTimeDay } = useDayDeletion();
@@ -63,8 +79,28 @@ export default function StreetTimeHistoryScreen() {
     }
   }, [currentRouteId]);
 
+  const loadDayNotes = async () => {
+    try {
+      const { notes, notSetUp } = await listDayNotes();
+      setDayNotes(notes);
+      setNotesNotSetUp(notSetUp);
+    } catch (error) {
+      console.error('Failed to load notes:', error);
+    } finally {
+      setNotesLoading(false);
+    }
+  };
+
+  useEffect(() => { loadDayNotes(); }, []);
+
+  const routeNotesByDate = useMemo(
+    () => notesByDate(dayNotes.filter((n) => !n.route_id || n.route_id === currentRouteId)),
+    [dayNotes, currentRouteId]
+  );
+
   const loadHistorySummary = async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const summary = await getStreetTimeSummaryByDate(currentRouteId);
       setHistorySummary(summary);
@@ -72,6 +108,7 @@ export default function StreetTimeHistoryScreen() {
     } catch (error) {
       console.error('Failed to load history:', error);
       setHistorySummary([]);
+      setLoadError(error?.message || 'Could not load history');
     } finally {
       setLoading(false);
     }
@@ -137,14 +174,8 @@ export default function StreetTimeHistoryScreen() {
     setDayToDelete(null);
   };
 
-  const toggleMonth = (monthKey) => {
-    setCollapsedMonths(prev => {
-      const next = new Set(prev);
-      if (next.has(monthKey)) next.delete(monthKey);
-      else next.add(monthKey);
-      return next;
-    });
-  };
+  const toggleMonth = (monthKey, currentlyOpen) =>
+    setMonthOpen(prev => ({ ...prev, [monthKey]: !currentlyOpen }));
 
   const formatExclusionReason = (reason) => {
     const reasonLabels = {
@@ -207,6 +238,23 @@ export default function StreetTimeHistoryScreen() {
 
   const filteredHistory = getFilteredHistory();
 
+  // Header averages are help-adjusted (Dana, Dec 17, 2026): the day's
+  // total with 721 replaced by its help-adjusted street time (assistance
+  // back at 1.15x), excluded / blank-minutes help / sanity-gate days out
+  // of the average. Day cards below stay RAW, with the assistance badge.
+  // Gate is referenced to the whole history, not the filtered view.
+  const adjustedTotalByItem = useMemo(() => {
+    const street = helpAdjustedStreetMinutes(historySummary, {
+      getRawStreet: (d) => Number(d.codes?.['721']) || 0,
+    });
+    return new Map(historySummary.map((d, i) => [d,
+      street[i] == null ? null : d.total_minutes - (Number(d.codes?.['721']) || 0) + street[i]]));
+  }, [historySummary]);
+  const headerAvg = (items) => {
+    const usable = items.map((i) => adjustedTotalByItem.get(i)).filter((v) => v != null);
+    return usable.length ? Math.round(usable.reduce((a, b) => a + b, 0) / usable.length) : null;
+  };
+
   // Group filtered days by calendar month for the grouped list view
   const groupedHistory = useMemo(() => {
     const map = new Map();
@@ -217,10 +265,21 @@ export default function StreetTimeHistoryScreen() {
     });
     return Array.from(map.entries()).map(([key, items]) => {
       const [yr, mo] = key.split('-');
-      const label = format(new Date(Number(yr), Number(mo) - 1, 1), 'MMMM yyyy');
+      const label = format(new Date(Number(yr), Number(mo) - 1, 1), 'MMMM');
       return { key, label, items };
     });
   }, [filteredHistory]);
+
+  // Year > month > day (Dana, Dec 17)
+  const groupedYears = useMemo(() => {
+    const map = new Map();
+    groupedHistory.forEach((m) => {
+      const yr = m.key.substring(0, 4);
+      if (!map.has(yr)) map.set(yr, []);
+      map.get(yr).push(m);
+    });
+    return Array.from(map.entries()).map(([year, months]) => ({ year, months }));
+  }, [groupedHistory]);
 
   const getCodeColor = (code) => {
     if (String(code || '').startsWith('BRK_')) return 'bg-slate-50 text-slate-700 border-slate-200';
@@ -320,7 +379,27 @@ export default function StreetTimeHistoryScreen() {
         <h2 className="text-2xl font-bold text-gray-900">Daily Timeline</h2>
         <p className="text-sm text-gray-500">{filteredHistory.length > 0 ? `${filteredHistory.length} day(s) of timeline data` : 'No historical data yet'}</p>
         <p className="text-xs text-gray-400 mt-1">💡 Tap any day to view timeline details</p>
+        <div className="flex gap-2 mt-4">
+          {[['days', 'Days'], ['notes', 'My Notes']].map(([id, label]) => (
+            <button key={id} onClick={() => setView(id)}
+              className={`px-4 py-2 rounded-lg font-medium text-sm ${view === id ? 'bg-gray-900 text-white' : 'bg-gray-100 text-gray-700'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
+
+      {view === 'notes' ? (
+        <NotesTimelineView
+          notes={dayNotes}
+          notSetUp={notesNotSetUp}
+          loading={notesLoading}
+          routeId={currentRouteId}
+          routeLabel={routeName}
+          today={getLocalDateString()}
+          onChanged={loadDayNotes}
+        />
+      ) : (<>
 
       {filteredHistory.length > 0 && (
         <div className="grid grid-cols-3 gap-3 mb-4">
@@ -330,11 +409,9 @@ export default function StreetTimeHistoryScreen() {
           </Card>
           <Card className="text-center py-3 px-2">
             <div className="text-2xl font-bold text-green-600">
-              {formatMinutesAsTime(Math.round(
-                filteredHistory.reduce((s, i) => s + i.total_minutes, 0) / filteredHistory.length
-              ))}
+              {headerAvg(filteredHistory) != null ? formatMinutesAsTime(headerAvg(filteredHistory)) : '—'}
             </div>
-            <div className="text-xs text-gray-500 mt-1">Avg Per Day</div>
+            <div className="text-xs text-gray-500 mt-1">Avg Per Day (help-adjusted)</div>
           </Card>
           <Card className="text-center py-3 px-2">
             <div className="text-2xl font-bold text-amber-600">
@@ -376,22 +453,53 @@ export default function StreetTimeHistoryScreen() {
         <Card>
           <div className="text-center py-8">
             <History className="w-12 h-12 text-gray-400 mx-auto mb-3" />
-            <p className="text-gray-600 mb-1">No street time history found</p>
-            <p className="text-sm text-gray-500">{searchQuery || dateFilter !== 'all' ? 'Try adjusting your filters' : 'Start tracking routes to build your history'}</p>
+            {loadError ? (<>
+              <p className="text-gray-600 mb-1">History could not load</p>
+              <p className="text-sm text-gray-500 mb-3">Your days are still saved. This was a loading problem, not missing history.</p>
+              <Button onClick={loadHistorySummary}>Try again</Button>
+            </>) : (<>
+              <p className="text-gray-600 mb-1">No street time history found</p>
+              <p className="text-sm text-gray-500">{searchQuery || dateFilter !== 'all' ? 'Try adjusting your filters' : 'Start tracking routes to build your history'}</p>
+            </>)}
           </div>
         </Card>
       ) : (
         <div className="space-y-4">
-          {groupedHistory.map(({ key, label, items }) => {
-            const isMonthCollapsed = collapsedMonths.has(key);
-            const monthAvg = Math.round(
-              items.reduce((s, i) => s + i.total_minutes, 0) / items.length
-            );
+          {groupedYears.map(({ year, months }, yearIdx) => {
+            const yearDays = months.flatMap((m) => m.items);
+            const yearDefaultOpen = yearIdx === 0 || year === String(new Date().getFullYear()) || !!searchQuery || dateFilter !== 'all';
+            const isYearOpen = year in yearOpen ? yearOpen[year] : yearDefaultOpen;
+            const yearAvg = headerAvg(yearDays);
+            return (
+            <div key={year}>
+              <button
+                onClick={() => setYearOpen(prev => ({ ...prev, [year]: !isYearOpen }))}
+                className="w-full flex items-center justify-between px-4 py-3 bg-gray-900 text-white rounded-xl mb-2 font-bold"
+              >
+                <span className="text-lg">{year}</span>
+                <span className="flex items-center gap-3 text-gray-300 text-xs font-normal">
+                  <span>{yearDays.length} day{yearDays.length !== 1 ? 's' : ''}{yearAvg != null ? ` · avg ${formatMinutesAsTime(yearAvg)} help-adjusted` : ''}</span>
+                  {isYearOpen ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
+                </span>
+              </button>
+              {isYearOpen && (
+              <div className="space-y-3 pl-2">
+          {months.map(({ key, label, items }, monthIdx) => {
+            const now = new Date();
+            const thisMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            // Open by default: this month (or the newest month there is),
+            // and anything a search / short filter matched.
+            const defaultOpen = key === thisMonth || (yearIdx === 0 && monthIdx === 0) || !!searchQuery || dateFilter !== 'all';
+            const isOpen = key in monthOpen ? monthOpen[key] : defaultOpen;
+            const isMonthCollapsed = !isOpen;
+            const monthAvg = headerAvg(items);
+            const monthParcels = items.reduce((s, i) => s + (i.volumes?.parcels || 0), 0);
+            const monthDps = items.reduce((s, i) => s + (i.volumes?.dps || 0), 0);
             return (
               <div key={key}>
                 {/* Month header */}
                 <button
-                  onClick={() => toggleMonth(key)}
+                  onClick={() => toggleMonth(key, isOpen)}
                   className="w-full flex items-center justify-between px-4 py-2.5 bg-blue-600 text-white rounded-xl mb-2 font-semibold text-sm"
                 >
                   <span className="flex items-center gap-2">
@@ -399,7 +507,10 @@ export default function StreetTimeHistoryScreen() {
                     {label}
                   </span>
                   <span className="flex items-center gap-3 text-blue-100 text-xs font-normal">
-                    <span>{items.length} day{items.length !== 1 ? 's' : ''} · avg {formatMinutesAsTime(monthAvg)}</span>
+                    <span className="text-right">
+                      {items.length} day{items.length !== 1 ? 's' : ''}{monthAvg != null ? ` · avg ${formatMinutesAsTime(monthAvg)} help-adjusted` : ''}
+                      {monthParcels > 0 && <span className="block text-blue-200">{monthParcels.toLocaleString()} parcels{monthDps > 0 ? ` · ${monthDps.toLocaleString()} DPS` : ''}</span>}
+                    </span>
                     {isMonthCollapsed
                       ? <ChevronDown className="w-4 h-4" />
                       : <ChevronUp className="w-4 h-4" />}
@@ -425,12 +536,24 @@ export default function StreetTimeHistoryScreen() {
                       </div>
                       <p className="text-xs text-gray-500">{daysAgo === 0 ? 'Today' : daysAgo === 1 ? 'Yesterday' : `${daysAgo} days ago`}</p>
                       {routeName && <p className="text-xs text-gray-500 mt-1">Route: {routeName}</p>}
+{(item.auxiliary_assistance || item.assistance_minutes > 0) && (
+  <p className="text-xs mt-1 inline-flex items-center gap-1 text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded">
+    <Users className="w-3 h-3" />
+    Assistance{item.assistance_minutes > 0 ? `: ${formatMinutesAsTime(item.assistance_minutes)}` : ''}
+  </p>
+)}
 {item.exclude_from_averages && (
   <p className="text-xs mt-1 inline-flex items-center gap-1 text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
     <Ban className="w-3 h-3" />
     Excluded{item.exclusion_reason ? `: ${formatExclusionReason(item.exclusion_reason)}` : ' from averages'}
   </p>
 ) }
+{(routeNotesByDate.get(item.date) || []).length > 0 && (
+  <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-gray-700 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded">
+    <NotebookPen className="w-3 h-3" />
+    {(routeNotesByDate.get(item.date) || []).length} note{(routeNotesByDate.get(item.date) || []).length === 1 ? '' : 's'}
+  </p>
+)}
                     </div>
                     <div className="flex items-center gap-2">
                       <div className="text-right">
@@ -441,13 +564,49 @@ export default function StreetTimeHistoryScreen() {
                     </div>
                   </div>
 
+                  {/* 722 / 721 / 744 always, dash when not recorded, so a
+                      missing 722 is visible instead of silently absent.
+                      Other codes (736/732) only when they happened. */}
                   <div className="flex flex-wrap gap-2 mb-3">
-                    {Object.entries(item.codes).filter(([_, minutes]) => minutes > 0).map(([code, minutes]) => (
+                    {[['722', '722 Office'], ['721', '721 Street'], ['744', '744 PM']].map(([code, label]) => (
                       <div key={code} className={`px-3 py-1 rounded-full text-xs font-semibold border ${getCodeColor(code)}`}>
-                        {code}: {formatDuration(minutes)}
+                        {label}: {(item.codes[code] || 0) > 0 ? formatDuration(item.codes[code]) : '—'}
                       </div>
                     ))}
+                    {Object.entries(item.codes)
+                      .filter(([code, minutes]) => minutes > 0 && !['722', '721', '744'].includes(code))
+                      .map(([code, minutes]) => (
+                        <div key={code} className={`px-3 py-1 rounded-full text-xs font-semibold border ${getCodeColor(code)}`}>
+                          {code}: {formatDuration(minutes)}
+                        </div>
+                      ))}
                   </div>
+
+                  {hasRecordedVolumes(item.volumes) ? (
+                    <div className="grid grid-cols-5 gap-1 mb-1 text-center">
+                      {VOLUME_FIELDS.map(({ key, label, unit }) => (
+                        <div key={key} className="bg-gray-50 border border-gray-200 rounded-lg py-1.5 px-0.5">
+                          <div className="text-sm font-bold text-gray-900 tabular-nums leading-tight">
+                            {formatVolume(item.volumes?.[key], unit)}
+                          </div>
+                          <div className="text-[10px] text-gray-500 leading-tight">{label}</div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-gray-400 mb-1">Volumes not recorded</p>
+                  )}
+                  {(item.has_boxholder || item.cased_boxholder || item.day_type ||
+                    (item.curtailed_letters || 0) > 0 || (item.curtailed_flats || 0) > 0) && (
+                    <p className="text-xs text-gray-500">
+                      {[
+                        item.cased_boxholder ? 'Cased boxholder' : item.has_boxholder ? 'Boxholder' : null,
+                        item.day_type ? String(item.day_type).replace(/_/g, ' ') : null,
+                        (item.curtailed_letters || 0) > 0 ? `Curtailed letters ${formatVolume(item.curtailed_letters, ' ft')}` : null,
+                        (item.curtailed_flats || 0) > 0 ? `Curtailed flats ${formatVolume(item.curtailed_flats, ' ft')}` : null,
+                      ].filter(Boolean).join(' · ')}
+                    </p>
+                  )}
                 </div>
 
                 {isExpanded && (
@@ -546,6 +705,14 @@ export default function StreetTimeHistoryScreen() {
                     ) : (
                       <p className="text-sm text-gray-500 text-center py-4">No operation code details available</p>
                     )}
+                    <DayNotesBlock
+                      date={item.date}
+                      notes={routeNotesByDate.get(item.date) || []}
+                      notSetUp={notesNotSetUp}
+                      routeId={currentRouteId}
+                      routeLabel={routeName}
+                      onChanged={loadDayNotes}
+                    />
                   </div>
                 )}
               </Card>
@@ -554,6 +721,11 @@ export default function StreetTimeHistoryScreen() {
                   </div>
                 )}
               </div>
+            );
+          })}
+              </div>
+              )}
+            </div>
             );
           })}
         </div>
@@ -585,6 +757,8 @@ export default function StreetTimeHistoryScreen() {
           </div>
         </Card>
       )}
+
+      </>)}
 
       <ExclusionReasonModal
         isOpen={showExclusionModal}

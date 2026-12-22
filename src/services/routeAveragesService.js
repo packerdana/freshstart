@@ -1,19 +1,19 @@
-import { getDayType } from '../utils/holidays';
+import { getDayType } from '../utils/holidays.js';
+import { helpAdjustedStreetMinutes } from '../utils/assistance.js';
 
 export function calculateRouteAverages(history) {
   if (!history || history.length === 0) {
     return {};
   }
 
-  const validHistory = history.filter((d) => {
-    // Exclude flagged "bad data" days from averages by default.
-    if (d.excludeFromAverages) return false;
-
-    if (d.streetTimeNormalized != null && d.streetTimeNormalized > 0) return true;
-    if (d.streetTime != null && d.streetTime > 0) return true;
-    if (d.streetHours != null && d.streetHours > 0) return true;
-    return false;
-  });
+  // Help-adjusted (Dana, Dec 17, 2026): assistance minutes back at the
+  // fixed pooled 1.15x, excluded / blank-minutes help / sanity-gate
+  // days out. Same cleaning as the prediction model, so the averages
+  // on screen stop disagreeing with the morning number.
+  const adjusted = helpAdjustedStreetMinutes(history);
+  const validHistory = history
+    .map((d, i) => ({ day: d, street: adjusted[i] }))
+    .filter(({ street }) => street != null);
 
   // G4 fix: include all four day types so saturday and day-after-holiday
   // don't contaminate the normal average in StatsScreen.
@@ -24,18 +24,7 @@ export function calculateRouteAverages(history) {
     'day-after-holiday': [],
   };
 
-  validHistory.forEach((day) => {
-    let streetTimeMinutes;
-
-    if (day.streetTimeNormalized != null && day.streetTimeNormalized > 0) {
-      streetTimeMinutes = day.streetTimeNormalized;
-    } else if (day.streetTime != null && day.streetTime > 0) {
-      streetTimeMinutes = day.streetTime;
-    } else if (day.streetHours != null && day.streetHours > 0) {
-      streetTimeMinutes = day.streetHours * 60;
-    }
-
-    if (!streetTimeMinutes || streetTimeMinutes <= 0) return;
+  validHistory.forEach(({ day, street: streetTimeMinutes }) => {
 
     // G4 fix: use getDayType() (the same classifier used for predictions) instead of
     // a raw dayOfWeek === 1 check.  This ensures day-after-holiday and saturday are

@@ -5,6 +5,7 @@ import Button from './Button';
 import useBreakStore from '../../stores/breakStore';
 import useRouteStore from '../../stores/routeStore';
 import { addMinutes, formatTimeAMPM, parseLocalDate, getLocalDateString } from '../../utils/time';
+import { computeEndOfTourTimes } from '../../utils/endOfTour';
 
 /**
  * EndOfTourPredictionCard
@@ -40,87 +41,12 @@ export default function EndOfTourPredictionCard({ prediction, routeStartTime, ro
   // Current time for calculations
   const [now, setNow] = useState(new Date());
   
-  // Prediction calculations
-  const predictions = useMemo(() => {
-    if (!prediction || !routeStartTime) {
-      return { baseClock: null, earliest: null, latest: null };
-    }
-
-    // Parse route start time (format: "HH:MM")
-    let startMs = null;
-    if (typeof routeStartTime === 'string') {
-      const [h, m] = routeStartTime.split(':').map(Number);
-      const d = new Date();
-      d.setHours(h, m, 0, 0);
-      startMs = d.getTime();
-    } else if (routeStartTime instanceof Date) {
-      startMs = routeStartTime.getTime();
-    }
-
-    /**
-     * ✅ CLEANER FIX: Use the calculated return-to-PO time from waypoint predictions.
-     * 
-     * The WaypointsScreen now calculates:
-     * End of Tour = Last Real Delivery Prediction + (Avg duration: Last Stop → Return to PO)
-     *
-     * This is better because:
-     * - Uses verified last delivery prediction (working correctly)
-     * - Adds historical average duration from that stop back to office
-     * - Avoids day-rollover issues on Return to Post Office waypoint itself
-     * - Self-corrects if ahead/behind — last waypoint time already reflects that
-     */
-    
-    let baseClock = null;
-    
-    if (prediction.returnToPOTime instanceof Date && !isNaN(prediction.returnToPOTime.getTime())) {
-      // Use the calculated End of Tour time from waypoint predictions
-      baseClock = new Date(prediction.returnToPOTime);
-      console.log('[EndOfTourCard] Using calculated return-to-PO time:', baseClock.toLocaleTimeString(), 
-        '(last delivery + ' + prediction.durationToReturn + ' min)');
-    } else if (prediction.returnToPOMinutes && typeof prediction.returnToPOMinutes === 'number') {
-      // Fallback: if we only have total minutes
-      baseClock = new Date(startMs + prediction.returnToPOMinutes * 60 * 1000);
-      console.log('[EndOfTourCard] Fallback to return-to-PO minutes:', prediction.returnToPOMinutes);
-    } else {
-      // Final fallback: use streetTime + standard office time (for old data)
-      const basePredictedMinutes = prediction.streetTime || prediction || 0;
-      const officeMinutes = 45; // Standard: 30 min lunch + 15 min office
-      const totalMinutes = basePredictedMinutes + officeMinutes;
-      baseClock = new Date(startMs + totalMinutes * 60 * 1000);
-      console.log('[EndOfTourCard] Fallback to streetTime + 45 min:', baseClock.toLocaleTimeString());
-    }
-    
-    // Now calculate how much break/lunch time is remaining
-    const lunchMinutesTotal = 30;
-    const breakMinutesTotal = 20; // 2× 10-min breaks
-    
-    // Count completed breaks/lunch from breakEvents (has the correct format)
-    const completedBreakSeconds = breakEvents.reduce((sum, b) => {
-      if (b.kind === 'break' || b.kind === 'lunch') {
-        return sum + (b.seconds || 0);
-      }
-      return sum;
-    }, 0);
-    const completedBreakMinutes = completedBreakSeconds / 60;
-    
-    // Remaining break/lunch time
-    const remainingBreakLunchMinutes = (lunchMinutesTotal + breakMinutesTotal) - completedBreakMinutes;
-    
-    // Earliest: base prediction (assumes remaining breaks will be taken during the day)
-    const earliestClock = new Date(baseClock);
-    
-    // Latest: base prediction + remaining break/lunch time
-    // (assumes breaks/lunch happen AFTER all work is done)
-    const latestClock = new Date(baseClock.getTime() + Math.max(0, remainingBreakLunchMinutes) * 60 * 1000);
-    
-    return {
-      baseClock,
-      earliest: earliestClock,
-      latest: latestClock,
-      remainingBreakLunchMinutes: Math.max(0, remainingBreakLunchMinutes),
-      completedBreakMinutes,
-    };
-  }, [prediction, routeStartTime, breakEvents]);
+  // Prediction calculations — shared with the Waypoints screen's next
+  // stop card (utils/endOfTour) so both always show the same number.
+  const predictions = useMemo(
+    () => computeEndOfTourTimes(prediction, routeStartTime, breakEvents),
+    [prediction, routeStartTime, breakEvents]
+  );
 
   // Update time every 10 seconds for real-time updates
   useEffect(() => {

@@ -89,7 +89,7 @@ export default function RouteEvaluationModal({ isOpen, onClose, routeId }) {
   const totalEvalTime = decimalHoursToHHMM(totalEvalTimeDecimal);
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60] p-4">
       <div className="bg-white rounded-lg max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden">
         <div className="bg-white border-b border-gray-200 p-4 flex justify-between items-center shrink-0">
           <h2 className="text-xl font-bold text-gray-900">
@@ -189,7 +189,7 @@ export default function RouteEvaluationModal({ isOpen, onClose, routeId }) {
           </div>
 
           <div className="flex gap-3 px-4 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-gray-200 bg-white shrink-0">
-            <Button type="button" onClick={onClose} className="flex-1 bg-gray-300 text-gray-700">
+            <Button type="button" onClick={onClose} variant="secondary" className="flex-1">
               Cancel
             </Button>
             <Button type="submit" disabled={loading} className="flex-1">

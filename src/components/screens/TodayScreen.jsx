@@ -17,18 +17,23 @@ import useRouteStore from '../../stores/routeStore';
 import { upsertTodayVolumes } from '../../services/todayVolumesService';
 import { getTodayRouteHistory } from '../../services/routeHistoryService';
 import useBreakStore from '../../stores/breakStore';
+import useAuthStore from '../../stores/authStore';
 import { addMinutes } from '../../utils/time';
 import { calculateFullDayPrediction } from '../../services/predictionService';
+import { getWeatherContextForPrediction, maybeAutoBackfillWeather } from '../../services/weatherBackfillService';
 import { saveRouteHistory, getWeekTotalMinutes } from '../../services/routeHistoryService';
 import { getDayType } from '../../utils/holidays';
 import { pmOfficeService } from '../../services/pmOfficeService';
 import { syncPmOfficeToHistory } from '../../services/pmOfficeSyncService';
 import { streetTimeService } from '../../services/streetTimeService';
 import { offRouteService } from '../../services/offRouteService';
+import { offRouteByDate } from '../../utils/offRoute';
 import { DEFAULT_ROUTE_CONFIG } from '../../utils/constants';
 import { getLocalDateString, formatTimeAMPM, parseLocalDate } from '../../utils/time';
 import { supabase } from '../../lib/supabase';
 import PredictionExplanation from '../shared/PredictionExplanation';
+import { DayNoteModal } from '../shared/DayNotes';
+import { decemberNumbersLine } from '../../services/perRouteModelService';
 
 export default function TodayScreen() {
   const { todayInputs, updateTodayInputs, history, getCurrentRouteConfig, currentRouteId, addHistoryEntry, waypoints, routeStarted, setRouteStarted, routes, switchToRoute, preRouteLoadingMinutes, streetPreloadSeconds, setStreetPreloadSeconds } = useRouteStore();
@@ -43,6 +48,12 @@ export default function TodayScreen() {
   const [showPmOfficePrompt, setShowPmOfficePrompt] = useState(false);
   const [pmOfficeManualMinutes, setPmOfficeManualMinutes] = useState('');
   const pmOfficeManualMinutesRef = useRef(null);
+  // Weather prediction context, fetched once per route per day (TEST BUILD).
+  const weatherCtxRef = useRef(null);
+  // Loading history (for the history-based expected load) is loaded by
+  // BreaksScreen on mount; if Today is the first screen of the day, the
+  // prediction below requests it once per mount instead.
+  const loadHistoryRequestedRef = useRef(false);
 
   const [showAssistancePrompt, setShowAssistancePrompt] = useState(false);
   const [assistanceMinutesInput, setAssistanceMinutesInput] = useState('');
@@ -61,6 +72,9 @@ export default function TodayScreen() {
   const [eodReportData, setEodReportData] = useState(null);
   const [prediction, setPrediction] = useState(null);
   const [show3996Helper, setShow3996Helper] = useState(false);
+  // Private day note (Dana, Dec 18, 2026): button only on Today. No note
+  // text or count ever renders here — notes live in History.
+  const [showDayNote, setShowDayNote] = useState(false);
   
   // NEW: Forgot route feature
   const [showForgotRouteDialog, setShowForgotRouteDialog] = useState(false);
@@ -258,7 +272,7 @@ export default function TodayScreen() {
       console.log('📊 [loadStreetTimeSession] Active session:', session ? 'Found' : 'None');
       
       console.log('📊 [loadStreetTimeSession] Getting total street time for today...');
-      const totalMinutes = await offRouteService.getTotalStreetTimeToday();
+      const totalMinutes = await offRouteService.getTotalStreetTimeToday(currentRouteId);
       const preload = Math.max(0, Number(useRouteStore.getState().streetPreloadSeconds || 0) || 0);
       const totalSeconds = Math.floor(totalMinutes * 60) + preload; // include pre-route load seconds
       console.log('📊 [loadStreetTimeSession] Total:', totalMinutes, 'min =', totalSeconds, 'sec');
@@ -355,14 +369,110 @@ export default function TodayScreen() {
         lunchActive: breakState.lunchActive || false,
         breakActive: breakState.breakActive || false,
         todaysBreaks: breakState.todaysBreaks || [],
-        allBreaksDone: !breakState.lunchActive && !breakState.breakActive && (breakState.todaysBreaks || []).length > 0,
+        // Timestamped breaks/lunch, so live waypoint pace never counts
+        // a break as slow pace.
+        breakEvents: breakState.breakEvents || [],
         loadTruckTime: breakState.loadTruckTime || 0,  // FIXED: Pass actual measured load truck time (in seconds)
+        // Actual 722 once captured at route start, so clock-out can
+        // move by the office deviation (actual - formula) only.
+        actualOfficeMinutes: todayInputs.actualOfficeTime || 0,
       };
+
+      // Weather (TEST BUILD): a throttled background pass keeps this
+      // route's history weather-tagged; the prediction context (stored
+      // history weather + today's forecast for the route location) is
+      // fetched once per route per day and reused across input changes.
+      // Any failure degrades to no weather — the prediction still runs.
+      let weatherCtx = null;
+      if (currentRouteId) {
+        const cached = weatherCtxRef.current;
+        if (cached && cached.routeId === currentRouteId && cached.date === today) {
+          weatherCtx = cached.ctx;
+        } else {
+          // If today's backfill is due, give it a few seconds before
+          // reading weather — reading first meant the newly tagged days
+          // only showed up tomorrow. On timeout it keeps running in the
+          // background and the prediction goes ahead with what is stored.
+          const backfill = maybeAutoBackfillWeather(currentRouteId);
+          if (backfill) {
+            await Promise.race([
+              backfill,
+              new Promise((resolve) => setTimeout(resolve, 10000)),
+            ]);
+          }
+          weatherCtx = await getWeatherContextForPrediction(currentRouteId);
+          weatherCtxRef.current = { routeId: currentRouteId, date: today, ctx: weatherCtx };
+        }
+      }
+
+      // History-based expected load for today's package count (the
+      // December load pool rule lives in smart-load-monitor, reached
+      // through breakStore.getExpectedLoadTimeInfo). The prediction
+      // uses it for the projected depart time until an actual load is
+      // recorded. Only a value backed by real loading history is
+      // passed (info.pool is set); the store's no-history fallback is
+      // not used here — predictionService keeps its own formula for
+      // that case. Fetched even when the actual load is recorded
+      // (Dec 17, 2026): clock-out needs the estimate to move by the
+      // deviation (actual - typical), and the pool residuals feed
+      // the safe depart margin.
+      const packageCount = (todayMail.parcels || 0) + (todayMail.sprs || 0);
+      if (packageCount > 0) {
+        try {
+          if (!loadHistoryRequestedRef.current) {
+            const userId = useAuthStore.getState().user?.id;
+            if (userId) {
+              loadHistoryRequestedRef.current = true;
+              await breakState.loadSmartLoadHistory(userId);
+            }
+          }
+          const loadInfo = await breakState.getExpectedLoadTimeInfo(packageCount);
+          if (loadInfo && loadInfo.pool && loadInfo.seconds > 0) {
+            breakStatus.estimatedLoadMinutes = Math.round(loadInfo.seconds / 60);
+            breakStatus.estimatedLoadPool = loadInfo.pool;
+            breakStatus.loadResiduals = loadInfo.residuals || [];
+          }
+        } catch (e) {
+          console.warn('[TodayScreen] Expected-load estimate unavailable:', e);
+        }
+      }
 
       try {
         const pauseMinutes = Math.round((waypointPausedSeconds || 0) / 60);
-        const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus);
+        const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus, weatherCtx);
         setPrediction(pred);
+
+        // Morning-number snapshot (Dana, Dec 17 2026). The live
+        // prediction recomputes all day, so what completion used to
+        // save was the last live estimate, never the number given
+        // in the morning. Keep updating this snapshot only while
+        // the route has not started and no waypoint is marked;
+        // the first mark freezes it. It rides dailyLog, which
+        // already autosaves to route_history, so no new column.
+        try {
+          const state = useRouteStore.getState();
+          const anyMarked = (state.waypoints || []).some((w) => w.status === 'completed' && w.delivery_time);
+          if (pred?.clockOutTime instanceof Date && !state.routeStarted && !anyMarked) {
+            const hhmm = (d) => d.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' });
+            const snap = {
+              clockOut: hhmm(pred.clockOutTime),
+              pointClockOut: pred.pointClockOutTime instanceof Date ? hhmm(pred.pointClockOutTime) : null,
+              depart: pred.projectedDepartTime instanceof Date ? hhmm(pred.projectedDepartTime) : null,
+              officeMinutes: Math.round(pred.officeTime || 0) || null,
+              streetMinutes: Math.round(pred.streetTime || 0) || null,
+              estimatedLoadMinutes: pred.estimatedLoadMinutes || null,
+              pmOfficeMinutes: pred.pmOfficeTime || null,
+              date: today,
+              capturedAt: new Date().toISOString(),
+            };
+            const existing = state.todayInputs?.dailyLog?.morningPrediction;
+            const same = existing && ['clockOut', 'pointClockOut', 'depart', 'officeMinutes', 'streetMinutes', 'estimatedLoadMinutes', 'pmOfficeMinutes', 'date']
+              .every((k) => existing[k] === snap[k]);
+            if (!same) {
+              updateTodayInputs({ dailyLog: { ...(state.todayInputs?.dailyLog || {}), morningPrediction: snap } });
+            }
+          }
+        } catch (e) { console.warn('[TodayScreen] Morning snapshot skipped:', e?.message || e); }
       } catch (error) {
         console.error('[TodayScreen] Error calculating prediction:', error);
         setPrediction(null);
@@ -715,7 +825,7 @@ export default function TodayScreen() {
       const activeOffRoute = await offRouteService.getActiveOffRouteSession();
       if (activeOffRoute) {
         console.log('⚠️ Found active off-route session during route completion - ending it automatically...');
-        await offRouteService.endOffRouteActivity(offRouteSession?.id || null);
+        await offRouteService.endOffRouteActivity({ resumeStreet: false }); // completing: never invent a 721 tail
         console.log('✓ Off-route timer auto-ended');
       
       // Reload sessions to update UI
@@ -738,6 +848,25 @@ export default function TodayScreen() {
         setStreetTimeSession(null);
         setStreetTime(0);
         setAccumulatedStreetSeconds(0);
+      } else if (completedStreetTimeMinutes > 0) {
+        // 721 was stopped earlier this visit (e.g. starting 744).
+        actualStreetMinutes = completedStreetTimeMinutes;
+      } else {
+        // 721 already ended and the in-memory total is gone: it lives
+        // only in this screen's state, so switching tabs, reloading,
+        // or the phone closing the app between stopping 721 (744 /
+        // off-route) and End Tour used to open the dialog at 0:00
+        // (Dana, Dec 19 2026). The ended segments are still in
+        // operation_codes, so read the total back, plus the load-truck
+        // preload exactly as loadStreetTimeSession counts it.
+        // No 721 today at all still reads 0 and asks for manual entry.
+        const dbMinutes = await offRouteService.getTotalStreetTimeToday(currentRouteId);
+        if (dbMinutes > 0) {
+          const preload = Math.max(0, Number(useRouteStore.getState().streetPreloadSeconds || 0) || 0);
+          actualStreetMinutes = Math.round(dbMinutes + preload / 60);
+          setCompletedStreetTimeMinutes(actualStreetMinutes);
+          console.log(`\u2713 Street time recovered from ended 721 segments: ${actualStreetMinutes} minutes`);
+        }
       }
       
       const predictedStreetMinutes = Math.round(prediction?.streetTime || 0);
@@ -1071,6 +1200,11 @@ export default function TodayScreen() {
 
       addHistoryEntry(savedHistory);
 
+      // Recorded 732/736 for today + scoreboard history (read-only).
+      // Accuracy takes it out; street_time already excludes it.
+      const offRouteMap = offRouteByDate(await offRouteService.fetchOffRouteRows(currentRouteId));
+      const todayOffRoute = offRouteMap[historyData.date] || { minutes: 0, intervals: [] };
+
       const reportData = {
         date: historyData.date,
         routeNumber: currentRoute?.routeNumber || 'Unknown',
@@ -1098,11 +1232,30 @@ export default function TodayScreen() {
         pmOfficeTime: historyData.pmOfficeTime || 0,
         overtime: historyData.overtime || 0,
         penaltyOvertime: 0,
-        workOffRouteTime: 0,
+        workOffRouteTime: todayOffRoute.minutes,
         auxiliaryAssistance: historyData.auxiliaryAssistance || false,
         mailNotDelivered: historyData.mailNotDelivered || false,
         notes: historyData.notes || null,
         weekTotal: 0,
+        // End of Day insight cards (Dec 17 2026), each removable
+        // on its own. Morning pieces prefer the frozen snapshot;
+        // the live prediction at completion is the fallback.
+        insights: {
+          routeId: currentRouteId,
+          history: history || [],
+          offRouteByDate: offRouteMap,
+          offRouteMinutes: todayOffRoute.minutes,
+          offRouteIntervals: todayOffRoute.intervals,
+          morningPrediction: todayInputs.dailyLog?.morningPrediction?.date === historyData.date
+            ? todayInputs.dailyLog.morningPrediction : null,
+          actualLoadMinutes: prediction?.loadTruckTimeSource === 'actual' ? prediction.loadTruckTime : null,
+          estimatedLoadMinutes: todayInputs.dailyLog?.morningPrediction?.estimatedLoadMinutes || prediction?.estimatedLoadMinutes || null,
+          predictedPmOfficeMinutes: todayInputs.dailyLog?.morningPrediction?.pmOfficeMinutes || prediction?.pmOfficeTime || null,
+          breakEvents: useBreakStore.getState().breakEvents || [],
+          todayMarks: (waypoints || [])
+            .filter((w) => w.status === 'completed' && w.delivery_time)
+            .map((w) => ({ name: w.address, sequence: Number(w.sequence_number), timeMs: new Date(w.delivery_time).getTime() })),
+        },
       };
 
       setEodReportData(reportData);
@@ -1266,6 +1419,55 @@ export default function TodayScreen() {
     return `${fmt(early)}–${fmt(late)}`;
   }, [clockOutSanity?.time, confidenceMinutes]);
 
+  // Safe morning number (TEST BUILD, Dec 16, 2026): the big projected
+  // return above is the safe headline (point estimate + the model's
+  // P80 residual — a time Dana beats on ~4 of 5 similar days). The
+  // model's honest middle estimate stays visible here, smaller.
+  const pointEstimateText = useMemo(() => {
+    if (!prediction?.pointClockOutTime || prediction?.waypointEnhanced) return null;
+    const safe = prediction?.prediction?.safeEstimate;
+    if (!safe?.applied || !safe.biasMinutes) return null;
+    const point = prediction.pointClockOutTime instanceof Date
+      ? prediction.pointClockOutTime
+      : new Date(prediction.pointClockOutTime);
+    if (isNaN(point.getTime())) return null;
+    if (clockOutSanity?.time && Math.abs(point.getTime() - clockOutSanity.time.getTime()) < 60000) return null;
+    const fmt = (d) => d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    return safe.biasMinutes > 0
+      ? `Model's middle estimate: ${fmt(point)} — the time above adds a ${safe.biasMinutes} min safety margin.`
+      : `Model's middle estimate: ${fmt(point)} — this route usually finishes under its estimate, so the safe time above sits ${Math.abs(safe.biasMinutes)} min under it.`;
+  }, [prediction, clockOutSanity?.time]);
+
+  // Projected depart headline (Dana, Dec 17, 2026): the big morning
+  // time is when he actually pulls out — office done plus load, safe
+  // (late-biased) number first. Office-done and the middle estimate
+  // stay visible underneath, clearly labeled, never the headline.
+  const departDisplay = useMemo(() => {
+    if (!prediction?.safeDepartTime && !prediction?.projectedDepartTime) return null;
+    const fmt = (d) => new Date(d).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    const safe = prediction.safeDepart || {};
+    const loadMin = Math.round(prediction.loadTruckTime || 0);
+    const loadText = prediction.loadTruckTimeSource === 'actual'
+      ? `load ${loadMin} min (recorded)`
+      : `load about ${loadMin} min (${prediction.estimatedLoadPool === 'December' ? 'your December loads' : prediction.estimatedLoadPool ? 'your load history' : 'rough estimate, no load history yet'})`;
+    const dev = prediction.morningDeviations || {};
+    const devParts = [];
+    if (dev.loadDeviationMinutes) devParts.push(`load ran ${Math.abs(dev.loadDeviationMinutes)} min ${dev.loadDeviationMinutes > 0 ? 'over' : 'under'} typical`);
+    if (dev.officeDeviationMinutes) devParts.push(`office ran ${Math.abs(dev.officeDeviationMinutes)} min ${dev.officeDeviationMinutes > 0 ? 'over' : 'under'} the estimate`);
+    return {
+      headline: fmt(prediction.safeDepartTime || prediction.projectedDepartTime),
+      split: prediction.leaveOfficeTime
+        ? `Office done about ${fmt(prediction.leaveOfficeTime)} + ${loadText}.`
+        : `${loadText}.`,
+      middle: safe.applied && safe.marginMinutes > 0 && prediction.pointDepartTime
+        ? `Middle estimate ${fmt(prediction.pointDepartTime)} — the time above adds a ${safe.marginMinutes} min safety margin, so you beat it on about 4 of 5 mornings like this.`
+        : null,
+      deviation: !prediction.waypointEnhanced && devParts.length
+        ? `Return time includes it: ${devParts.join('; ')}.`
+        : null,
+    };
+  }, [prediction]);
+
   return (
     <div className="px-4 pt-6 pb-24 max-w-4xl mx-auto space-y-5">
       {volumesSaveError ? (
@@ -1347,6 +1549,29 @@ export default function TodayScreen() {
         )}
       </div>
 
+      {/* December numbers + private note (Dana, Dec 18, 2026). The line
+          reads the poolInfo the prediction actually used — same selector
+          as the model, never a recount — and says STREET time, because
+          office is a volume formula and load has its own December pool. */}
+      <div className="flex items-center justify-between gap-3 -mt-2">
+        <p className="text-xs text-gray-600">
+          {decemberNumbersLine(prediction?.prediction?.poolInfo, today, prediction?.prediction?.method) || ''}
+        </p>
+        <button
+          onClick={() => setShowDayNote(true)}
+          className="flex-shrink-0 text-xs font-medium text-gray-600 border border-gray-300 rounded-full px-3 py-1.5 bg-white hover:bg-gray-50"
+        >
+          + Add Note
+        </button>
+      </div>
+      <DayNoteModal
+        isOpen={showDayNote}
+        onClose={() => setShowDayNote(false)}
+        date={today}
+        routeId={currentRouteId}
+        routeLabel={routes?.[currentRouteId]?.routeNumber || null}
+      />
+
       {prediction?.clockOutTime && !routeStarted && (
         <Card className="border-2 border-blue-600 shadow-md">
           <div className="flex items-start justify-between gap-3 mb-2">
@@ -1403,6 +1628,17 @@ export default function TodayScreen() {
             )}
           </div>
 
+          {departDisplay && (
+            <div className="bg-gray-50 rounded-lg p-4 mb-3 border border-gray-200">
+              <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Projected depart — out the door, load included</p>
+              <p className="text-4xl font-extrabold text-gray-900 tracking-tight tabular-nums mt-1">{departDisplay.headline}</p>
+              <p className="text-xs text-gray-700 mt-1">{departDisplay.split}</p>
+              {departDisplay.middle && (
+                <p className="text-xs text-gray-500 mt-1">{departDisplay.middle}</p>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
               <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Projected return</p>
@@ -1412,6 +1648,15 @@ export default function TodayScreen() {
               {rangeText && (
                 <p className="text-xs text-gray-700 mt-1">Range: {rangeText} (±{confidenceMinutes}m)</p>
               )}
+              {pointEstimateText && (
+                <p className="text-xs text-gray-500 mt-1">{pointEstimateText}</p>
+              )}
+              {departDisplay?.deviation && (
+                <p className="text-xs text-gray-700 mt-1">{departDisplay.deviation}</p>
+              )}
+              {prediction.waypointEnhanced && (prediction.waypointInfo?.lines || []).map((line, i) => (
+                <p key={i} className="text-xs text-gray-700 mt-1">{line}</p>
+              ))}
               <p className="text-xs text-gray-500 mt-1">Updates as you complete waypoints.</p>
             </div>
 
@@ -1424,6 +1669,7 @@ export default function TodayScreen() {
               </ul>
             </div>
           </div>
+
 
           <p className="text-[11px] text-gray-500 mt-3">
             Built by carriers for carriers. Personal planning tool—follow local instructions.
@@ -1716,7 +1962,7 @@ export default function TodayScreen() {
       )}
 
       {showBannerNudge && prediction && prediction.clockOutTime && (
-        <Card className="bg-yellow-50 border-2 border-yellow-400 shadow-sm">
+        <Card>
           <div className="flex items-center gap-3 mb-3">
             <span className="text-3xl">⚠️</span>
             <div className="flex-1">
@@ -1952,15 +2198,16 @@ export default function TodayScreen() {
                 <p className="text-sm font-semibold text-gray-700 mb-2">Leave Office</p>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <p className="text-xs text-gray-500">Predicted 722 Done</p>
+                    <p className="text-xs text-gray-500">Projected Depart (load included)</p>
                     <p className="text-lg font-bold text-blue-700">
-                      {prediction?.leaveOfficeTime
-                        ? new Date(prediction.leaveOfficeTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+                      {prediction?.projectedDepartTime
+                        ? new Date(prediction.projectedDepartTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
                         : '—'}
                     </p>
-                    {prediction?.leaveOfficeTime && (preRouteLoadingMinutes || 0) > 0 && (
+                    {prediction?.leaveOfficeTime && (
                       <p className="text-xs text-gray-500 mt-1">
-                        Projected depart (with Load): {addMinutes(new Date(prediction.leaveOfficeTime), preRouteLoadingMinutes).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                        Office done about {new Date(prediction.leaveOfficeTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                        {prediction?.loadTruckTime ? ` + load ${Math.round(prediction.loadTruckTime)} min${prediction.loadTruckTimeSource === 'actual' ? ' (recorded)' : ' (est.)'}` : ''}
                       </p>
                     )}
                   </div>
@@ -1987,7 +2234,9 @@ export default function TodayScreen() {
                       {prediction?.leaveOfficeTime
                         ? (() => {
                             const base = new Date(prediction.leaveOfficeTime);
-                            const projected = (preRouteLoadingMinutes || 0) > 0 ? addMinutes(base, preRouteLoadingMinutes) : base;
+                            const projected = (preRouteLoadingMinutes || 0) > 0
+                              ? addMinutes(base, preRouteLoadingMinutes)
+                              : (prediction.pointDepartTime ? new Date(prediction.pointDepartTime) : base); // variance vs the middle estimate, not the safe margin
                             return `${Math.round((new Date(streetTimeSession.start_time) - projected) / 60000)} min`;
                           })()
                         : '—'}
@@ -2149,7 +2398,7 @@ export default function TodayScreen() {
       </Card>
 
       {showPmOfficePrompt && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
           <div className="bg-white rounded-lg max-w-lg w-full overflow-hidden">
             <div className="p-6">
               <h2 className="text-xl font-bold text-gray-900 mb-2">PM Office (744) missing</h2>
@@ -2197,22 +2446,22 @@ export default function TodayScreen() {
       )}
 
       {showAssistancePrompt && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
           <div className="bg-white rounded-lg max-w-lg w-full overflow-hidden">
             <div className="p-6">
               <h2 className="text-xl font-bold text-gray-900 mb-2">Assistance detected</h2>
               <p className="text-sm text-gray-600 mb-4">
-                It looks like you had relay assistance activity today. If you got help or gave away part of your route, record it so your averages stay accurate.
+                You recorded work off route today. That time is already kept out of this route's street time and out of the app's accuracy. Only enter minutes here if somebody ALSO delivered part of your route for you.
               </p>
 
               <Input
-                label="Minutes helped / given away"
+                label="Minutes of your street work someone else delivered"
                 type="number"
                 value={assistanceMinutesInput}
                 onChange={(e) => setAssistanceMinutesInput(e.target.value)}
                 placeholder="0"
                 min="0"
-                helperText="Enter minutes if you got help or gave away time; leave 0 if not"
+                helperText="All helpers combined, street work only. Leave 0 if you got no help."
               />
 
               <div className="flex gap-3 pt-4">

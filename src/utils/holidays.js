@@ -1,4 +1,4 @@
-import { parseLocalDate, getLocalDateString } from './time';
+import { parseLocalDate, getLocalDateString } from './time.js';
 
 function formatYMD(date) {
   const y = date.getFullYear();

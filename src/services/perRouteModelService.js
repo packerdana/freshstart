@@ -1,4 +1,5 @@
-import { getDayType, isDecemberDate } from '../utils/holidays';
+import { getDayType, isDecemberDate } from '../utils/holidays.js';
+import { helpAdjustedStreetMinutes, isAssistanceDay } from '../utils/assistance.js';
 
 /**
  * perRouteModelService — TEST BUILD (branch: per-route-model-test)
@@ -12,10 +13,15 @@ import { getDayType, isDecemberDate } from '../utils/holidays';
  *
  * How it works:
  *  1. Clean the route's history the same way the Dec 12, 2026 analysis did:
- *     drop days flagged exclude_from_averages, drop days with
- *     assistance_minutes > 0 (help days poison every average — each minute
- *     of help removes ~1.1 minutes of recorded street time), and drop
- *     broken rows (street time under the app's 120-minute validity floor).
+ *     drop days flagged exclude_from_averages and broken rows (street
+ *     time under the app's 120-minute validity floor). Help days are
+ *     INCLUDED help-adjusted (Dana, Dec 17, 2026: the route demanded
+ *     the work whoever delivered it; dropping help days cut off the
+ *     heaviest days). Assistance minutes go back at a fixed pooled
+ *     1.15x — each logged minute removed ~1.16 recorded minutes, and
+ *     1:1 tested worse than dropping. Checked-but-blank help and
+ *     adjusted days outside a wide sanity band stay out.
+ *     See utils/assistance.js.
  *  2. Fit an ordinary-least-squares model on the clean days:
  *       street ~ day type (normal / Monday / Saturday / day-after-holiday)
  *              + DPS + (parcels + SPRs combined) + boxholder
@@ -74,6 +80,37 @@ export const ROUTE_SHRINKAGE_K = 30;
 // the caller falls back to the existing similar-day prediction.
 export const MIN_DAYS_FOR_MODEL = 15;
 
+// Safe morning number (Dana, Dec 16, 2026): the headline estimate given to
+// supervisors is biased late on purpose — point prediction + the 80th
+// percentile of the model's in-sample residuals (actual − predicted) on
+// the pool days, so it is a time the carrier beats on roughly 4 of 5
+// similar days. Below MIN_DAYS_FOR_SAFE_BIAS pool days a percentile is
+// meaningless, so the headline falls back to the plain point estimate.
+export const SAFE_BIAS_PERCENTILE = 0.8;
+export const MIN_DAYS_FOR_SAFE_BIAS = 8;
+
+// Weather factor (Dec 16, 2026; fixed Dec 17, 2026): minimum usable
+// weather-tagged days across ALL of this route's clean history before the
+// weather adjustment is fitted. It is deliberately NOT a pool minimum:
+// the December pool is December-only, so a 20-day pool minimum kept
+// weather switched off for almost all of December — the month it matters
+// most. The target pool still needs a few tagged days of its own (below)
+// so today's weather can be compared with that pool's normal weather.
+export const MIN_WEATHER_DAYS = 20;
+export const MIN_WEATHER_REFERENCE_DAYS = 4;
+
+// Guardrails, not fitted weights: the slopes come from this route's own
+// days, but a thin or noisy history must not be able to say snow speeds
+// the route up, or swing the supervisor number by hours. Snow is the
+// two-day total (yesterday + the day itself, see effectiveWeather), so
+// its per-inch cap is lower than a one-day snowfall cap would be.
+export const WEATHER_SLOPE_LIMITS = {
+  snowfallPerIn: [0, 30], // minutes per inch of two-day snow
+  precipPerIn: [0, 60], // minutes per inch of precipitation that day
+  tempMinPer10F: [-20, 20], // minutes per 10°F of overnight low
+};
+export const WEATHER_ADJUSTMENT_LIMITS = [-45, 90]; // minutes, total
+
 // Street-time validity floor — matches filterValidHistory() in
 // predictionService.js and the broken-row rule from the Dec 12 analysis
 // (a "day" logged with street time under 120 minutes is a partial/broken
@@ -101,38 +138,181 @@ function num(v) {
   return Number.isFinite(n) ? n : 0;
 }
 
+function numOrNull(v) {
+  if (v == null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Normalize a day's weather, wherever it was attached: a `weather` object
+ * ({ snowfallIn, precipIn, tempMinF, tempMaxF, windMaxMph }) or flat
+ * weather_* fields. Returns null when the day is not weather-tagged.
+ * Values are never invented — a field the source did not report stays
+ * null, and a day with no usable values is untagged.
+ */
+function normalizeWeather(day) {
+  const w = day.weather || {};
+  const out = {
+    snowfallIn: numOrNull(w.snowfallIn ?? day.weatherSnowfallIn ?? day.weather_snowfall_in),
+    precipIn: numOrNull(w.precipIn ?? day.weatherPrecipIn ?? day.weather_precip_in),
+    tempMinF: numOrNull(w.tempMinF ?? day.weatherTempMinF ?? day.weather_temp_min_f),
+    tempMaxF: numOrNull(w.tempMaxF ?? day.weatherTempMaxF ?? day.weather_temp_max_f),
+    windMaxMph: numOrNull(w.windMaxMph ?? day.weatherWindMaxMph ?? day.weather_wind_max_mph),
+  };
+  if (
+    out.snowfallIn == null && out.precipIn == null &&
+    out.tempMinF == null && out.tempMaxF == null && out.windMaxMph == null
+  ) {
+    return null;
+  }
+  return out;
+}
+
+function shiftDateStr(dateStr, days) {
+  const [y, m, d] = String(dateStr).split('-').map(Number);
+  const dt = new Date(y, m - 1, d + days);
+  const yy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+function clamp(value, [lo, hi]) {
+  return Math.min(hi, Math.max(lo, value));
+}
+
+/**
+ * The weather a carrier actually drives in (Dana, Dec 17, 2026: it snowed
+ * overnight, the roads were slippery, and a today-only forecast saw none
+ * of it). Effective snow is yesterday's snowfall + the day's own snowfall.
+ * Daily Open-Meteo totals cannot split "overnight" from yesterday daytime,
+ * so the honest label everywhere is "yesterday + today", not a measured
+ * overnight amount. Precipitation and temperature stay day-of: rain from
+ * yesterday is mostly gone, snow on the road is not.
+ *
+ * The SAME construction is used for history days and for today, so the
+ * learned snow effect matches how it is applied. A day whose own or prior
+ * day's snowfall is unknown returns null (not usable for weather) rather
+ * than quietly treating missing snow as zero.
+ */
+export function effectiveWeather(dayWeather, priorDayWeather) {
+  if (!dayWeather || dayWeather.snowfallIn == null) return null;
+  if (!priorDayWeather || priorDayWeather.snowfallIn == null) return null;
+  return {
+    ...dayWeather,
+    snowfallIn: priorDayWeather.snowfallIn + dayWeather.snowfallIn,
+    snowfallTodayIn: dayWeather.snowfallIn,
+    snowfallYesterdayIn: priorDayWeather.snowfallIn,
+  };
+}
+
 /**
  * Clean a route's history for model fitting — the Dec 12, 2026 analysis
  * rules. Returns normalized day objects.
  */
-export function cleanHistoryForModel(history) {
-  return (history || [])
-    .filter((day) => {
-      if (!day || !day.date) return false;
-      if (day.excludeFromAverages || day.exclude_from_averages) return false;
-      // Help days out: assistance records a shorter street time for the
-      // carrier, not a faster route.
-      if (num(day.assistanceMinutes ?? day.assistance_minutes) > 0) return false;
-      const st = getStreetTime(day);
-      if (!(st >= MIN_VALID_STREET_MINUTES)) return false;
-      return true;
-    })
-    .map((day) => {
+export function cleanHistoryForModel(history, opts = {}) {
+  // includeAssistance: false is for waypoint segments only — stops were
+  // skipped on a help day, so its segment times are not the route's.
+  const list = (history || []).filter((day) => day && day.date);
+  const adjusted = helpAdjustedStreetMinutes(list, {
+    includeAssistance: opts.includeAssistance !== false,
+    // Non-help days keep the model's usual street reading; help days
+    // start from RAW street inside the util's default getter, so an old
+    // normalized value can never get help added twice. Passing no
+    // getter here would lose streetTimeNormalized-only normal days, so
+    // choose per day.
+    getRawStreet: (day) => (isAssistanceDay(day)
+      ? (num(day.streetTime ?? day.street_time) || getStreetTime(day))
+      : getStreetTime(day)),
+  });
+  return list
+    .map((day, i) => ({ day, street: adjusted[i] }))
+    .filter(({ street }) => street != null && street >= MIN_VALID_STREET_MINUTES)
+    .map(({ day, street }) => {
       const parcels = num(day.parcels);
       const sprs = num(day.sprs ?? day.spurs);
       return {
         date: day.date,
         dayType: day.dayType || getDayType(day.date),
         isDecember: isDecemberDate(day.date),
-        streetTime: getStreetTime(day),
+        streetTime: street,
+        helpAdjusted: isAssistanceDay(day),
         dps: num(day.dps),
         parcels,
         sprs,
         pieces: parcels + sprs,
         hasBoxholder: !!day.hasBoxholder,
+        weather: normalizeWeather(day),
       };
     })
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+
+/**
+ * The December pool, selected in ONE place (Dana, Dec 18, 2026: the Today
+ * screen has to tell the carrier which numbers the estimate is using, and
+ * that line must never be a recount that can drift from the model).
+ *
+ * The per-route model and the thin-route similar-day fallback both call
+ * this on their own cleaned days, and the UI reads the poolInfo the
+ * prediction actually used.
+ *
+ * Rule (Dana, Dec 13, 2026): December street times are used only once
+ * this route has MIN_DECEMBER_DAYS of its own December days, and then ALL
+ * of its December days are used, no blending and no other route's days.
+ * Before that minimum a December target falls back to previous months.
+ * A rest-of-year target always uses non-December days.
+ */
+export function selectDecemberPool(days, targetDateStr) {
+  const list = days || [];
+  const isDec = (d) => (d.isDecember != null ? !!d.isDecember : isDecemberDate(d.date));
+  const decemberDays = list.filter(isDec);
+  const previousMonthsDays = list.filter((d) => !isDec(d));
+  const targetIsDecember = isDecemberDate(targetDateStr);
+  const usingDecember = targetIsDecember && decemberDays.length >= MIN_DECEMBER_DAYS;
+  const daysUsed = usingDecember ? decemberDays : previousMonthsDays;
+  return {
+    decemberDays,
+    previousMonthsDays,
+    daysUsed,
+    targetIsDecember,
+    usingDecember,
+    poolInfo: {
+      poolName: usingDecember ? 'December' : 'previous-months',
+      decemberDays: decemberDays.length,
+      minDecemberDays: MIN_DECEMBER_DAYS,
+      daysUsed: daysUsed.length,
+      usingDecember,
+      decemberFallback: targetIsDecember && !usingDecember,
+    },
+  };
+}
+
+/**
+ * The quiet December line for Today (Dana, Dec 18, 2026). December only,
+ * and scoped to STREET time on purpose: office time is a volume formula
+ * with a depart correction that has no December pool, and load has its
+ * own December pool of loading entries. Saying "using your December days
+ * only" about the whole number would not be true.
+ *
+ * Weather note: in the per-route model the street base is December-only
+ * once the minimum is met, while the weather effect is learned from
+ * residuals of both pools, each day judged against its own pool. The line
+ * says what the street days are, which is the part Dana asked about.
+ */
+export function decemberNumbersLine(poolInfo, targetDateStr, method = null) {
+  if (!poolInfo || !isDecemberDate(targetDateStr)) return null;
+  const n = Number(poolInfo.decemberDays) || 0;
+  const min = Number(poolInfo.minDecemberDays) || MIN_DECEMBER_DAYS;
+  if (['evaluation', 'manual', 'estimate'].includes(method)) {
+    return `December numbers: ${n} of ${min} December days on this route — the street estimate is not using history yet.`;
+  }
+  if (poolInfo.usingDecember) {
+    return `December numbers: street time is using your December days only (${n} day${n === 1 ? '' : 's'}).`;
+  }
+  return `December numbers: street time is using normal days until you have ${min} December days (${n} of ${min}).`;
 }
 
 // ── Small OLS solver (normal equations + Gaussian elimination) ─────────────
@@ -410,21 +590,195 @@ export function getRouteImpactSummary(history) {
   };
 }
 
+// ── Safe-number residuals + weather adjustment ─────────────────────────────
+
+function percentileNearestRank(values, p) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1));
+  return sorted[idx];
+}
+
+function mailOfDay(day) {
+  return {
+    dps: day.dps,
+    parcels: day.parcels,
+    sprs: day.sprs,
+    hasBoxholder: day.hasBoxholder,
+  };
+}
+
+/**
+ * In-sample residuals of a fit across its own pool days:
+ * actual street minutes − the model's prediction for that day.
+ */
+function computeResiduals(fit, days) {
+  return days.map((day) => {
+    const predicted = predictFromFit(fit, mailOfDay(day), day.dayType).streetTime;
+    return { day, residual: day.streetTime - predicted };
+  });
+}
+
+/**
+ * Weather adjustment, fitted as a second stage on base-model residuals:
+ * how much longer (or shorter) than the mail model a day ran, explained
+ * by that day's weather.
+ *
+ * Learned from ALL clean history, without letting December peak season
+ * masquerade as a snow effect (Dec 17, 2026 fix):
+ *  - Each day's residual comes from its OWN pool's base fit (December
+ *    days vs the December fit, other days vs the previous-months fit),
+ *    so December's heavier mail and longer days are already accounted
+ *    for before weather sees anything. December days only join once the
+ *    route has the December minimum, for the same reason.
+ *  - Weather is centered within each pool (a December day is compared
+ *    with normal December weather, a July day with normal non-December
+ *    weather). The combined fit therefore learns the within-pool effect
+ *    of a snowier-than-normal day, not "December is slow and snowy".
+ *  - Today is then compared with the TARGET pool's normal weather, so
+ *    an ordinary snowy December day does not get charged twice: once in
+ *    the December average the base prediction starts from, and again as
+ *    a weather add-on.
+ *
+ * `groupedResiduals` is [{ day, residual, poolKey }]. Returns
+ * { fit, reason, taggedDays, poolTaggedDays }; fit is null with a plain
+ * reason key when weather cannot be used yet.
+ */
+function fitWeatherAdjustment(groupedResiduals, targetPoolKey) {
+  const tagged = groupedResiduals.filter((r) => r.day.weather);
+  const poolTagged = tagged.filter((r) => r.poolKey === targetPoolKey);
+  const base = { taggedDays: tagged.length, poolTaggedDays: poolTagged.length };
+  if (tagged.length < MIN_WEATHER_DAYS) {
+    return { fit: null, reason: 'not-enough-history', ...base };
+  }
+  if (poolTagged.length < MIN_WEATHER_REFERENCE_DAYS) {
+    return { fit: null, reason: 'not-enough-pool', ...base };
+  }
+
+  const meansOf = (rows) => ({
+    snowfallIn: mean(rows.map((r) => r.day.weather.snowfallIn ?? 0)),
+    precipIn: mean(rows.map((r) => r.day.weather.precipIn ?? 0)),
+    tempMinF: mean(rows.map((r) => r.day.weather.tempMinF ?? 0)),
+  });
+  const meansByPool = {};
+  for (const r of tagged) {
+    if (!meansByPool[r.poolKey]) {
+      meansByPool[r.poolKey] = meansOf(tagged.filter((x) => x.poolKey === r.poolKey));
+    }
+  }
+
+  const rows = tagged.map((r) => {
+    const means = meansByPool[r.poolKey];
+    return {
+      streetTime: r.residual,
+      _snow: (r.day.weather.snowfallIn ?? 0) - means.snowfallIn,
+      _precip: (r.day.weather.precipIn ?? 0) - means.precipIn,
+      _cold: ((r.day.weather.tempMinF ?? 0) - means.tempMinF) / 10,
+    };
+  });
+
+  const hasVariance = (f) => {
+    const first = f(rows[0]);
+    return rows.some((r) => f(r) !== first);
+  };
+  const terms = [
+    { key: 'snowfallPerIn', f: (r) => r._snow },
+    { key: 'precipPerIn', f: (r) => r._precip },
+    { key: 'tempMinPer10F', f: (r) => r._cold },
+  ].filter((t) => hasVariance(t.f));
+  if (!terms.length) return { fit: null, reason: 'no-fit', ...base };
+
+  // Fit the full set; if the covariates are collinear on this route's
+  // days (e.g. every snow day is also the coldest day), the system is
+  // singular — drop terms from the end and retry so the fit degrades
+  // to the covariates that can actually be separated.
+  let fittedTerms = null;
+  let coef = null;
+  for (let k = terms.length; k >= 1; k--) {
+    const attempt = terms.slice(0, k);
+    const c = ols(rows, attempt.map((t) => t.f));
+    if (c && c.every((v) => Number.isFinite(v))) {
+      fittedTerms = attempt;
+      coef = c;
+      break;
+    }
+  }
+  if (!fittedTerms) return { fit: null, reason: 'no-fit', ...base };
+
+  const slopes = { snowfallPerIn: 0, precipPerIn: 0, tempMinPer10F: 0 };
+  fittedTerms.forEach((t, i) => {
+    slopes[t.key] = clamp(coef[i], WEATHER_SLOPE_LIMITS[t.key]);
+  });
+
+  return {
+    fit: {
+      slopes,
+      // Today's weather is judged against the target pool's normal day.
+      referenceMeans: meansByPool[targetPoolKey],
+      means: meansByPool[targetPoolKey], // older callers / display
+      taggedDays: tagged.length,
+      poolTaggedDays: poolTagged.length,
+    },
+    reason: null,
+    ...base,
+  };
+}
+
+function weatherAdjustmentFor(fitWeather, todayWeather) {
+  if (!fitWeather || !todayWeather) return 0;
+  const { slopes, referenceMeans: means } = fitWeather;
+  const raw =
+    slopes.snowfallPerIn * ((todayWeather.snowfallIn ?? 0) - means.snowfallIn) +
+    slopes.precipPerIn * ((todayWeather.precipIn ?? 0) - means.precipIn) +
+    slopes.tempMinPer10F * (((todayWeather.tempMinF ?? 0) - means.tempMinF) / 10);
+  return clamp(raw, WEATHER_ADJUSTMENT_LIMITS);
+}
+
+function describeWeather(w) {
+  if (!w) return '';
+  const parts = [];
+  if (w.snowfallIn) {
+    parts.push(`yesterday + today snow ${Number(w.snowfallIn.toFixed(1))} in`);
+  }
+  if (w.precipIn) parts.push(`precip ${w.precipIn} in`);
+  if (w.tempMinF != null) parts.push(`low ${Math.round(w.tempMinF)}°F`);
+  if (w.tempMaxF != null) parts.push(`high ${Math.round(w.tempMaxF)}°F`);
+  return parts.join(', ');
+}
+
 /**
  * Per-route model prediction.
  *
  * @param {object} todayMail  Today's volumes ({ dps, parcels, sprs, hasBoxholder, ... })
  * @param {Array}  history    The selected route's history (app camelCase rows)
  * @param {string} targetDateStr  YYYY-MM-DD of the day being predicted
+ * @param {object} [weatherCtx]  Optional weather context:
+ *   { historyWeather: { 'YYYY-MM-DD': weatherDay },
+ *     todayWeather: weatherDay, yesterdayWeather: weatherDay }
+ *   historyWeather should include the calendar day before each logged
+ *   day as well as the logged days themselves (the backfill stores both),
+ *   because effective snow is yesterday + the day itself. todayWeather
+ *   is today's forecast and yesterdayWeather yesterday's weather for the
+ *   route location.
  * @returns prediction object compatible with predictionService, or null when
  *          there is not enough clean history (caller falls back).
  */
-export function calculatePerRouteModelPrediction(todayMail, history, targetDateStr) {
+export function calculatePerRouteModelPrediction(todayMail, history, targetDateStr, weatherCtx = null) {
   const clean = cleanHistoryForModel(history);
   if (clean.length < MIN_DAYS_FOR_MODEL) return null;
 
+  // Effective weather for every clean day: yesterday's snow + that day's
+  // snow, from the stored weather map (which includes prior calendar
+  // days). A day without both days' snowfall is not weather-usable; it
+  // still counts in the mail model exactly as before.
+  const weatherByDate = weatherCtx?.historyWeather || {};
+  for (const day of clean) {
+    const own = weatherByDate[day.date] || day.weather;
+    const prior = weatherByDate[shiftDateStr(day.date, -1)];
+    day.weather = effectiveWeather(own, prior);
+  }
+
   const dayType = getDayType(targetDateStr);
-  const targetIsDecember = isDecemberDate(targetDateStr);
 
   // December pool rule (Dana, Dec 13, 2026): December street times are
   // used only once this route has MIN_DECEMBER_DAYS of its own December
@@ -433,32 +787,114 @@ export function calculatePerRouteModelPrediction(todayMail, history, targetDateS
   // a December target falls back to this route's previous-months
   // (non-December) days. A rest-of-year target always uses non-December
   // days only, so December days never leak into the rest of the year.
-  const decemberDays = clean.filter((d) => d.isDecember);
-  const previousMonthsDays = clean.filter((d) => !d.isDecember);
-  const usingDecember = targetIsDecember && decemberDays.length >= MIN_DECEMBER_DAYS;
-  const daysUsed = usingDecember ? decemberDays : previousMonthsDays;
+  const { decemberDays, previousMonthsDays, daysUsed, usingDecember, poolInfo } =
+    selectDecemberPool(clean, targetDateStr);
 
-  const fit = fitRouteModel(daysUsed);
+  const decemberFit =
+    decemberDays.length >= MIN_DECEMBER_DAYS ? fitRouteModel(decemberDays) : null;
+  const previousMonthsFit = previousMonthsDays.length
+    ? fitRouteModel(previousMonthsDays)
+    : null;
+  const fit = usingDecember ? decemberFit : previousMonthsFit;
   if (!fit) return null;
   const final = predictFromFit(fit, todayMail, dayType);
 
-  const poolInfo = {
-    poolName: usingDecember ? 'December' : 'previous-months',
-    decemberDays: decemberDays.length,
-    minDecemberDays: MIN_DECEMBER_DAYS,
-    daysUsed: daysUsed.length,
-    usingDecember,
-    // True when the target is in December but the route has not yet
-    // reached the December minimum, so the estimate is still based on
-    // previous months.
-    decemberFallback: targetIsDecember && !usingDecember,
+  // Pool residuals drive the safe morning number. Weather learning uses
+  // residuals from BOTH pools, each day judged by its own pool's fit —
+  // see fitWeatherAdjustment for why that keeps December peak volume
+  // from being mistaken for a snow effect.
+  const residuals = computeResiduals(fit, daysUsed);
+  const targetPoolKey = usingDecember ? 'december' : 'previous-months';
+  const weatherResiduals = [
+    ...(previousMonthsFit
+      ? computeResiduals(previousMonthsFit, previousMonthsDays).map((r) => ({
+          ...r, poolKey: 'previous-months',
+        }))
+      : []),
+    ...(decemberFit
+      ? computeResiduals(decemberFit, decemberDays).map((r) => ({
+          ...r, poolKey: 'december',
+        }))
+      : []),
+  ];
+
+  // ── Weather: always a visible line, used or not (Dana, Dec 17, 2026) ──
+  const todayEffective = effectiveWeather(
+    weatherCtx?.todayWeather,
+    weatherCtx?.yesterdayWeather || weatherCtx?.priorDayWeather
+  );
+  const weatherResult = fitWeatherAdjustment(weatherResiduals, targetPoolKey);
+  let weatherAdj = 0;
+  let weatherStatus;
+  if (!weatherCtx?.todayWeather || !todayEffective) {
+    weatherStatus = 'unavailable';
+  } else if (!weatherResult.fit) {
+    weatherStatus = weatherResult.reason;
+  } else {
+    weatherStatus = 'used';
+    weatherAdj = weatherAdjustmentFor(weatherResult.fit, todayEffective);
+  }
+
+  const poolLabel = usingDecember ? 'December' : 'previous-months';
+  const weatherLabel =
+    weatherStatus === 'used'
+      ? `Weather (${describeWeather(todayEffective) || 'no snow or rain'})`
+      : weatherStatus === 'unavailable'
+        ? 'Weather (today\'s weather unavailable)'
+        : weatherStatus === 'not-enough-pool'
+          ? `Weather (not enough weather-tagged ${poolLabel} days yet, ${weatherResult.poolTaggedDays} of ${MIN_WEATHER_REFERENCE_DAYS})`
+          : weatherStatus === 'no-fit'
+            ? 'Weather (could not learn a weather effect yet)'
+            : `Weather (not enough weather-tagged days yet, ${weatherResult.taggedDays} of ${MIN_WEATHER_DAYS})`;
+  final.lines.push({ key: 'weather', label: weatherLabel, minutes: weatherAdj });
+  final.streetTime += weatherAdj;
+
+  const weatherInfo = {
+    used: weatherStatus === 'used',
+    status: weatherStatus,
+    taggedDays: weatherResult.taggedDays,
+    minDays: MIN_WEATHER_DAYS,
+    poolDays: daysUsed.length,
+    poolTaggedDays: weatherResult.poolTaggedDays,
+    minPoolTaggedDays: MIN_WEATHER_REFERENCE_DAYS,
+    poolName: poolLabel,
+    adjustment: Math.round(weatherAdj),
+    slopes: weatherResult.fit?.slopes || null,
+    referenceMeans: weatherResult.fit?.referenceMeans || null,
+    means: weatherResult.fit?.referenceMeans || null,
+    todayWeather: todayEffective,
+    todayRawWeather: weatherCtx?.todayWeather || null,
+    yesterdayWeather: weatherCtx?.yesterdayWeather || weatherCtx?.priorDayWeather || null,
   };
+
+  // ── Safe morning number: point prediction + P80 of residuals ──
+  const pointStreetTime = final.streetTime;
+  let safeBias = 0;
+  let safeApplied = false;
+  if (daysUsed.length >= MIN_DAYS_FOR_SAFE_BIAS) {
+    safeBias = percentileNearestRank(residuals.map((r) => r.residual), SAFE_BIAS_PERCENTILE);
+    safeApplied = true;
+  }
+  const safeStreetTime = pointStreetTime + safeBias;
+
+  // poolInfo comes from selectDecemberPool above — the same object the
+  // Today December line reads, so the line cannot drift from the model.
 
   const n = clean.length;
   const confidence = n >= 60 ? 'high' : n >= 30 ? 'good' : 'medium';
 
   return {
-    streetTime: Math.round(final.streetTime),
+    streetTime: Math.round(pointStreetTime),
+    pointStreetTime: Math.round(pointStreetTime),
+    safeStreetTime: Math.round(safeStreetTime),
+    safeEstimate: {
+      applied: safeApplied,
+      biasMinutes: Math.round(safeBias),
+      percentile: Math.round(SAFE_BIAS_PERCENTILE * 100),
+      poolDays: daysUsed.length,
+      minDays: MIN_DAYS_FOR_SAFE_BIAS,
+    },
+    weatherInfo,
     dayType,
     matchesUsed: daysUsed.length,
     confidence,

@@ -192,7 +192,7 @@ export default function Reason3996Modal({ todayInputs, prediction, history, base
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[60]">
       <div className="w-full max-w-lg">
         <Card>
           <div className="flex items-start justify-between gap-3 mb-3">

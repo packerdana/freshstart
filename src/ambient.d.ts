@@ -70,3 +70,8 @@ declare module './hooks/useBreakTimer' {
   const hook: any;
   export default hook;
 }
+
+declare module './components/shared/WhatsNew' {
+  const Component: any;
+  export default Component;
+}

@@ -120,7 +120,7 @@ export default function OfficeTimeBreakdown({ prediction }) {
           <div className="bg-orange-50 border border-orange-200 rounded-lg p-3">
             <div className="flex items-center justify-between">
               <span className="text-sm text-orange-800">
-                🚛 Load Truck: <span className="font-semibold">{breakdown.parcels.count} packages</span>
+                🚛 Load Truck{prediction.loadTruckTimeSource === 'estimate' ? ' (est.)' : ''}: <span className="font-semibold">{breakdown.parcels.count} packages</span>
               </span>
               <span className="font-semibold text-orange-900">
                 {formatMinutesAsTime(prediction.loadTruckTime)}

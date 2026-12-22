@@ -1,15 +1,20 @@
 import { useState, useEffect } from 'react';
 import { format } from 'date-fns';
-import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug } from 'lucide-react';
+import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug, CloudSun } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import RouteSetupModal from '../shared/RouteSetupModal';
 import RouteEvaluationModal from '../shared/RouteEvaluationModal';
 import DeleteTestDataModal from '../shared/DeleteTestDataModal';
 import DiagnosticsModal from '../shared/DiagnosticsModal';
+import RouteWaypointSetupModal from '../shared/RouteWaypointSetupModal';
 import useAuthStore from '../../stores/authStore';
 import useRouteStore from '../../stores/routeStore';
 import { createRoute, updateRoute, deleteRoute } from '../../services/routeHistoryService';
+import { getRouteLocation, saveRouteLocation } from '../../services/weatherService';
+import { backfillWeatherForRoute } from '../../services/weatherBackfillService';
+import { currentBuildStamp } from '../../utils/buildInfo';
+import { WhatsNewModal } from '../shared/WhatsNew';
 
 export default function SettingsScreen() {
   const { user, signOut, loading } = useAuthStore();
@@ -20,6 +25,102 @@ export default function SettingsScreen() {
   const [showDeleteDataModal, setShowDeleteDataModal] = useState(false);
   const [showDiagnosticsModal, setShowDiagnosticsModal] = useState(false);
   const [editingRoute, setEditingRoute] = useState(null);
+  const [waypointRoute, setWaypointRoute] = useState(null);
+  const [stampCopied, setStampCopied] = useState(false);
+  const [showWhatsNew, setShowWhatsNew] = useState(false);
+  const stamp = currentBuildStamp();
+  const copyStamp = async () => {
+    try {
+      await navigator.clipboard.writeText(stamp);
+    } catch {
+      const el = document.createElement('textarea');
+      el.value = stamp; document.body.appendChild(el); el.select();
+      try { document.execCommand('copy'); } catch {}
+      document.body.removeChild(el);
+    }
+    setStampCopied(true);
+    setTimeout(() => setStampCopied(false), 2000);
+  };
+
+  // The Waypoints screen's first-open explanation can send a carrier
+  // straight here: it leaves the route id, we open that route's setup.
+  useEffect(() => {
+    let wanted = null;
+    try {
+      wanted = sessionStorage.getItem('rw-open-waypoint-setup');
+    } catch {}
+    if (wanted && routes[wanted]) {
+      try { sessionStorage.removeItem('rw-open-waypoint-setup'); } catch {}
+      setWaypointRoute(routes[wanted]);
+    }
+  }, [routes]);
+
+  // Route Weather (TEST BUILD): per-route location + history backfill.
+  const [weatherLocation, setWeatherLocation] = useState(null);
+  const [weatherZip, setWeatherZip] = useState('');
+  const [weatherMsg, setWeatherMsg] = useState('');
+  const [weatherBusy, setWeatherBusy] = useState(false);
+  const [backfillBusy, setBackfillBusy] = useState(false);
+  const [backfillMsg, setBackfillMsg] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!currentRouteId) {
+      setWeatherLocation(null);
+      return;
+    }
+    getRouteLocation(currentRouteId)
+      .then((loc) => {
+        if (cancelled) return;
+        setWeatherLocation(loc);
+        setWeatherZip(loc.zip || '');
+      })
+      .catch(() => {
+        if (!cancelled) setWeatherLocation(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentRouteId]);
+
+  const handleSaveWeatherLocation = async () => {
+    if (!currentRouteId) return;
+    setWeatherBusy(true);
+    setWeatherMsg('');
+    try {
+      const saved = await saveRouteLocation(currentRouteId, { zip: weatherZip });
+      setWeatherLocation({ ...saved, source: saved.savedTo === 'database' ? 'route' : 'device' });
+      setWeatherMsg(
+        saved.savedTo === 'database'
+          ? `Saved. Weather will use ${saved.label} (${saved.lat.toFixed(2)}, ${saved.lon.toFixed(2)}).`
+          : `Saved on this device only for now (database update pending). Weather will use ${saved.label} (${saved.lat.toFixed(2)}, ${saved.lon.toFixed(2)}).`
+      );
+    } catch (e) {
+      setWeatherMsg(e?.message || 'Could not save that location.');
+    } finally {
+      setWeatherBusy(false);
+    }
+  };
+
+  const handleBackfillWeather = async () => {
+    if (!currentRouteId) return;
+    setBackfillBusy(true);
+    setBackfillMsg('Backfilling from the Open-Meteo archive…');
+    try {
+      const r = await backfillWeatherForRoute(currentRouteId);
+      setBackfillMsg(
+        `Done. ${r.tagged} day(s) newly tagged, ${r.alreadyTagged} already had weather` +
+          (r.noCoverage ? `, ${r.noCoverage} day(s) had no archive coverage and were left untagged` : '') +
+          ` — out of ${r.historyDays} logged day(s).`
+      );
+    } catch (e) {
+      setBackfillMsg(
+        `Backfill failed: ${e?.message || e}. If this says the weather table is missing, the database update (migration 20261216000000) has not been applied yet.`
+      );
+    } finally {
+      setBackfillBusy(false);
+    }
+  };
 
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000);
@@ -227,6 +328,13 @@ export default function SettingsScreen() {
                       <Edit className="w-3 h-3" />
                       Edit
                     </button>
+                    <button
+                      onClick={() => setWaypointRoute(route)}
+                      className="text-xs text-blue-600 font-medium hover:text-blue-700 flex items-center gap-1"
+                    >
+                      <MapPin className="w-3 h-3" />
+                      Waypoints
+                    </button>
                     {route.id === currentRouteId && (
                       <button
                         onClick={() => setShowEvaluationModal(true)}
@@ -251,6 +359,72 @@ export default function SettingsScreen() {
             ))
           )}
         </div>
+      </Card>
+
+      <Card>
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 bg-sky-100 rounded-lg flex items-center justify-center">
+            <CloudSun className="w-5 h-5 text-sky-600" />
+          </div>
+          <div>
+            <h3 className="text-lg font-bold text-gray-900">Route Weather</h3>
+            <p className="text-xs text-gray-600">Weather for the active route's predictions (test model)</p>
+          </div>
+        </div>
+
+        {!currentRouteId ? (
+          <p className="text-sm text-gray-600">Set an active route first.</p>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-sm text-gray-700">
+              Current location:{' '}
+              <span className="font-semibold text-gray-900">
+                {weatherLocation
+                  ? `${weatherLocation.label} (${weatherLocation.lat.toFixed(2)}, ${weatherLocation.lon.toFixed(2)})`
+                  : 'Loading…'}
+              </span>
+              {weatherLocation?.source === 'default' && (
+                <span className="text-gray-500"> — default until you set your ZIP</span>
+              )}
+              {weatherLocation?.source === 'device' && (
+                <span className="text-gray-500"> — saved on this device</span>
+              )}
+            </p>
+
+            <div className="flex gap-2">
+              <input
+                type="text"
+                inputMode="numeric"
+                placeholder="Route ZIP code"
+                value={weatherZip}
+                onChange={(e) => setWeatherZip(e.target.value)}
+                className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              />
+              <Button onClick={handleSaveWeatherLocation} disabled={weatherBusy || !weatherZip}>
+                {weatherBusy ? 'Saving…' : 'Save'}
+              </Button>
+            </div>
+            {weatherMsg && <p className="text-xs text-gray-600">{weatherMsg}</p>}
+
+            <div className="pt-3 border-t border-gray-200">
+              <p className="text-sm text-gray-700 mb-2">
+                Attach past weather (snow, rain, cold) to your logged days, plus
+                the day before each one, so the prediction can learn what snow
+                already on the road does to this route. It also runs
+                automatically, about once a day, when you open the Today screen.
+              </p>
+              <Button
+                variant="secondary"
+                onClick={handleBackfillWeather}
+                disabled={backfillBusy}
+                className="w-full"
+              >
+                {backfillBusy ? 'Backfilling…' : 'Backfill weather history'}
+              </Button>
+              {backfillMsg && <p className="text-xs text-gray-600 mt-2">{backfillMsg}</p>}
+            </div>
+          </div>
+        )}
       </Card>
 
       <Card>
@@ -368,25 +542,37 @@ export default function SettingsScreen() {
           </div>
         </div>
         <div className="space-y-3">
-          <div className="flex justify-between items-center p-3 bg-gray-50 rounded-lg">
-            <span className="text-sm text-gray-700">App Version</span>
-            <span className="text-sm font-mono text-gray-900">{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'}</span>
-          </div>
-          <div className="flex justify-between items-center p-3 bg-gray-50 rounded-lg">
-            <span className="text-sm text-gray-700">Last Updated</span>
-            <span className="text-sm text-gray-900">{format(currentTime, 'MMM yyyy')}</span>
-          </div>
+          <button
+            onClick={copyStamp}
+            className="w-full p-3 bg-gray-50 rounded-lg text-left hover:bg-gray-100 transition-colors"
+            aria-label="App version, tap to copy"
+          >
+            <span className="block text-xs text-gray-500">Version</span>
+            <span className="block text-sm font-medium text-gray-900 mt-0.5">{stamp}</span>
+            <span className="block text-[11px] text-gray-500 mt-1">
+              {stampCopied ? 'Copied.' : 'Tap to copy. Send this with any bug report.'}
+            </span>
+          </button>
+          <button
+            onClick={() => setShowWhatsNew(true)}
+            className="w-full flex justify-between items-center p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-left"
+          >
+            <span className="text-sm text-gray-700">What’s new</span>
+            <span className="text-xs text-gray-500">Read again</span>
+          </button>
           <div className="p-3 bg-blue-50 rounded-lg border border-blue-200">
             <p className="text-xs text-blue-900 font-semibold mb-1">Postal Route Tracker</p>
             <p className="text-xs text-blue-700">
               Track mail volume, predict street time, and analyze your delivery performance.
             </p>
             <p className="text-[11px] text-blue-700 mt-2">
-              Tip: when reporting a bug, include the App Version above so we know you’re on the latest deploy.
+              Tip: if something looks unfixed, check the version above first. An old date means your phone is still showing an old copy.
             </p>
           </div>
         </div>
       </Card>
+
+      {showWhatsNew && <WhatsNewModal showPast onClose={() => setShowWhatsNew(false)} />}
 
       <RouteSetupModal
         isOpen={showRouteModal}
@@ -409,6 +595,10 @@ export default function SettingsScreen() {
         onClose={() => setShowDeleteDataModal(false)}
         onSuccess={handleDeleteDataSuccess}
       />
+
+      {waypointRoute && (
+        <RouteWaypointSetupModal route={waypointRoute} onClose={() => setWaypointRoute(null)} />
+      )}
 
       <DiagnosticsModal
         isOpen={showDiagnosticsModal}

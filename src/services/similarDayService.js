@@ -1,4 +1,5 @@
 import { getDayType, isSameDecemberPool } from '../utils/holidays';
+import { isAssistanceDay } from '../utils/assistance';
 
 function safeNum(n, fallback = 0) {
   const v = Number(n);
@@ -60,7 +61,9 @@ export function findSimilarDays(historyDays, todayMail, routeConfig, targetDate 
   const targetDayType = getDayType(targetDateStr);
 
   const clean = (historyDays || []).filter((d) => {
-    const aux = !!(d.auxiliaryAssistance ?? d.auxiliary_assistance);
+    // Raw help days out; help-ADJUSTED copies arrive with flags cleared
+    // (utils/assistance.js), so the thin-route fallback still uses them.
+    const aux = isAssistanceDay(d);
     const mnd = !!(d.mailNotDelivered ?? d.mail_notDelivered);
     const ns = !!(d.isNsDay ?? d.is_ns_day);
     return !aux && !mnd && !ns;

@@ -47,6 +47,10 @@ export const streetTimeService = {
       : await this.getActiveSession();
     
     if (!session) throw new Error('No active street time session found');
+    // Already ended (e.g. paused for off-route work, local state stale):
+    // NEVER overwrite it to now. That one write would pull the whole
+    // helping-another-route segment into 721 (Dana, Dec 18 2026).
+    if (session.end_time) return session;
     
     const endedAt = new Date();
     const startedAt = new Date(session.start_time);

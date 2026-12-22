@@ -1,0 +1,44 @@
+// What's New, once per RELEASE, not every build.
+//
+// To ship a new release: add a new entry at the TOP of RELEASES with a new
+// id, date, and 3-5 bullets in carrier language. That id bump is the only
+// manual step. Established carriers see it once after sign-in, tap Got it,
+// and never see that release again. Brand-new carriers skip it. Everyone
+// can reread it in Settings > About > What's new.
+//
+// Truth rule: only list what is actually in the build carriers are getting.
+
+export const RELEASES = [
+  {
+    id: '2026.12.1',
+    date: 'December 18, 2026',
+    bullets: [
+      'A better morning number. One safe time learned from your route’s own days, load time included.',
+      'Waypoints cleaned up. Your stops load by themselves each day. Set them up in Settings, My Routes, Waypoints.',
+      'Private notes. Add a note on Today, find it in History under My Notes. Notes never go on a 3996.',
+      'December numbers. In December, Today tells you when street time is using your December days only.',
+      'Version in Settings. If something looks wrong, check the version at the bottom of Settings.',
+    ],
+  },
+];
+
+export const currentRelease = RELEASES[0];
+
+export const seenKey = (userId, releaseId) => `rw-whats-new-seen:${userId}:${releaseId}`;
+
+export function hasSeen(storage, userId, releaseId) {
+  if (!storage || !userId) return true; // fail open: never block the app
+  try { return storage.getItem(seenKey(userId, releaseId)) === '1'; } catch { return true; }
+}
+
+export function markSeen(storage, userId, releaseId) {
+  if (!storage || !userId) return;
+  try { storage.setItem(seenKey(userId, releaseId), '1'); } catch {}
+}
+
+// Established = has at least one route. No routes means no history can
+// exist either (history hangs off a route), so that carrier is brand new.
+export function shouldShowWhatsNew({ userId, seen, hasRoutes, checkFailed }) {
+  if (!userId || seen || checkFailed) return false;
+  return !!hasRoutes;
+}

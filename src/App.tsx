@@ -9,6 +9,7 @@ import StatsScreen from './components/screens/StatsScreen';
 import SettingsScreen from './components/screens/SettingsScreen';
 import LoginScreen from './components/screens/LoginScreen';
 import ReportProblemModal from './components/ReportProblemModal';
+import WhatsNewGate from './components/shared/WhatsNew';
 import SignupScreen from './components/screens/SignupScreen';
 import AuthCallbackScreen from './components/screens/AuthCallbackScreen';
 import ResetPasswordScreen from './components/screens/ResetPasswordScreen';
@@ -277,7 +278,7 @@ function AppContent() {
       case 'routes':
         return <RoutesScreen />;
       case 'waypoints':
-        return <WaypointsScreen />;
+        return <WaypointsScreen onOpenSettings={() => setActiveTab('settings')} />;
       case 'history':
         return <StreetTimeHistoryScreen />;
       case 'timers':
@@ -337,6 +338,7 @@ function AppContent() {
       </header>
       <main className="flex-1 overflow-auto">
         {reportOpen && <ReportProblemModal onClose={() => setReportOpen(false)} />}
+        <WhatsNewGate user={user} />
         {breakNudgeVisible && breakType && (
           <div className="mx-4 mt-3 mb-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
             <div className="flex items-start justify-between gap-3">
