@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.4',
+    date: 'December 23, 2026',
+    bullets: [
+      '3996 helper, upgraded. The reasons now carry your real numbers the way the form wants them: parcels against your route base, DPS and footage next to your normal, so the reason holds up.',
+      'More of your logged day counts now: curtailed mail, whether the boxholder was cased and its size, your day flags by name, assistance minutes, and snow, ice, or extreme heat.',
+      'Same button, same place. Tap the 3996 helper on Today, copy the reasons, and edit them to fit your day.',
+    ],
+  },
+  {
     id: '2026.12.3',
     date: 'December 23, 2026',
     bullets: [

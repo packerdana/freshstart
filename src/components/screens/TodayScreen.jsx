@@ -2825,6 +2825,10 @@ export default function TodayScreen() {
           prediction={prediction}
           history={history}
           baseParcels={getCurrentRouteConfig()?.baseParcels ?? null}
+          dayFlagDefs={activeDayFlags(routeDayFlags).map((f) => ({ id: f.id, name: f.name }))}
+          weatherToday={weatherCtxRef.current?.ctx?.todayWeather || null}
+          weatherYesterday={weatherCtxRef.current?.ctx?.yesterdayWeather || null}
+          assistanceToday={assistancePrefillRef.current}
           onClose={() => setShow3996Helper(false)}
         />
       )}
