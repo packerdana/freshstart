@@ -107,8 +107,6 @@ export async function getStreetTimeSummaryByDate(currentRouteId) {
     }
     return r;
   });
-  console.log('[STREET TIME SERVICE]', routeHistory.length, 'route_history days,',
-    operationCodes.length, 'operation codes ->', result.length, 'timeline days');
   return result;
 }
 
@@ -180,8 +178,6 @@ export async function getOperationCodesForDate(currentRouteId, date) {
       }
     }
 
-    console.log('[STREET TIME SERVICE] Loaded', data.length, 'codes for route', currentRouteId, 'date', date);
-
     // Hide noisy 0-minute rows (usually accidental starts/stops).
     let rows = (data || []).filter((record) => (Number(record.duration_minutes) || 0) > 0);
 
@@ -220,30 +216,6 @@ export async function getOperationCodesForDate(currentRouteId, date) {
   } catch (error) {
     console.error('Failed to load operation codes for date:', error);
     throw error;
-  }
-}
-
-/**
- * Check if day_state_backup exists for a date
- * @param {string} currentRouteId - UUID of current route (not used, kept for compatibility)
- * @param {string} date - Date in YYYY-MM-DD format
- * @returns {Promise<boolean>} True if day state exists
- */
-export async function hasDayStateBackup(currentRouteId, date) {
-  try {
-    // Note: day_state_backup uses session_id, not route_id
-    // Check if ANY backup exists for this date
-    const { data, error } = await supabase
-      .from('day_state_backup')
-      .select('id')
-      .eq('date', date)
-      .maybeSingle();
-
-    if (error) throw error;
-    return !!data;
-  } catch (error) {
-    console.error('Failed to check day state backup:', error);
-    return false;
   }
 }
 

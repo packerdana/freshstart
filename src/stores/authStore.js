@@ -167,7 +167,6 @@ const useAuthStore = create((set, get) => ({
           error.message?.includes('Invalid Refresh Token') ||
           error.message?.includes('refresh_token_not_found')
         ) {
-          console.log('Clearing stale session and retrying...');
           await supabase.auth.signOut({ scope: 'local' });
 
           const retryResult = await withTimeout(
@@ -321,8 +320,6 @@ const useAuthStore = create((set, get) => ({
         try {
           clearTimeout(watchdog);
         } catch {}
-
-        console.log('Auth state changed:', event);
 
         // Update store FIRST so the UI can proceed even if cleanup hangs.
         if (event === 'SIGNED_OUT') {

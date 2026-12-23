@@ -82,21 +82,6 @@ export async function fetchArchiveWeather(lat, lon, startDate, endDate) {
 }
 
 /**
- * Forecast daily weather for one date (today, for the morning
- * prediction). Returns a weatherDay or null when unavailable.
- */
-export async function fetchForecastWeather(lat, lon, dateStr) {
-  const url =
-    `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-    `&daily=${DAILY_VARS}&${UNIT_PARAMS}&timezone=auto` +
-    `&start_date=${dateStr}&end_date=${dateStr}`;
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Open-Meteo forecast failed: HTTP ${res.status}`);
-  const byDate = parseDaily(await res.json());
-  return byDate[dateStr] || null;
-}
-
-/**
  * Yesterday and today in one forecast request (past_days=1). The archive
  * lags several days, so yesterday comes from the forecast API's recent
  * past, not the archive. Returns { 'YYYY-MM-DD': weatherDay }; callers

@@ -22,7 +22,6 @@ export function useDayDeletion() {
     setDeletingDate(date);
 
     try {
-      console.log('[DELETE] Deleting waypoint day:', date);
 
       const { data, error } = await supabase.rpc('delete_waypoint_day', {
         p_route_id: routeId,
@@ -51,7 +50,6 @@ export function useDayDeletion() {
     setDeletingDate(date);
 
     try {
-      console.log('[DELETE] Deleting:', date, routeId);
 
       const { data, error } = await supabase.rpc('delete_day_by_route', {
         p_date: date,

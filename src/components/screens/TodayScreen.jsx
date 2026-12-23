@@ -221,7 +221,6 @@ export default function TodayScreen() {
         if (rh.dailyLog != null) next.dailyLog = rh.dailyLog;
 
         if (Object.keys(next).length) {
-          console.log('[TodayScreen] Hydrated volumes from route_history for', today);
           updateTodayInputs(next);
         }
       } catch (e) {
@@ -357,22 +356,16 @@ export default function TodayScreen() {
   // ✅ COMPLETE loadStreetTimeSession function with debugging
   const loadStreetTimeSession = async () => {
     try {
-      console.log('📊 [loadStreetTimeSession] Getting active session...');
       const session = await streetTimeService.getActiveSession();
       setStreetTimeSession(session);
-      console.log('📊 [loadStreetTimeSession] Active session:', session ? 'Found' : 'None');
       
-      console.log('📊 [loadStreetTimeSession] Getting total street time for today...');
       const totalMinutes = await offRouteService.getTotalStreetTimeToday(currentRouteId);
       const preload = Math.max(0, Number(useRouteStore.getState().streetPreloadSeconds || 0) || 0);
       const totalSeconds = Math.floor(totalMinutes * 60) + preload; // include pre-route load seconds
-      console.log('📊 [loadStreetTimeSession] Total:', totalMinutes, 'min =', totalSeconds, 'sec');
       
       if (session) {
         const currentSegmentDuration = streetTimeService.calculateCurrentDuration(session);
         const accumulated = Math.floor(Math.max(0, totalSeconds - currentSegmentDuration)); // ✅ Force to whole seconds
-        console.log('📊 [loadStreetTimeSession] Current segment duration:', currentSegmentDuration, 'sec');
-        console.log('📊 [loadStreetTimeSession] Accumulated:', accumulated, 'sec');
         setAccumulatedStreetSeconds(accumulated);
         setRouteStarted(true);
       } else {
@@ -717,7 +710,6 @@ export default function TodayScreen() {
       const preRouteLoadingMinutes = useRouteStore.getState().preRouteLoadingMinutes || 0;
 
       if (preRouteLoadingMinutes > 0) {
-        console.log(`Including ${preRouteLoadingMinutes} minutes of pre-route loading time in totals (without shifting leave time)`);
       }
 
       // Start 721 street time at the actual leave moment (button press)
@@ -773,20 +765,14 @@ export default function TodayScreen() {
       });
 
       if (preRouteLoadingMinutes > 0) {
-        console.log(`✓ 722 office minutes adjusted for load truck: ${officeMinutes} - ${preRouteLoadingMinutes} = ${adjustedOfficeMinutes}`);
       }
 
       if (preRouteLoadingMinutes > 0) {
         useRouteStore.getState().setPreRouteLoadingMinutes(0);
-        console.log('✓ Pre-route loading time cleared from state');
       }
       // Keep streetPreloadSeconds for the rest of the day so it never disappears from the 721 timer.
       // It will be reset on route completion/cancel and at the next daily reset.
 
-      console.log('Route started with data:', todayInputs);
-      console.log('Street time tracking started:', session);
-      console.log('✓ 721 start captured as Actual Leave Time:', actualLeaveHHMM);
-      console.log('✓ Actual 722 office minutes captured:', officeMinutes);
     } catch (error) {
       console.error('Error starting route:', error);
       alert(error.message || 'Failed to start street time tracking');
@@ -842,20 +828,16 @@ export default function TodayScreen() {
         durationMinutes = totalStreetMinutesFromEnded(endedSession, accumulatedStreetSeconds);
         setCompletedStreetTimeMinutes(durationMinutes);
         setStreetStartTime(streetTimeSession.start_time);
-        console.log(`✓ Street time preserved (summed segments): ${durationMinutes} minutes (started at ${streetTimeSession.start_time})`);
         setStreetTime(0);
         setStreetTimeSession(null);
         streetTimeEnded = true;
-        console.log('Street time ended:', durationMinutes, 'minutes');
       }
 
       if (!streetTimeEnded) {
-        console.log('Starting PM Office without ending street time');
       }
 
       const session = await pmOfficeService.startSession(notes || null);
       setPmOfficeSession(session);
-      console.log('PM Office session started:', session);
     } catch (error) {
       console.error('Error starting PM Office:', error);
       alert(error.message || 'Failed to start PM Office timer');
@@ -895,7 +877,6 @@ export default function TodayScreen() {
       setPmOfficeTime(0);
       setNotes('');
       setShowNotes(false);
-      console.log('PM Office ended');
     } catch (error) {
       console.error('Error ending PM Office:', error);
       alert(error.message || 'Failed to end PM Office timer');
@@ -908,7 +889,6 @@ export default function TodayScreen() {
     try {
       await pmOfficeService.pauseSession(pmOfficeSession.id);
       loadActiveSession();
-      console.log('PM Office paused');
     } catch (error) {
       console.error('Error pausing PM Office:', error);
       alert(error.message || 'Failed to pause PM Office timer');
@@ -921,7 +901,6 @@ export default function TodayScreen() {
     try {
       await pmOfficeService.resumeSession(pmOfficeSession.id);
       loadActiveSession();
-      console.log('PM Office resumed');
     } catch (error) {
       console.error('Error resuming PM Office:', error);
       alert(error.message || 'Failed to resume PM Office timer');
@@ -957,9 +936,7 @@ export default function TodayScreen() {
       // ✅ NEW: Auto-end any active off-route timers first
       const activeOffRoute = await offRouteService.getActiveOffRouteSession();
       if (activeOffRoute) {
-        console.log('⚠️ Found active off-route session during route completion - ending it automatically...');
         await offRouteService.endOffRouteActivity({ resumeStreet: false }); // completing: never invent a 721 tail
-        console.log('✓ Off-route timer auto-ended');
       
       // Reload sessions to update UI
       await loadStreetTimeSession();
@@ -968,15 +945,12 @@ export default function TodayScreen() {
       let actualStreetMinutes = 0;
       
       if (streetTimeSession && !streetTimeSession.end_time) {
-        console.log('Ending street timer before opening dialog...');
         const endedSession = await streetTimeService.endSession(streetTimeSession.id);
         actualStreetMinutes = totalStreetMinutesFromEnded(endedSession, accumulatedStreetSeconds);
         setAccumulatedStreetSeconds(0);
 
         setCompletedStreetTimeMinutes(actualStreetMinutes);
         setStreetStartTime(streetTimeSession.start_time);
-
-        console.log(`✓ Street timer ended (summed segments): ${actualStreetMinutes} minutes`);
 
         setStreetTimeSession(null);
         setStreetTime(0);
@@ -998,7 +972,6 @@ export default function TodayScreen() {
           const preload = Math.max(0, Number(useRouteStore.getState().streetPreloadSeconds || 0) || 0);
           actualStreetMinutes = Math.round(dbMinutes + preload / 60);
           setCompletedStreetTimeMinutes(actualStreetMinutes);
-          console.log(`\u2713 Street time recovered from ended 721 segments: ${actualStreetMinutes} minutes`);
         }
       }
       
@@ -1038,7 +1011,6 @@ export default function TodayScreen() {
       }
       
       if (runningLong && predictedStreetMinutes > 0) {
-        console.log(`Route running long: ${actualStreetMinutes} min (predicted: ${predictedStreetMinutes} min)`);
         setShowForgotRouteDialog(true);
       } else {
         setShowCompletionDialog(true);
@@ -1050,8 +1022,6 @@ export default function TodayScreen() {
   };
 
   const handleCompleteRoute = async (completionData) => {
-    console.log('handleCompleteRoute - currentRouteId:', currentRouteId);
-    console.log('handleCompleteRoute - prediction:', prediction);
 
     if (!currentRouteId) {
       console.error('No currentRouteId found in store');
@@ -1090,13 +1060,11 @@ export default function TodayScreen() {
 
       if (streetTimeSession && !streetTimeSession.end_time) {
         try {
-          console.log('Auto-ending active street time session during route completion...');
           const endedSession = await streetTimeService.endSession(streetTimeSession.id);
           streetTimeMinutes = totalStreetMinutesFromEnded(endedSession, accumulatedStreetSeconds);
 
           setCompletedStreetTimeMinutes(streetTimeMinutes);
           setStreetStartTime(streetTimeSession.start_time);
-          console.log(`✓ Street time preserved during completion (summed segments): ${streetTimeMinutes} minutes (started at ${streetTimeSession.start_time})`);
 
           setStreetTimeSession(null);
           setStreetTime(0);
@@ -1187,7 +1155,6 @@ export default function TodayScreen() {
       // Allow up to 8 hours just in case of oddball days (late trucks, etc.).
       if ((!todayInputs.actualOfficeTime || todayInputs.actualOfficeTime <= 0) && calculatedOfficeTime >= 0 && calculatedOfficeTime <= 480) {
         actualOfficeTime = calculatedOfficeTime;
-        console.log(`✓ Actual 722 office time calculated from time-of-day: ${calculatedOfficeTime} minutes (${startTimeStr} → ${leaveTimeStr})`);
       }
       
       const actualStreetTime = completionData.streetTime || streetTimeMinutes || 0;
@@ -1328,9 +1295,7 @@ export default function TodayScreen() {
         }
       }
 
-      console.log('Saving route history:', historyData);
       const savedHistory = await saveRouteHistory(currentRouteId, historyData);
-      console.log('Route history saved:', savedHistory);
 
       addHistoryEntry(savedHistory);
 
@@ -1409,9 +1374,7 @@ export default function TodayScreen() {
           minute: '2-digit'
         })
       });
-      console.log('✓ Cleared 721 timer start time from state');
 
-      console.log('Route completed successfully');
     } catch (error) {
       console.error('Error completing route:', error);
       alert(`Failed to save route data: ${error.message || 'Unknown error'}.`);
@@ -1420,7 +1383,6 @@ export default function TodayScreen() {
 
   const handleForgotRouteCorrect = async (correctionData) => {
     try {
-      console.log('Applying route correction:', correctionData);
       setCompletedStreetTimeMinutes(correctionData.correctedStreetMinutes);
       setShowForgotRouteDialog(false);
       setShowCompletionDialog(true);
@@ -1662,7 +1624,6 @@ export default function TodayScreen() {
               </div>
               <button
                 onClick={async () => {
-                  console.log('[TodayScreen] Manual volume autosave retry...');
                   const payload = pendingVolumesPayloadRef.current;
                   if (!payload) {
                     setVolumesSaveError('No volumes to save (data lost)');
@@ -1671,7 +1632,6 @@ export default function TodayScreen() {
                   try {
                     await upsertTodayVolumes(payload);
                     setVolumesSaveError(null);
-                    console.log('[TodayScreen] ✓ Manual retry succeeded');
                   } catch (e) {
                     setVolumesSaveError(e?.message || String(e));
                     console.error('[TodayScreen] Manual retry failed:', e);
@@ -1850,7 +1810,6 @@ export default function TodayScreen() {
               </ul>
             </div>
           </div>
-
 
           <p className="text-[11px] text-gray-500 mt-3">
             Built by carriers for carriers. Personal planning tool—follow local instructions.
@@ -2860,17 +2819,13 @@ export default function TodayScreen() {
             }, 100);
           }}
           onSessionChange={() => {
-            console.log('🔄 Off-route session changed - scheduling reload...');
             
             setTimeout(async () => {
-              console.log('🔄 [After 1s delay] Now reloading sessions...');
               
               try {
                 await loadStreetTimeSession();
-                console.log('✅ Street time session reloaded');
                 
                 await loadOffRouteSession();
-                console.log('✅ Off-route session reloaded');
               } catch (error) {
                 console.error('❌ Error reloading sessions:', error);
               }

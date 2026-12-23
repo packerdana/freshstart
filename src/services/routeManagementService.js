@@ -16,7 +16,6 @@ async function getAuthenticatedSession(retries = 3, delay = 500) {
     
     // Wait before retry (except on last attempt)
     if (i < retries - 1) {
-      console.log(`Session not found, retrying (${i + 1}/${retries})...`);
       await new Promise(resolve => setTimeout(resolve, delay));
     }
   }
@@ -30,7 +29,6 @@ export async function createRoute(routeData) {
     const session = await getAuthenticatedSession();
     const user = session.user;
     
-    console.log('Creating route for user:', user.id);
     
     const insert = {
       user_id: user.id,
@@ -70,7 +68,6 @@ export async function createRoute(routeData) {
       }
     }
     
-    console.log('Route created successfully:', data);
     return data;
   } catch (error) {
     console.error('createRoute error:', error);

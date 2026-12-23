@@ -94,10 +94,6 @@ export function getDayTypeLabel(dayType) {
   return 'normal';
 }
 
-export function getTodayDayType() {
-  return getDayType(getLocalDateString());
-}
-
 export function isDecemberDate(dateStr) {
   // Dana's December rule (Dec 12, 2026): December street time is predicted
   // from December history only — December is its own pool.

@@ -113,13 +113,6 @@ export default function WorkOffRouteModal({ onClose, onSessionChange }) {
         metadata.helping_route = routeId;
       }
 
-      console.log('Starting off-route activity:', {
-        type: activityType,
-        duration: expectedDuration,
-        routeId: currentRouteId,
-        metadata
-      });
-
       const result = await offRouteService.startOffRouteActivity(
         activityType,
         expectedDuration,
@@ -133,7 +126,6 @@ export default function WorkOffRouteModal({ onClose, onSessionChange }) {
       setElapsedTime(0);
       setStage('timer-active');
 
-      console.log('✓ Off-route activity started:', result);
       
       if (onSessionChange) {
         onSessionChange();
@@ -146,7 +138,6 @@ export default function WorkOffRouteModal({ onClose, onSessionChange }) {
 
   const handleEndActivity = async () => {
     try {
-      console.log('Ending off-route activity...');
 
       const result = await offRouteService.endOffRouteActivity();
 
@@ -165,8 +156,6 @@ export default function WorkOffRouteModal({ onClose, onSessionChange }) {
 
       setTimerActive(false);
       setStage('completed');
-
-      console.log('✓ Off-route activity ended:', result);
 
       if (onSessionChange) {
         onSessionChange();

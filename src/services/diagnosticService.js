@@ -17,8 +17,6 @@ export async function runDiagnostics() {
     recommendations: []
   };
 
-  console.log('🔍 Starting RouteWise Diagnostics...\n');
-
   try {
     results.tests.push(await withTimeout(testSupabaseConnection(), 12000, 'Supabase connection test'));
   } catch (error) {
@@ -89,18 +87,9 @@ export async function runDiagnostics() {
     recommendation: t.recommendation
   }));
 
-  console.log('\n📊 DIAGNOSTIC SUMMARY:');
-  console.log(`✅ Passed: ${passedTests.length}`);
-  console.log(`⚠️  Warnings: ${warningTests.length}`);
-  console.log(`❌ Failed: ${failedTests.length}`);
-  console.log(`Overall Status: ${results.overallStatus.toUpperCase()}\n`);
-
   if (results.criticalIssues.length > 0) {
-    console.log('🚨 CRITICAL ISSUES:');
     results.criticalIssues.forEach((issue, index) => {
-      console.log(`${index + 1}. ${issue.test}: ${issue.issue}`);
       if (issue.recommendation) {
-        console.log(`   → ${issue.recommendation}`);
       }
     });
   }
@@ -109,7 +98,6 @@ export async function runDiagnostics() {
 }
 
 async function testSupabaseConnection() {
-  console.log('Testing Supabase connection...');
 
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
   const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -141,7 +129,6 @@ async function testSupabaseConnection() {
       };
     }
 
-    console.log('✅ Supabase connection successful');
     return {
       name: 'Supabase Connection',
       status: 'pass',
@@ -158,7 +145,6 @@ async function testSupabaseConnection() {
 }
 
 async function testAuthentication() {
-  console.log('Testing authentication...');
 
   try {
     // getSession can hang on some browsers; use getUser (local) + session best-effort.
@@ -191,7 +177,6 @@ async function testAuthentication() {
     }
 
     const user = session.user;
-    console.log(`✅ Authenticated as: ${user.email} (ID: ${user.id})`);
 
     return {
       name: 'Authentication',
@@ -210,7 +195,6 @@ async function testAuthentication() {
 }
 
 async function testUserRoutes() {
-  console.log('Testing user routes access...');
 
   try {
     const { data: routes, error } = await supabase
@@ -236,8 +220,6 @@ async function testUserRoutes() {
       };
     }
 
-    console.log(`✅ Found ${routes.length} route(s):`, routes.map(r => `Route ${r.route_number} (${r.id})`).join(', '));
-
     return {
       name: 'User Routes',
       status: 'pass',
@@ -255,7 +237,6 @@ async function testUserRoutes() {
 }
 
 async function testWaypointsAccess() {
-  console.log('Testing waypoints access...');
 
   try {
     const today = getLocalDateString();
@@ -293,7 +274,6 @@ async function testWaypointsAccess() {
     }
 
     const routeId = routes[0].id;
-    console.log(`Checking waypoints for route ${routes[0].route_number} (${routeId}) on ${today}...`);
 
     const { data: waypoints, error: waypointsError } = await supabase
       .from('waypoints')
@@ -312,7 +292,6 @@ async function testWaypointsAccess() {
     }
 
     if (!waypoints || waypoints.length === 0) {
-      console.log(`⚠️  No waypoints found for today (${today})`);
 
       const { data: allWaypoints } = await supabase
         .from('waypoints')
@@ -338,8 +317,6 @@ async function testWaypointsAccess() {
       };
     }
 
-    console.log(`✅ Found ${waypoints.length} waypoint(s) for today`);
-
     return {
       name: 'Waypoints Access',
       status: 'pass',
@@ -357,7 +334,6 @@ async function testWaypointsAccess() {
 }
 
 async function testRLSPolicies() {
-  console.log('Testing RLS policies...');
 
   try {
     const { data: { session } } = await supabase.auth.getSession();
@@ -406,7 +382,6 @@ async function testRLSPolicies() {
     const failedPolicies = tests.filter(t => !t.success);
 
     if (failedPolicies.length > 0) {
-      console.log(`⚠️  RLS policy issues found:`, failedPolicies);
       return {
         name: 'RLS Policies',
         status: 'warning',
@@ -415,8 +390,6 @@ async function testRLSPolicies() {
         recommendation: 'Some tables may not be accessible. Contact support if issues persist.'
       };
     }
-
-    console.log('✅ All RLS policies working correctly');
 
     return {
       name: 'RLS Policies',
@@ -434,17 +407,13 @@ async function testRLSPolicies() {
 }
 
 export async function testWaypointQuery(routeId, date) {
-  console.log(`\n🔍 Testing specific waypoint query for route ${routeId} on ${date}...`);
 
   try {
     const { data: { session } } = await supabase.auth.getSession();
 
     if (!session) {
-      console.log('❌ Not authenticated');
       return { success: false, error: 'Not authenticated' };
     }
-
-    console.log(`User: ${session.user.email} (${session.user.id})`);
 
     const { data: route, error: routeError } = await supabase
       .from('routes')
@@ -453,18 +422,12 @@ export async function testWaypointQuery(routeId, date) {
       .maybeSingle();
 
     if (routeError) {
-      console.log(`❌ Route query error: ${routeError.message}`);
       return { success: false, error: routeError.message };
     }
 
     if (!route) {
-      console.log(`❌ Route ${routeId} not found or not accessible`);
       return { success: false, error: 'Route not found or access denied' };
     }
-
-    console.log(`✅ Route found: Route ${route.route_number}`);
-    console.log(`   Owner: ${route.user_id}`);
-    console.log(`   Match: ${route.user_id === session.user.id ? 'YES' : 'NO'}`);
 
     const { data: waypoints, error: waypointsError } = await supabase
       .from('waypoints')
@@ -474,11 +437,8 @@ export async function testWaypointQuery(routeId, date) {
       .order('sequence_number', { ascending: true });
 
     if (waypointsError) {
-      console.log(`❌ Waypoints query error: ${waypointsError.message}`);
       return { success: false, error: waypointsError.message, route: route };
     }
-
-    console.log(`✅ Query successful: Found ${waypoints?.length || 0} waypoints`);
 
     return {
       success: true,
@@ -487,7 +447,6 @@ export async function testWaypointQuery(routeId, date) {
       count: waypoints?.length || 0
     };
   } catch (error) {
-    console.log(`❌ Unexpected error: ${error.message}`);
     return { success: false, error: error.message };
   }
 }

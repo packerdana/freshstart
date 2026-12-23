@@ -165,14 +165,12 @@ const startAutoSave = (getState) => {
     }
   }, 30000); // Save every 30 seconds
   
-  console.log('✓ Auto-save started for break timers');
 };
 
 const stopAutoSave = () => {
   if (autoSaveInterval) {
     clearInterval(autoSaveInterval);
     autoSaveInterval = null;
-    console.log('✓ Auto-save stopped');
   }
 };
 
@@ -247,7 +245,6 @@ const useBreakStore = create(
     const lastReset = get().lastBreakResetDate;
 
     if (lastReset !== today) {
-      console.log('[breakStore] New day detected - resetting daily break data (memory cleanup)');
       
       // Reset all arrays that accumulate throughout the day
       set({
@@ -279,7 +276,6 @@ const useBreakStore = create(
     }
 
     if (savedState) {
-      console.log('Restoring break timers from database...');
       
       // Restore detailed break events (used to adjust expected waypoint times)
       if (Array.isArray(savedState.breakEvents)) {
@@ -303,7 +299,6 @@ const useBreakStore = create(
             lunchStartTime: savedState.lunchStartTime,
           });
           startAutoSave(get);
-          console.log(`✓ Lunch timer restored: ${Math.floor(remaining / 60)} minutes remaining`);
         }
       }
       
@@ -321,7 +316,6 @@ const useBreakStore = create(
               breakStartTime: savedState.breakStartTime,
             });
             startAutoSave(get);
-            console.log(`✓ Break timer restored: ${Math.floor(remaining / 60)} minutes remaining`);
           }
         } else {
           set({
@@ -331,7 +325,6 @@ const useBreakStore = create(
             breakStartTime: savedState.breakStartTime,
           });
           startAutoSave(get);
-          console.log(`✓ Break timer restored: ${Math.floor(elapsed / 60)} minutes elapsed`);
         }
       }
       
@@ -346,7 +339,6 @@ const useBreakStore = create(
           loadTruckPackageCount: savedState.loadTruckPackageCount || 0,
         });
         startAutoSave(get);
-        console.log(`✓ Load truck timer restored: ${Math.floor(elapsed / 60)} minutes elapsed`);
       }
     }
 
@@ -889,8 +881,6 @@ const useBreakStore = create(
     // If an alarm is ringing from a previous timer, stop it.
     stopAlarm(set);
 
-    console.log('Starting Load Truck Timer with', packageCount, 'packages');
-
     if (!packageCount || packageCount <= 0) {
       alert('Please enter a valid package count');
       return false;
@@ -917,8 +907,6 @@ const useBreakStore = create(
     const duration = Math.round(loadTruckTime / 60);
     const loadingTimeMs = loadTruckTime * 1000;
 
-    console.log('Ending Load Truck Timer. Duration:', duration, 'minutes');
-
     if (userId) {
       await smartLoadMonitor.saveLoadingEntry(userId, loadTruckPackageCount, loadingTimeMs);
     }
@@ -926,7 +914,6 @@ const useBreakStore = create(
     // ADDED: Save loading time to routeStore so it can be included in 721 street time
     if (routeStore && duration > 0) {
       routeStore.getState().setPreRouteLoadingMinutes(duration);
-      console.log(`✓ Pre-route loading time saved: ${duration} minutes (will be included when route starts)`);
     }
 
     set({
@@ -1006,7 +993,6 @@ const useBreakStore = create(
   loadSmartLoadHistory: async (userId) => {
     if (userId) {
       await smartLoadMonitor.loadHistoryFromDatabase(userId);
-      console.log('Smart load history loaded for user');
     }
   },
 

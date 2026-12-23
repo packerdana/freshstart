@@ -10,6 +10,17 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.2',
+    date: 'December 22, 2026',
+    bullets: [
+      'Breaks and lunch, fixed. Tap Take Break or Take Lunch on your current stop and the timer checks it off for you. A timed break counts once, never twice.',
+      'Day flags. Name your own extra-load days, like newspaper day or ADVO day, and check them off in the morning. After 5 flagged days the app learns what that day costs your route.',
+      'Volume drum wheel. Tap Roll under a footage field and roll to the quarter foot instead of tapping your way there.',
+      'New things on trial: Glove Mode and Sunlight Mode, an I’m Stuck button, a Next Stop card, a one-thumb street bar, and a 30-second end-of-day review. Try them and tell us what you think.',
+      'Boxholder EDDM is now labeled ECRWSS, the name carriers actually use.',
+    ],
+  },
+  {
     id: '2026.12.1',
     date: 'December 18, 2026',
     bullets: [

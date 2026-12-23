@@ -5,6 +5,18 @@ import { findVoiceWaypointMatch } from '../../utils/voiceWaypointMatch';
 
 // Voice waypoint completion (TEST).
 //
+// PARKED — Director of Engineering decision, Dec 22, 2026 (under Dana's
+// cleanup authorization of the same day): KEEP, do not delete. This is a
+// finished-quality feature that is simply not wired into any screen yet;
+// it costs nothing while parked (not imported, so not in the bundle).
+// Finishing takes: render this button in WaypointsScreen with the
+// screen's existing waypoint-completion handler, then Dana's on-phone
+// check (Android Chrome speech recognition). Publish-time caveat: it
+// relies on webkit SpeechRecognition, so store builds may need the
+// native wrapper's speech support — a publish-phase question, not a
+// reason to delete working code now.
+//
+
 // Uses the phone's built-in speech recognition (Web Speech API) — no
 // external speech service, no AI, no tokens. The carrier taps the mic,
 // says an address, and the transcript is matched locally against

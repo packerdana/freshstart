@@ -69,7 +69,6 @@ export default function StreetTimeHistoryScreen() {
         
         const displayName = data.route_number || currentRouteId.substring(0, 8) + '...';
         setRouteName(displayName);
-        console.log('[STREET TIME] Route:', displayName);
       } catch (error) {
         console.error('Failed to fetch route:', error);
         setRouteName(currentRouteId.substring(0, 8) + '...');
@@ -121,7 +120,6 @@ export default function StreetTimeHistoryScreen() {
     try {
       const summary = await getStreetTimeSummaryByDate(currentRouteId);
       setHistorySummary(summary);
-      console.log('[STREET TIME] Loaded', summary.length, 'days');
     } catch (error) {
       console.error('Failed to load history:', error);
       setHistorySummary([]);

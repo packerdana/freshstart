@@ -95,7 +95,6 @@ export class SmartLoadMonitor {
       if (error) throw error;
 
       this.loadingHistory = data || [];
-      console.log('Loaded loading history:', this.loadingHistory.length, 'entries');
 
       return this.loadingHistory;
     } catch (error) {
@@ -121,8 +120,6 @@ export class SmartLoadMonitor {
       if (data) {
         this.loadingHistory.unshift(data);
       }
-
-      console.log('Saved loading entry to database:', data);
 
       return data;
     } catch (error) {
@@ -167,11 +164,8 @@ export class SmartLoadMonitor {
     const estimate = this.estimateLoadTime(packageCount);
 
     if (!estimate) {
-      console.log('No loading history entries found');
       return null;
     }
-
-    console.log(`Expected load for ${packageCount} packages: ~${Math.round(estimate.minutes)} min (${estimate.pool} pool, n=${estimate.poolSize}, fit=${estimate.usedFit})`);
 
     return estimate.minutes * 60000;
   }

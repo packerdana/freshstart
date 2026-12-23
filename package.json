@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "guard:live-expected": "node scripts/guard-live-expected.mjs",
-    "test:unit": "node scripts/test-deriveOfficeTime.mjs && node scripts/test-weather-factor.mjs && node scripts/test-depart-prediction.mjs && node scripts/test-route-stats.mjs && node scripts/test-similar-waypoints.mjs && node scripts/test-end-of-day-insights.mjs && node scripts/test-history-summary.mjs && node scripts/test-assistance.mjs && node scripts/test-waypoint-template-sync.mjs && node scripts/test-day-notes-december.mjs && node scripts/test-build-info.mjs && node scripts/test-whats-new.mjs && node scripts/test-setup-profile.mjs && node scripts/test-day-flags.mjs && node scripts/test-volume-wheel.mjs",
+"test:unit": "node scripts/test-deriveOfficeTime.mjs && node scripts/test-weather-factor.mjs && node scripts/test-depart-prediction.mjs && node scripts/test-route-stats.mjs && node scripts/test-similar-waypoints.mjs && node scripts/test-end-of-day-insights.mjs && node scripts/test-history-summary.mjs && node scripts/test-assistance.mjs && node scripts/test-waypoint-template-sync.mjs && node scripts/test-day-notes-december.mjs && node scripts/test-build-info.mjs && node scripts/test-whats-new.mjs && node scripts/test-setup-profile.mjs && node scripts/test-day-flags.mjs && node scripts/test-volume-wheel.mjs && node scripts/test-dayHistoryDisplay.mjs",
     "ci": "npm run typecheck && npm run test:unit && npm run guard:live-expected && npm run build"
   },
   "dependencies": {
@@ -20,12 +20,10 @@
     "lucide-react": "^0.344.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^7.11.0",
     "zustand": "^5.0.9"
   },
   "devDependencies": {
     "@eslint/js": "^9.9.1",
-    "@openai/codex": "^0.93.0",
     "@sentry/vite-plugin": "^4.8.0",
     "@types/react": "^18.3.5",
     "@types/react-dom": "^18.3.0",

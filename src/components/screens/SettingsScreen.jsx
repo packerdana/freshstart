@@ -360,7 +360,6 @@ export default function SettingsScreen() {
   };
 
   const handleDeleteDataSuccess = async (results) => {
-    console.log('Test data deleted successfully:', results);
     await loadUserRoutes();
     alert(`Successfully deleted:\n- ${results.routeHistory} route history entries\n- ${results.waypoints} waypoints\n- ${results.pmOfficeSessions} PM office sessions`);
   };

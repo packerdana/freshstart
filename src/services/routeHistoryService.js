@@ -793,8 +793,6 @@ export async function getUserRoutes(explicitUserId = null) {
     return [];
   }
 
-  console.log('[getUserRoutes] Loading routes for userId:', userId);
-
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
   const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
@@ -811,12 +809,6 @@ export async function getUserRoutes(explicitUserId = null) {
         .order('created_at', { ascending: false }),
       8000
     );
-
-    console.log('[getUserRoutes] supabase-js routes response:', {
-      status: status || error?.status || null,
-      count: Array.isArray(data) ? data.length : null,
-      error: error?.message || null,
-    });
 
     if (error) throw error;
     return data || [];
@@ -840,7 +832,6 @@ export async function getUserRoutes(explicitUserId = null) {
         order: 'is_active.desc,created_at.desc',
       },
     });
-    console.log('[getUserRoutes] REST routes response:', { count: Array.isArray(rows) ? rows.length : null });
     return Array.isArray(rows) ? rows : [];
   }
 }

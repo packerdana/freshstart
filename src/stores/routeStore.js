@@ -103,7 +103,6 @@ const useRouteStore = create(
         const lastReset = get().lastResetDate;
 
         if (lastReset !== today) {
-          console.log('New day detected - resetting daily data');
           set({
             todayInputs: {
               dps: 0,
@@ -151,9 +150,7 @@ const useRouteStore = create(
         set({ loading: true, error: null });
 
         try {
-          console.log('loadUserRoutes - starting. explicitUserId:', explicitUserId);
           const routes = await getUserRoutes(explicitUserId);
-          console.log('loadUserRoutes - fetched routes:', routes);
 
           // If auth is slow/unready, routes query may return [] temporarily.
           // Do NOT clobber existing route selection in that case.
@@ -198,8 +195,6 @@ const useRouteStore = create(
             const chosen = (get().routeLockEnabled && preferredExists)
               ? routes.find((r) => r.id === preferredId)
               : (preferredExists ? routes.find((r) => r.id === preferredId) : (dbActive || routes[0]));
-
-            console.log('loadUserRoutes - choosing currentRouteId:', chosen?.id);
 
             set({
               routes: routesMap,
@@ -696,7 +691,6 @@ const useRouteStore = create(
           streetPreloadSeconds: 0,
         });
       },
-
 
       activateRoute: async (routeId) => {
         if (!routeId) return;

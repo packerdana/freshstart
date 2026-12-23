@@ -239,7 +239,6 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
       });
 
       if (!returnToPostOffice || !returnToPostOffice.predictedTime) {
-        console.log('[EndOfTour] No Return to Post Office waypoint found');
         return null;
       }
 
@@ -257,12 +256,6 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
 
       // Total time from start to end of tour
       const totalMinutes = returnToPostOffice.predictedMinutes || 0;
-
-      console.log(
-        '[EndOfTour] Return to Post Office @ ' +
-        baseEndOfTourTime.toLocaleTimeString() +
-        ' (live: ' + liveEndOfTourTime.toLocaleTimeString() + ')'
-      );
 
       return {
         streetTime: Math.round(totalMinutes),
@@ -1483,12 +1476,6 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
                                      prediction.confidence !== 'none';
 
               if (waypoint.status !== 'completed') {
-                console.log(`[UI] Waypoint ${waypoint.address}:`, {
-                  hasPrediction,
-                  predictionFound: !!prediction,
-                  predictedTime: prediction?.predictedTime,
-                  confidence: prediction?.confidence
-                });
               }
 
               // Ahead/Behind predicted finish is shown ONLY in the top pace card (not per-waypoint)

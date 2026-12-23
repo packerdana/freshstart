@@ -66,7 +66,6 @@ export default function BreaksScreen() {
   // ADDED: Initialize break timers from database on mount (restores timers after minimize)
   useEffect(() => {
     if (!initialized) {
-      console.log('Initializing break timers from database...');
       initializeFromDatabase();
     }
   }, [initialized, initializeFromDatabase]);

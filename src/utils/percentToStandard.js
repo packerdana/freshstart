@@ -147,27 +147,6 @@ export function calculatePercentToStandard(lettersFeet, flatsFeet, actualMinutes
 }
 
 /**
- * Format % to Standard for display
- */
-export function formatPercentToStandard(percentToStandard, variance) {
-  const arrow = percentToStandard < 95 ? '⬇️' : 
-                percentToStandard > 105 ? '⬆️' : '➡️';
-  
-  const description = percentToStandard < 100 ? 
-    `${Math.abs(variance)} min faster` :
-    percentToStandard > 100 ?
-    `${Math.abs(variance)} min slower` :
-    'on standard';
-  
-  return {
-    arrow,
-    description,
-    display: `${percentToStandard}% ${arrow}`,
-    fullDisplay: `${percentToStandard}% ${arrow} (${description})`
-  };
-}
-
-/**
  * Calculate average % to Standard from history
  */
 export function calculateAveragePerformance(historyRecords) {

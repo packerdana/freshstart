@@ -14,16 +14,6 @@ export const DEFAULT_ROUTE_CONFIG = {
   comfortStopDuration: 10,
 };
 
-export const PACKAGE_RATIOS = {
-  PARCEL_RATIO: 0.42,
-};
-
-export const CONFIDENCE_THRESHOLDS = {
-  HIGH: { matchScore: 0.85, minMatches: 5 },
-  GOOD: { matchScore: 0.70, minMatches: 3 },
-  MEDIUM: { matchScore: 0.50, minMatches: 1 },
-};
-
 export const TIME_CONSTANTS = {
   FIXED_OFFICE_TIME: 33,
   FLATS_PER_FOOT: 115,

@@ -11,11 +11,6 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
     const cutoffDateStr = toLocalDateKey(cutoffDate);
 
     const usingFilter = Array.isArray(dateFilter) && dateFilter.length > 0;
-    console.log(
-      usingFilter
-        ? `[WAYPOINT HISTORY] Fetching deliveries for route ${routeId} for ${dateFilter.length} similar day(s)`
-        : `[WAYPOINT HISTORY] Fetching deliveries for route ${routeId} since ${cutoffDateStr}`
-    );
 
     // Fetch route_history flags: excluded days AND assistance days are
     // out of waypoint timing. Help days are help-adjusted in the street
@@ -44,7 +39,6 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
         excludedDates = new Set(excludedRows
           .filter(r => r.exclude_from_averages || r.auxiliary_assistance || Number(r.assistance_minutes) > 0)
           .map(r => r.date));
-        console.log(`[WAYPOINT HISTORY] Found ${excludedDates.size} excluded days to filter out`);
       }
     } catch (e) {
       console.warn('[WAYPOINT HISTORY] Failed to fetch exclusion flags, continuing without them:', e?.message);
@@ -89,20 +83,16 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
       }
 
       if (!deliveries || deliveries.length === 0) {
-        console.log('[WAYPOINT HISTORY] No historical delivery data found for this route');
         return [];
       }
 
       // Filter out waypoints from excluded days
       const filteredDeliveries = deliveries.filter(d => !excludedDates.has(d.date));
-      console.log(`[WAYPOINT HISTORY] Found ${deliveries.length} delivery records, ${filteredDeliveries.length} after exclusion filter`);
 
       const historyByDate = groupDeliveriesByDate(filteredDeliveries, offRouteMap);
 
       // Sort newest → oldest
       historyByDate.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-
-      console.log(`[WAYPOINT HISTORY] Processed ${historyByDate.length} days of data`);
 
       return historyByDate;
     } catch (e) {
@@ -142,7 +132,6 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
 
       // Filter out waypoints from excluded days (using exclusion set fetched above)
       const filteredList = list.filter(d => !excludedDates.has(d.date));
-      console.log(`[WAYPOINT HISTORY] REST fallback: ${list.length} deliveries, ${filteredList.length} after exclusion filter`);
 
       const historyByDate = groupDeliveriesByDate(filteredList, offRouteMap);
       historyByDate.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
@@ -229,8 +218,6 @@ function groupDeliveriesByDate(deliveries, offRouteMap = {}) {
       previousTime = deliveryTime;
     });
 
-    console.log(`[WAYPOINT HISTORY] ${date}: Calculated durations for ${waypoint_timings.length} waypoints`);
-
     result.push({
       date,
       waypoint_timings
@@ -242,11 +229,8 @@ function groupDeliveriesByDate(deliveries, offRouteMap = {}) {
 
 export function calculateWaypointAveragesFromDeliveries(history, waypointName = null) {
   if (!history || history.length === 0) {
-    console.log('[WAYPOINT HISTORY] No history data to calculate averages from');
     return null;
   }
-
-  console.log(`[WAYPOINT HISTORY] Calculating duration averages from ${history.length} days of data`);
 
   if (waypointName) {
     // Calculate average for single waypoint
@@ -302,9 +286,6 @@ export function calculateWaypointAveragesFromDeliveries(history, waypointName = 
       confidence: durations.length >= 10 ? 'high' : durations.length >= 5 ? 'medium' : 'low'
     });
   });
-
-  console.log(`[WAYPOINT HISTORY] Calculated duration averages for ${averages.length} waypoints:`,
-    averages.map(a => `${a.name}: ${a.averageDuration}min from prev (n=${a.sampleSize})`).join(', '));
 
   return averages;
 }

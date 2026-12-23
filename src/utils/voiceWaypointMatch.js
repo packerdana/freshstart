@@ -1,5 +1,10 @@
 // Voice waypoint matching (TEST).
 //
+// PARKED with VoiceWaypointButton (Director of Engineering, Dec 22,
+// 2026): kept deliberately, not wired into any screen yet. See the
+// header note in src/components/shared/VoiceWaypointButton.jsx.
+//
+
 // Pure helpers that turn a spoken address (from the phone's built-in
 // speech recognition) into a match against today's waypoints. Matching
 // runs locally against the known waypoint list, so a fuzzy transcript

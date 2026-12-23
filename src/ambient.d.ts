@@ -16,11 +16,6 @@ declare module './components/screens/WaypointsScreen' {
   export default Component;
 }
 
-declare module './components/screens/WaypointHistoryScreen' {
-  const Component: any;
-  export default Component;
-}
-
 declare module './components/screens/StreetTimeHistoryScreen' {
   const Component: any;
   export default Component;
