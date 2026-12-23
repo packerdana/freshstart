@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.5',
+    date: 'December 23, 2026',
+    bullets: [
+      'Count buckets instead of footage. Tap Buckets under any footage field on Today and count your full, three-quarter, half, and quarter buckets. The app turns the count into footage for you.',
+      'One full bucket is one foot of mail. Stack the mail into full buckets and judge just the last one. Between two marks, call it the higher one.',
+      'Roll and typing work exactly as before. Buckets is one more way in, and it lands as the same footage number.',
+    ],
+  },
+  {
     id: '2026.12.4',
     date: 'December 23, 2026',
     bullets: [

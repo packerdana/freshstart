@@ -33,6 +33,7 @@ import { getLocalDateString, formatTimeAMPM, parseLocalDate } from '../../utils/
 import { supabase } from '../../lib/supabase';
 import PredictionExplanation from '../shared/PredictionExplanation';
 import VolumeWheel from '../shared/VolumeWheel';
+import BucketCounter from '../shared/BucketCounter';
 import { listStuckFlags } from '../../services/stuckFlagService';
 import { stuckFlagsByDate } from '../../utils/stuckFlags';
 import { DayNoteModal } from '../shared/DayNotes';
@@ -62,6 +63,11 @@ export default function TodayScreen() {
   // Footage field whose drum wheel is open ('flats', 'letters',
   // 'curtailedFlats', 'curtailedLetters'), or null.
   const [wheelField, setWheelField] = useState(null);
+  // Footage field whose bucket counter is open (same four fields),
+  // or null. Bucket counting sits alongside the drum wheel: the
+  // carrier counts buckets, the panel converts to footage, and the
+  // commit rides the same handleInputChange a typed value uses.
+  const [bucketField, setBucketField] = useState(null);
   const [date, setDate] = useState(new Date());
   const [showCompletionDialog, setShowCompletionDialog] = useState(false);
   const [highlight744, setHighlight744] = useState(false);
@@ -1974,14 +1980,24 @@ export default function TodayScreen() {
               onChange={(e) => handleInputChange('flats', e.target.value)}
               placeholder="0.0"
             />
-            <button
-              type="button"
-              className="btn-secondary w-full -mt-2 mb-4"
-              aria-label="Roll to a flats footage value"
-              onClick={() => setWheelField('flats')}
-            >
-              Roll
-            </button>
+            <div className="flex gap-2 -mt-2 mb-4">
+              <button
+                type="button"
+                className="btn-secondary flex-1"
+                aria-label="Roll to a flats footage value"
+                onClick={() => setWheelField('flats')}
+              >
+                Roll
+              </button>
+              <button
+                type="button"
+                className="btn-secondary flex-1"
+                aria-label="Count buckets for a flats footage value"
+                onClick={() => setBucketField('flats')}
+              >
+                Buckets
+              </button>
+            </div>
           </div>
           <div>
             <Input
@@ -1992,14 +2008,24 @@ export default function TodayScreen() {
               onChange={(e) => handleInputChange('letters', e.target.value)}
               placeholder="0.0"
             />
-            <button
-              type="button"
-              className="btn-secondary w-full -mt-2 mb-4"
-              aria-label="Roll to a letters footage value"
-              onClick={() => setWheelField('letters')}
-            >
-              Roll
-            </button>
+            <div className="flex gap-2 -mt-2 mb-4">
+              <button
+                type="button"
+                className="btn-secondary flex-1"
+                aria-label="Roll to a letters footage value"
+                onClick={() => setWheelField('letters')}
+              >
+                Roll
+              </button>
+              <button
+                type="button"
+                className="btn-secondary flex-1"
+                aria-label="Count buckets for a letters footage value"
+                onClick={() => setBucketField('letters')}
+              >
+                Buckets
+              </button>
+            </div>
           </div>
           <div>
             <Input
@@ -2010,14 +2036,24 @@ export default function TodayScreen() {
               onChange={(e) => handleInputChange('curtailedFlats', e.target.value)}
               placeholder="0.0"
             />
-            <button
-              type="button"
-              className="btn-secondary w-full -mt-2 mb-4"
-              aria-label="Roll to a curtailed flats footage value"
-              onClick={() => setWheelField('curtailedFlats')}
-            >
-              Roll
-            </button>
+            <div className="flex gap-2 -mt-2 mb-4">
+              <button
+                type="button"
+                className="btn-secondary flex-1"
+                aria-label="Roll to a curtailed flats footage value"
+                onClick={() => setWheelField('curtailedFlats')}
+              >
+                Roll
+              </button>
+              <button
+                type="button"
+                className="btn-secondary flex-1"
+                aria-label="Count buckets for a curtailed flats footage value"
+                onClick={() => setBucketField('curtailedFlats')}
+              >
+                Buckets
+              </button>
+            </div>
           </div>
           <div>
             <Input
@@ -2028,14 +2064,24 @@ export default function TodayScreen() {
               onChange={(e) => handleInputChange('curtailedLetters', e.target.value)}
               placeholder="0.0"
             />
-            <button
-              type="button"
-              className="btn-secondary w-full -mt-2 mb-4"
-              aria-label="Roll to a curtailed letters footage value"
-              onClick={() => setWheelField('curtailedLetters')}
-            >
-              Roll
-            </button>
+            <div className="flex gap-2 -mt-2 mb-4">
+              <button
+                type="button"
+                className="btn-secondary flex-1"
+                aria-label="Roll to a curtailed letters footage value"
+                onClick={() => setWheelField('curtailedLetters')}
+              >
+                Roll
+              </button>
+              <button
+                type="button"
+                className="btn-secondary flex-1"
+                aria-label="Count buckets for a curtailed letters footage value"
+                onClick={() => setBucketField('curtailedLetters')}
+              >
+                Buckets
+              </button>
+            </div>
           </div>
           <Input
             id="today-parcels-input"
@@ -2792,6 +2838,22 @@ export default function TodayScreen() {
           }
           onCommit={(v) => handleInputChange(wheelField, String(v))}
           onClose={() => setWheelField(null)}
+        />
+      )}
+
+      {bucketField && (
+        <BucketCounter
+          label={
+            {
+              flats: 'Flats (Ft)',
+              letters: 'Letters (Ft)',
+              curtailedFlats: 'Curtailed Flats (Ft)',
+              curtailedLetters: 'Curtailed Letters (Ft)',
+            }[bucketField]
+          }
+          currentValue={Number(todayInputs[bucketField] || 0)}
+          onCommit={(v) => handleInputChange(bucketField, String(v))}
+          onClose={() => setBucketField(null)}
         />
       )}
 
