@@ -145,7 +145,7 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
       {isHelp && (
         <p className="text-xs text-gray-600 mb-2">
           Ask how to do something in the app, report a bug, or suggest a feature.
-          RouteWise Support answers app help questions right here. Feature ideas go up to Dana.
+          RouteWise Support answers app help questions right here, and an answer can take up to 30 minutes. Feature ideas go up to Dana.
         </p>
       )}
       {notice && <p className="text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-lg p-2 mb-2">{notice}</p>}
