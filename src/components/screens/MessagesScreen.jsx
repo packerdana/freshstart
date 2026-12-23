@@ -20,7 +20,7 @@ import { isDirectoryEligible, threadTitle } from '../../utils/messaging';
 
 // Messages (board meeting Dec 23, 2026; Dana approved the build the
 // same day). Two things live here:
-// - App Help: your thread with Keegan's support inbox. Ask how to do
+// - App Help: your thread with the RouteWise Support inbox. Ask how to do
 //   something in the app, report a bug, suggest a feature.
 // - Station texting: carriers at your own station who opted in to
 //   the directory, one to one.
@@ -145,7 +145,7 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
       {isHelp && (
         <p className="text-xs text-gray-600 mb-2">
           Ask how to do something in the app, report a bug, or suggest a feature.
-          Keegan answers app help questions right here. Feature ideas go up to Dana.
+          RouteWise Support answers app help questions right here. Feature ideas go up to Dana.
         </p>
       )}
       {notice && <p className="text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-lg p-2 mb-2">{notice}</p>}

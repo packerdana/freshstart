@@ -22,7 +22,7 @@ import { loadSetupProfile, saveSetupProfile } from '../utils/setupProfile.js';
  *
  * Two halves, in build order:
  * 1. App Help — one support thread per carrier, tied to their
- *    account. Keegan works that inbox from outside the app and may
+ *    account. RouteWise Support works that inbox from outside the app and may
  *    answer app help questions directly (Dana's standing
  *    authorization); feature suggestions get passed up to Dana.
  * 2. Station texting — an OPT-IN directory of carriers at the same
