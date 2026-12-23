@@ -9,7 +9,13 @@
 //    chart's own printed technician numbers.
 //  - CCA Table 3 rates, both TE columns.
 //  - The Article 8 daily split: 8 straight, 8 to 10 at time and a
-//    half, past 10 at double, and the day/week gross math.
+//    half, 10 to 12 at double, past 12 at two and a half times,
+//    and the day/week gross math.
+//  - The December penalty exclusion (Dana, Dec 23, 2026): inside
+//    the four service weeks starting with the week containing
+//    December 1 (2026: Nov 28 to Dec 25), there is no double time
+//    at all, hours 8 to 12 pay time and a half, and past 12 still
+//    pays two and a half times (Articles 8.4.C and 8.4.G).
 //  - Dana's configuration ruling: table, step, AND anniversary
 //    date, or there is no estimate at all. Table and step without
 //    the anniversary date returns null everywhere.
@@ -26,6 +32,8 @@ import {
   paySummaryLabel,
   payStepOptions,
   formatMoney,
+  decemberExclusionRange,
+  isDecemberExclusionDay,
   splitDayHours,
   estimateDayPay,
   estimateWeekPay,
@@ -100,14 +108,35 @@ assert.equal(paySummaryLabel({ ...full, payRole: 'technician' }), 'Table 1, Step
 assert.equal(paySummaryLabel({ payTable: 'cca', payStep: 'BBTE', payAnniversary: '2026-01-05' }), 'CCA Table 3, BB, with TE service');
 assert.equal(paySummaryLabel(noAnniversary), '', 'no label until fully configured');
 
-// --- The daily split ---
-assert.deepEqual(splitDayHours(7), { straight: 7, overtime: 0, penalty: 0 }, 'short day is all straight');
-assert.deepEqual(splitDayHours(8), { straight: 8, overtime: 0, penalty: 0 }, 'eight hours is all straight');
-assert.deepEqual(splitDayHours(9.5), { straight: 8, overtime: 1.5, penalty: 0 }, 'past 8 is overtime');
-assert.deepEqual(splitDayHours(10), { straight: 8, overtime: 2, penalty: 0 }, 'ten hours tops the overtime band');
-assert.deepEqual(splitDayHours(12), { straight: 8, overtime: 2, penalty: 2 }, 'past 10 is penalty');
-assert.deepEqual(splitDayHours(0), { straight: 0, overtime: 0, penalty: 0 });
-assert.deepEqual(splitDayHours(-3), { straight: 0, overtime: 0, penalty: 0 }, 'negative hours read as no hours');
+// --- The daily split, normal day ---
+assert.deepEqual(splitDayHours(7), { straight: 7, overtime: 0, penalty: 0, excess: 0 }, 'short day is all straight');
+assert.deepEqual(splitDayHours(8), { straight: 8, overtime: 0, penalty: 0, excess: 0 }, 'eight hours is all straight');
+assert.deepEqual(splitDayHours(9.5), { straight: 8, overtime: 1.5, penalty: 0, excess: 0 }, 'past 8 is overtime');
+assert.deepEqual(splitDayHours(10), { straight: 8, overtime: 2, penalty: 0, excess: 0 }, 'ten hours tops the overtime band');
+assert.deepEqual(splitDayHours(12), { straight: 8, overtime: 2, penalty: 2, excess: 0 }, 'past 10 is penalty, up to 12');
+assert.deepEqual(splitDayHours(13), { straight: 8, overtime: 2, penalty: 2, excess: 1 }, 'past 12 is the 2.5x band');
+assert.deepEqual(splitDayHours(0), { straight: 0, overtime: 0, penalty: 0, excess: 0 });
+assert.deepEqual(splitDayHours(-3), { straight: 0, overtime: 0, penalty: 0, excess: 0 }, 'negative hours read as no hours');
+
+// --- The December exclusion period, 2026 ---
+// Four consecutive service weeks starting with the service week
+// containing December 1, 2026: Sat Nov 28 through Fri Dec 25.
+assert.deepEqual(decemberExclusionRange(2026), { startKey: '2026-11-28', endKey: '2026-12-25' },
+  '2026 exclusion period: Nov 28 to Dec 25');
+assert.equal(isDecemberExclusionDay('2026-11-27'), false, 'Nov 27, 2026 is the day before the period');
+assert.equal(isDecemberExclusionDay('2026-11-28'), true, 'Nov 28, 2026 opens the period');
+assert.equal(isDecemberExclusionDay('2026-12-25'), true, 'Dec 25, 2026 closes the period');
+assert.equal(isDecemberExclusionDay('2026-12-26'), false, 'Dec 26, 2026 is back to normal');
+assert.equal(isDecemberExclusionDay('2026-06-17'), false, 'a June day is nowhere near the period');
+assert.equal(isDecemberExclusionDay(''), false, 'no date reads as a normal day');
+assert.equal(isDecemberExclusionDay(undefined), false, 'a missing date reads as a normal day');
+
+// Inside the period there is no 2x band: 8 to 12 is all overtime,
+// and past 12 still pays the 2.5x band.
+assert.deepEqual(splitDayHours(11, '2026-12-15'), { straight: 8, overtime: 3, penalty: 0, excess: 0 },
+  'December 11-hour day: no penalty band');
+assert.deepEqual(splitDayHours(13, '2026-12-15'), { straight: 8, overtime: 4, penalty: 0, excess: 1 },
+  'December 13-hour day: 8 straight, 4 overtime, 1 at 2.5x, no 2x hours');
 
 // --- Day gross at Step P Table 1 ($40.01) ---
 assert.equal(estimateDayPay(8, 40.01).gross, 320.08, 'straight-only day: 8 x 40.01');
@@ -117,6 +146,38 @@ assert.equal(estimateDayPay(8, null), null, 'no rate, no estimate');
 assert.equal(estimateDayPay(8, 0), null, 'a zero rate is no rate');
 assert.equal(estimateDayForProfile(full, 480).gross, 320.08, 'profile day: 480 minutes at Step P');
 assert.equal(estimateDayForProfile(full, 720).gross, 600.15, 'profile day: 720 minutes reaches penalty');
+
+// A non-December 13-hour day: 8 at 1x, 2 at 1.5x, 2 at 2x, 1 at 2.5x.
+const june13 = estimateDayPay(13, 40.01, '2026-06-17');
+assert.deepEqual(
+  { straight: june13.straight, overtime: june13.overtime, penalty: june13.penalty, excess: june13.excess },
+  { straight: 8, overtime: 2, penalty: 2, excess: 1 },
+  'June 13-hour day bands: 8, 2, 2, 1',
+);
+assert.equal(june13.gross, 700.18, 'June 13-hour day: 320.08 + 120.03 + 160.04 + 100.025');
+
+// A December-exclusion 13-hour day (Dec 15, 2026): 8 at 1x, 4 at
+// 1.5x, no 2x hours at all, 1 at 2.5x.
+const dec13 = estimateDayPay(13, 40.01, '2026-12-15');
+assert.deepEqual(
+  { straight: dec13.straight, overtime: dec13.overtime, penalty: dec13.penalty, excess: dec13.excess },
+  { straight: 8, overtime: 4, penalty: 0, excess: 1 },
+  'December 13-hour day bands: 8, 4, 0, 1',
+);
+assert.equal(dec13.gross, 660.17, 'December 13-hour day: 320.08 + 240.06 + 100.025, no double time');
+
+// The same 13 hours through the profile path, dated in December.
+assert.equal(estimateDayForProfile(full, 780, '2026-12-15').gross, 660.17,
+  'profile day: 780 December minutes split by the December rule');
+
+// A week straddling the boundary splits each day by its own date:
+// Friday Nov 27 pays the normal split, Saturday Nov 28 the
+// December split, for the same 13 hours.
+assert.equal(
+  estimateWeekPay([{ hours: 13, dateKey: '2026-11-27' }, { hours: 13, dateKey: '2026-11-28' }], 40.01),
+  1360.35,
+  'straddle week: 700.18 (Nov 27) + 660.17 (Nov 28)',
+);
 
 // --- Week gross is the sum of the daily splits ---
 assert.equal(estimateWeekPay([8, 10, 12], 40.01), 1360.34, 'three days summed day by day');

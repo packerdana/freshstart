@@ -23,7 +23,7 @@ export default function EstimatedPayCard({ reportData }) {
   const todayMinutes = (Number(reportData.officeTime722) || 0)
     + (Number(reportData.actualStreetTime) || 0)
     + (Number(reportData.officeTime744) || 0);
-  const today = estimateDayForProfile(profile, todayMinutes);
+  const today = estimateDayForProfile(profile, todayMinutes, reportData.date);
   if (!today || today.gross <= 0) return null;
 
   const week = estimateWeekSoFar(
@@ -49,7 +49,9 @@ export default function EstimatedPayCard({ reportData }) {
       ) : null}
       <p className="text-xs text-gray-500 mt-2">
         Estimate from your recorded hours and the NALC pay chart effective March 7, 2026:
-        straight time for the first 8 hours, time and a half from 8 to 10, double time past 10.
+        straight time for the first 8 hours, time and a half from 8 to 10, double time from 10 to 12,
+        and two and a half times past 12. During the December penalty exclusion period there is no
+        double time: hours 8 to 12 pay time and a half, and past 12 still pays two and a half times.
         An estimate only, before taxes and deductions. Your real check comes from the Postal Service.
       </p>
     </Card>

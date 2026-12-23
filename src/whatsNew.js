@@ -10,12 +10,22 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.9',
+    date: 'December 23, 2026',
+    bullets: [
+      'Pay estimates now follow the December rule. During the December penalty exclusion period there is no double time: estimated hours from 8 to 12 pay at time and a half.',
+      'Past 12 hours in a day now pays an estimated two and a half times your rate, in December and the rest of the year too. That is Article 8 of the National Agreement.',
+      'Outside December, the estimated split is: the first 8 hours straight, 8 to 10 at time and a half, 10 to 12 at double time, and past 12 at two and a half times.',
+      'Every pay figure is still an estimate, before taxes and before deductions. Your real check still comes from the Postal Service.',
+    ],
+  },
+  {
     id: '2026.12.8',
     date: 'December 23, 2026',
     bullets: [
       'New: estimated pay, if you want it. In setup or in Settings, under Your Pay, add your pay table, your step, and your anniversary date. It is optional, and skipping it changes nothing else. All three are needed: without the anniversary date, no estimate appears.',
       'At the end of the day, your End of Day Report can now finish with what the day paid: "Congratulations, you made an estimated amount today (before taxes)," plus your estimated week so far.',
-      'The math is the NALC pay chart effective March 7, 2026 against your recorded hours: straight time for the first 8 hours, time and a half from 8 to 10, and double time past 10.',
+      'The math is the NALC pay chart effective March 7, 2026 against your recorded hours: straight time for the first 8 hours, time and a half from 8 to 10, double time from 10 to 12, and two and a half times past 12.',
       'Every pay figure is an estimate, before taxes and before deductions. Your real check still comes from the Postal Service.',
     ],
   },

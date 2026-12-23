@@ -34,6 +34,13 @@
 // the table choice checkable (Table 1 vs Table 2 turns on Jan. 12,
 // 2013) and it anchors future step-increase rolls.
 //
+// December correction (Dana, Dec 23, 2026, verified against the
+// 2023-2026 National Agreement): there is NO penalty (double)
+// pay during the December penalty overtime exclusion period
+// (Article 8.4.C), but hours past 12 in a day pay two and a half
+// times the base rate year-round, December included (Article
+// 8.4.G). The split below is date-aware for exactly this reason.
+//
 // Day hours come from the app's own recorded totals, the same sum
 // the End Tour sanity check uses: 722 AM office + 721 street + 744
 // PM office minutes on the day's route_history row. The street
@@ -150,42 +157,107 @@ export function formatMoney(n) {
 }
 
 /* ---------- Article 8 daily split ----------
-   V1 math, kept simple and defensible: within one day, the first
-   8 hours are straight time (1x), hours past 8 up to 10 are
-   overtime (1.5x), and anything past 10 is penalty (2x).
+   Date-aware, per the 2023-2026 National Agreement:
+   - Normal day: the first 8 hours are straight time (1x), hours
+     past 8 up to 10 are overtime (1.5x, Article 8.4.A), hours
+     past 10 up to 12 are penalty (2x, Article 8.4.C), and hours
+     past 12 pay two and a half times (2.5x, Article 8.4.G).
+   - Day inside the December penalty overtime exclusion period:
+     NO penalty tier at all (Article 8.4.C: penalty pay "will not
+     be paid for any hours worked in the month of December"), so
+     hours past 8 up to 12 are all overtime (1.5x), and hours past
+     12 still pay 2.5x, because Article 8.4.G has no December
+     exclusion and applies year-round.
+   "December" in Article 8.4.C means the penalty overtime
+   exclusion period: per the JCAM, four consecutive service weeks
+   identified each year in the Postal Bulletin. The helper below
+   computes it as the four consecutive service weeks (Saturday to
+   Friday) starting with the service week that contains
+   December 1 of the day's year. For 2026 that is Saturday
+   November 28, 2026 through Friday December 25, 2026.
    The weekly side of Article 8 (overtime past 40, penalty past
-   56 in the Saturday-to-Friday service week) is NOT layered on
-   top in v1: the weekly figure is the sum of the daily-split
-   estimates. That understates a week where a carrier crosses 40
-   straight hours without a daily-OT day, and it is the documented
-   future refinement, noted here rather than built. */
+   56 in the Saturday-to-Friday service week, and Article 8.4.G's
+   beyond-60-in-a-week 2.5x tier) is NOT layered on top in v1:
+   the weekly figure is the sum of the daily-split estimates,
+   each day split by its own date. That understates a week where
+   a carrier crosses 40 straight hours without a daily-OT day,
+   and it is the documented future refinement, noted here rather
+   than built. */
 
-export function splitDayHours(hours) {
-  const h = typeof hours === 'number' && isFinite(hours) && hours > 0 ? hours : 0;
-  const straight = Math.min(h, 8);
-  const overtime = Math.min(Math.max(h - 8, 0), 2);
-  const penalty = Math.max(h - 10, 0);
-  return { straight, overtime, penalty };
+// The December penalty overtime exclusion period for a year, as
+// { startKey, endKey } YYYY-MM-DD strings: the four consecutive
+// service weeks starting with the service week (Saturday to
+// Friday) that contains December 1.
+export function decemberExclusionRange(year) {
+  const y = Number(year);
+  if (!Number.isInteger(y)) return null;
+  const dec1 = new Date(y, 11, 1);
+  // Days back from Dec 1 to that week's Saturday (getDay: Sun 0
+  // through Sat 6; a Saturday start is 0 back, a Sunday 1 back).
+  const start = new Date(y, 11, 1 - ((dec1.getDay() + 1) % 7));
+  const end = new Date(start);
+  end.setDate(end.getDate() + 27);
+  return { startKey: localDateKey(start), endKey: localDateKey(end) };
 }
 
-// One day's estimated gross pay at an hourly rate. Gross, before
-// taxes and before any deductions. Null when there is no rate.
-export function estimateDayPay(hours, rate) {
+// Is this YYYY-MM-DD day inside the December penalty overtime
+// exclusion period (Article 8.4.C, JCAM definition above)?
+export function isDecemberExclusionDay(dateKey) {
+  if (typeof dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(dateKey)) return false;
+  const range = decemberExclusionRange(Number(dateKey.slice(0, 4)));
+  if (!range) return false;
+  const key = dateKey.slice(0, 10);
+  return key >= range.startKey && key <= range.endKey;
+}
+
+// Split one day's hours into rate bands. The second argument is
+// the day's own YYYY-MM-DD date: the December exclusion turns on
+// the date, so a week straddling the boundary splits each day by
+// its own date. No date (or an unparseable one) reads as a normal
+// day. Returns straight (1x), overtime (1.5x), penalty (2x, the
+// 10-to-12 band, zero in the exclusion period), and excess (2.5x,
+// everything past 12, Article 8.4.G).
+export function splitDayHours(hours, dateKey) {
+  const h = typeof hours === 'number' && isFinite(hours) && hours > 0 ? hours : 0;
+  const straight = Math.min(h, 8);
+  const pastEight = Math.max(h - 8, 0);
+  const overtime = isDecemberExclusionDay(dateKey)
+    ? Math.min(pastEight, 4)
+    : Math.min(pastEight, 2);
+  const penalty = isDecemberExclusionDay(dateKey)
+    ? 0
+    : Math.min(Math.max(h - 10, 0), 2);
+  const excess = Math.max(h - 12, 0);
+  return { straight, overtime, penalty, excess };
+}
+
+// One day's estimated gross pay at an hourly rate, split by the
+// day's own date when one is given. Gross, before taxes and
+// before any deductions. Null when there is no rate.
+export function estimateDayPay(hours, rate, dateKey) {
   if (typeof rate !== 'number' || !isFinite(rate) || rate <= 0) return null;
   const h = typeof hours === 'number' && isFinite(hours) && hours > 0 ? hours : 0;
-  const s = splitDayHours(h);
-  const gross = roundCents(s.straight * rate + s.overtime * rate * 1.5 + s.penalty * rate * 2);
-  return { hours: h, straight: s.straight, overtime: s.overtime, penalty: s.penalty, rate, gross };
+  const s = splitDayHours(h, dateKey);
+  const gross = roundCents(
+    s.straight * rate + s.overtime * rate * 1.5 + s.penalty * rate * 2 + s.excess * rate * 2.5,
+  );
+  return {
+    hours: h, straight: s.straight, overtime: s.overtime, penalty: s.penalty, excess: s.excess, rate, gross,
+  };
 }
 
 // A week's estimated gross: the sum of the daily-split estimates,
-// one per day-hours entry. Null when there is no rate.
+// one per entry. Entries are plain hour numbers (normal-day split)
+// or { hours, dateKey } objects, so the week aggregation splits
+// every day by its own date. Null when there is no rate.
 export function estimateWeekPay(dayHoursList, rate) {
   if (typeof rate !== 'number' || !isFinite(rate) || rate <= 0) return null;
   if (!Array.isArray(dayHoursList)) return null;
   let gross = 0;
-  for (const h of dayHoursList) {
-    const day = estimateDayPay(h, rate);
+  for (const entry of dayHoursList) {
+    const day = entry && typeof entry === 'object'
+      ? estimateDayPay(entry.hours, rate, entry.dateKey)
+      : estimateDayPay(entry, rate);
     if (day) gross += day.gross;
   }
   return roundCents(gross);
@@ -205,9 +277,9 @@ export function dayPaidMinutes(entry) {
 
 // Today's estimated pay for a setup profile, or null when pay is
 // not configured (Dana's ruling: no anniversary date, no estimate).
-export function estimateDayForProfile(profile, minutes) {
+export function estimateDayForProfile(profile, minutes, dateKey) {
   if (!isPayConfigured(profile)) return null;
-  return estimateDayPay((Number(minutes) || 0) / 60, hourlyRateFor(profile));
+  return estimateDayPay((Number(minutes) || 0) / 60, hourlyRateFor(profile), dateKey);
 }
 
 // The week's estimated pay so far, in the postal service week
@@ -220,7 +292,7 @@ export function estimateDayForProfile(profile, minutes) {
 export function estimateWeekSoFar(profile, todayKey, todayMinutes, weekEntries) {
   if (!isPayConfigured(profile)) return null;
   const rate = hourlyRateFor(profile);
-  const today = estimateDayPay((Number(todayMinutes) || 0) / 60, rate);
+  const today = estimateDayPay((Number(todayMinutes) || 0) / 60, rate, todayKey);
   if (!today) return null;
   const anchor = new Date(String(todayKey) + 'T00:00:00');
   if (isNaN(anchor)) return { today, weekGross: today.gross, daysCounted: today.hours > 0 ? 1 : 0 };
@@ -228,13 +300,15 @@ export function estimateWeekSoFar(profile, todayKey, todayMinutes, weekEntries) 
   const endDate = getWorkweekStart(anchor);
   endDate.setDate(endDate.getDate() + 6);
   const endKey = localDateKey(endDate);
-  const dayHours = [today.hours];
+  // Every day is split by its own date: a week can straddle the
+  // December exclusion boundary, and each side pays differently.
+  const dayHours = [{ hours: today.hours, dateKey: todayKey }];
   let daysCounted = today.hours > 0 ? 1 : 0;
   for (const entry of Array.isArray(weekEntries) ? weekEntries : []) {
     const key = entryDateKey(entry);
     if (!key || key === todayKey || key < startKey || key > endKey) continue;
     const minutes = dayPaidMinutes(entry);
-    if (minutes > 0) { dayHours.push(minutes / 60); daysCounted += 1; }
+    if (minutes > 0) { dayHours.push({ hours: minutes / 60, dateKey: key }); daysCounted += 1; }
   }
   return { today, weekGross: estimateWeekPay(dayHours, rate), daysCounted };
 }
