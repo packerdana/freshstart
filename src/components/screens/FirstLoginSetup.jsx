@@ -9,6 +9,9 @@ import {
   evalToDecimalHours, logLabel, lunchLabel, rotatingNsds, parseISODate,
   nsdLabel, setupTypeToRouteType,
 } from '../../utils/setupProfile';
+import {
+  payStepOptions, hourlyRateFor, isPayConfigured, paySummaryLabel, formatMoney,
+} from '../../utils/payEstimate';
 
 // First-login setup: the seven-step flow from the approved setup mockup
 // (routewise-setup-mockup space, approved by Dana Dec 18, 2026 and
@@ -871,6 +874,32 @@ export default function FirstLoginSetup({ user, onComplete, onSkip }) {
     </div>
   );
 
+  /* Pay estimator status inside the step 6 pay section: either the
+     carrier is fully set up (table, step, and anniversary date, per
+     Dana's ruling) or the section says plainly what is still missing
+     and that no estimate appears until then. */
+  const payStatusLine = () => {
+    if (isPayConfigured(profile)) {
+      return (
+        <p className="text-sm text-green-800 bg-green-50 border border-green-200 rounded-lg px-3 py-2 mt-4">
+          You are set: {paySummaryLabel(profile)} at {formatMoney(hourlyRateFor(profile))} an hour on the March 7, 2026 chart. Your End of Day Report will end with an estimated pay line.
+        </p>
+      );
+    }
+    const started = profile.payTable || profile.payStep || profile.payAnniversary;
+    if (!started) return null;
+    const missing = [];
+    if (!profile.payTable) missing.push('your pay table');
+    if (profile.payTable && !profile.payStep) missing.push('your step');
+    if (!profile.payAnniversary) missing.push('your anniversary date');
+    if (!missing.length) return null;
+    return (
+      <p className="text-sm text-amber-800 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 mt-4">
+        Almost there. Add {missing.join(' and ')} and the estimated pay line switches on. Until then, no estimate appears.
+      </p>
+    );
+  };
+
   /* ---------- Step 6: Schedule ---------- */
   const nsdPreview = () => {
     if (!profile.nsdNext) return null;
@@ -960,6 +989,47 @@ export default function FirstLoginSetup({ user, onComplete, onSkip }) {
             onChange={(e) => setP('restrictionNote', e.target.value)} className={inputCls(false)} />
         </div>
       ) : null}
+      <div className="rounded-xl border border-gray-200 bg-white p-4 mt-6">
+        <h2 className="text-base font-bold text-gray-900">Your pay <span className="text-xs font-normal text-gray-500">optional</span></h2>
+        <p className="text-sm text-gray-600 mt-1">Only if you want your pay calculated. Add your pay table, your step, and your anniversary date, and RouteWise ends each day with an estimated pay line, figured from your recorded hours and the NALC pay chart. The anniversary date is required: without it, no estimate appears. Skip this whole section and nothing else changes.</p>
+        <div className="mt-4 mb-4">
+          <FieldLabel>Pay table</FieldLabel>
+          <Hint>Table 1 is a career appointment before January 12, 2013. Table 2 is January 12, 2013 or later. CCAs are on Table 3.</Hint>
+          <div className="mt-1">
+            <Chips
+              options={[['table1', 'Table 1'], ['table2', 'Table 2'], ['cca', 'CCA (Table 3)']]}
+              value={profile.payTable}
+              onPick={(v) => { setP('payTable', v); setP('payStep', ''); }}
+            />
+          </div>
+        </div>
+        {profile.payTable ? (
+          <div className="mb-4">
+            <FieldLabel>Your step</FieldLabel>
+            <div className="mt-2">
+              <Chips options={payStepOptions(profile.payTable)} value={profile.payStep} onPick={(v) => setP('payStep', v)} />
+            </div>
+          </div>
+        ) : null}
+        <div className="mb-4">
+          <FieldLabel>Your job on the chart</FieldLabel>
+          <Hint>Carrier Technicians get the chart's extra 2.1 percent.</Hint>
+          <div className="mt-1">
+            <Chips
+              options={[['carrier', 'City Carrier'], ['technician', 'Carrier Technician']]}
+              value={profile.payRole}
+              onPick={(v) => setP('payRole', v)}
+            />
+          </div>
+        </div>
+        <div>
+          <FieldLabel htmlFor="fAnniv">Anniversary date</FieldLabel>
+          <Hint>Your career appointment date, the date your step increases roll from. Required for the estimate.</Hint>
+          <input id="fAnniv" type="date" value={profile.payAnniversary}
+            onChange={(e) => setP('payAnniversary', e.target.value)} className={inputCls(false)} />
+        </div>
+        {payStatusLine()}
+      </div>
     </div>
   );
 
@@ -986,6 +1056,7 @@ export default function FirstLoginSetup({ user, onComplete, onSkip }) {
       : { on: false, t: 'Route weather', s: 'Needs a ZIP, yours or the office one', add: 1, addLabel: 'Add ZIP' });
     if (profile.logMode === 'neither') rows.push({ on: true, t: 'No lunch or break prompts', s: 'Like you asked', add: null });
     if (profile.nsdType === 'Rotating') rows.push({ on: true, t: 'NSD rotation', s: 'Rolls a day later each week, long weekends included', add: null });
+    if (isPayConfigured(profile)) rows.push({ on: true, t: 'Estimated pay at the end of the day', s: 'From your recorded hours and the NALC pay chart, always labeled an estimate', add: null });
     return rows;
   };
 
@@ -1006,6 +1077,7 @@ export default function FirstLoginSetup({ user, onComplete, onSkip }) {
       { label: 'Evaluated', value: offH || stH ? [offH && minsLabel(offH) + ' office', stH && minsLabel(stH) + ' street'].filter(Boolean).join(', ') : 'Not answered', step: 4 },
       { label: 'NSD', value: nsdLabel(profile) || 'Not answered', step: 6 },
       { label: 'Overtime', value: profile.ot || 'Not answered', step: 6 },
+      { label: 'Pay estimate', value: isPayConfigured(profile) ? paySummaryLabel(profile) : ((profile.payTable || profile.payStep || profile.payAnniversary) ? 'Not finished, no estimate yet' : 'Not answered'), step: 6 },
     ];
     return (
       <div>

@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.8',
+    date: 'December 23, 2026',
+    bullets: [
+      'New: estimated pay, if you want it. In setup or in Settings, under Your Pay, add your pay table, your step, and your anniversary date. It is optional, and skipping it changes nothing else. All three are needed: without the anniversary date, no estimate appears.',
+      'At the end of the day, your End of Day Report can now finish with what the day paid: "Congratulations, you made an estimated amount today (before taxes)," plus your estimated week so far.',
+      'The math is the NALC pay chart effective March 7, 2026 against your recorded hours: straight time for the first 8 hours, time and a half from 8 to 10, and double time past 10.',
+      'Every pay figure is an estimate, before taxes and before deductions. Your real check still comes from the Postal Service.',
+    ],
+  },
+  {
     id: '2026.12.7',
     date: 'December 23, 2026',
     bullets: [

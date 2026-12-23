@@ -6,6 +6,7 @@ import Button from './Button';
 import WhereTheDayWentCard from './eod/WhereTheDayWentCard';
 import MorningNumberScoreboardCard from './eod/MorningNumberScoreboardCard';
 import SlowestStretchCard from './eod/SlowestStretchCard';
+import EstimatedPayCard from './eod/EstimatedPayCard';
 
 export default function EndOfDayReport({ reportData, onClose }) {
   const {
@@ -290,6 +291,8 @@ export default function EndOfDayReport({ reportData, onClose }) {
             <WhereTheDayWentCard reportData={reportData} />
             <MorningNumberScoreboardCard reportData={reportData} />
             <SlowestStretchCard reportData={reportData} />
+            {/* Estimated pay (Dana, Dec 23 2026): standalone card, renders nothing unless pay is fully set up. */}
+            <EstimatedPayCard reportData={reportData} />
 
             {officePerformance && (
               <Card className="bg-gradient-to-br from-indigo-50 to-blue-50 border-2 border-indigo-200">

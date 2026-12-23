@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { format } from 'date-fns';
-import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug, CloudSun, Hand, Sun, Flag, MessageCircle } from 'lucide-react';
+import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug, CloudSun, Hand, Sun, Flag, MessageCircle, DollarSign } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import RouteSetupModal from '../shared/RouteSetupModal';
@@ -24,6 +24,8 @@ import {
   unblockCarrier,
 } from '../../services/messagingService';
 import { currentBuildStamp } from '../../utils/buildInfo';
+import { loadSetupProfile, saveSetupProfile, blankSetupProfile } from '../../utils/setupProfile';
+import { payStepOptions, hourlyRateFor, isPayConfigured, paySummaryLabel, formatMoney } from '../../utils/payEstimate';
 import { WhatsNewModal } from '../shared/WhatsNew';
 import { useDisplayPref } from '../../utils/displayPrefs';
 
@@ -354,6 +356,156 @@ function StationMessagesSettings() {
               </p>
             </div>
           )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// Pay estimator settings (Dec 23, 2026): the same optional pay
+// answers the setup flow asks, editable here. Stored in the setup
+// profile like the other profile answers. Dana's ruling: the
+// estimate exists only when pay table, step, AND anniversary date
+// are all present; anything less and the End of Day Report shows
+// no pay line at all.
+function PayEstimateSettings() {
+  const user = useAuthStore((state) => state.user);
+  const [loaded, setLoaded] = useState(false);
+  const [payTable, setPayTable] = useState('');
+  const [payStep, setPayStep] = useState('');
+  const [payAnniversary, setPayAnniversary] = useState('');
+  const [payRole, setPayRole] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  useEffect(() => {
+    const profile = loadSetupProfile(user);
+    if (profile) {
+      setPayTable(profile.payTable || '');
+      setPayStep(profile.payStep || '');
+      setPayAnniversary(profile.payAnniversary || '');
+      setPayRole(profile.payRole || '');
+    }
+    setLoaded(true);
+  }, [user]);
+
+  const draft = { payTable, payStep, payAnniversary, payRole };
+  const configured = isPayConfigured(draft);
+  const started = !!(payTable || payStep || payAnniversary);
+  const missing = [];
+  if (!payTable) missing.push('your pay table');
+  if (payTable && !payStep) missing.push('your step');
+  if (!payAnniversary) missing.push('your anniversary date');
+
+  const pickTable = (v) => {
+    setPayTable(v);
+    if (v !== payTable) setPayStep('');
+  };
+
+  const handleSave = async () => {
+    if (!user?.id || busy) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      const base = loadSetupProfile(user) || blankSetupProfile();
+      const landed = await saveSetupProfile({ ...base, payTable, payStep, payAnniversary, payRole }, user.id);
+      setMsg(landed === 'account'
+        ? (configured
+          ? 'Saved. Your End of Day Report will end with an estimated pay line.'
+          : 'Saved. No estimated pay line will appear until the pay answers are complete.')
+        : 'That did not save to the account. Your answers are kept on this device; try again when you have signal.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const chip = (value, label, current, onPick) => {
+    const on = current === value;
+    return (
+      <button
+        key={value}
+        type="button"
+        aria-pressed={on}
+        onClick={() => onPick(on ? '' : value)}
+        className={`px-3.5 py-2 rounded-full border text-sm font-medium transition-colors ${on ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-gray-300 text-gray-700 hover:border-blue-400'}`}
+      >
+        {label}
+      </button>
+    );
+  };
+
+  return (
+    <Card>
+      <div className="flex items-center gap-3 mb-4">
+        <div className="w-10 h-10 bg-green-100 rounded-lg flex items-center justify-center">
+          <DollarSign className="w-5 h-5 text-green-600" />
+        </div>
+        <div>
+          <h3 className="text-lg font-bold text-gray-900">Your Pay</h3>
+          <p className="text-xs text-gray-600">Estimated pay at the end of the day</p>
+        </div>
+      </div>
+
+      {!loaded ? (
+        <p className="text-sm text-gray-500">Loading…</p>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-sm text-gray-700">
+            Optional, only if you want your pay calculated. Add your pay
+            table, your step, and your anniversary date, and your End of
+            Day Report ends with an estimated pay line, figured from your
+            recorded hours and the NALC pay chart effective March 7, 2026.{' '}
+            <b>The anniversary date is required:</b> without it, no estimate
+            appears. Leave it all blank and nothing else changes.
+          </p>
+          <div>
+            <p className="text-xs font-semibold text-gray-700 mb-1.5">Pay table</p>
+            <div className="flex flex-wrap gap-2">
+              {chip('table1', 'Table 1', payTable, pickTable)}
+              {chip('table2', 'Table 2', payTable, pickTable)}
+              {chip('cca', 'CCA (Table 3)', payTable, pickTable)}
+            </div>
+            <p className="text-xs text-gray-500 mt-1.5">Table 1 is a career appointment before January 12, 2013. Table 2 is January 12, 2013 or later.</p>
+          </div>
+          {payTable ? (
+            <div>
+              <p className="text-xs font-semibold text-gray-700 mb-1.5">Your step</p>
+              <div className="flex flex-wrap gap-2">
+                {payStepOptions(payTable).map(([v, l]) => chip(v, l, payStep, setPayStep))}
+              </div>
+            </div>
+          ) : null}
+          <div>
+            <p className="text-xs font-semibold text-gray-700 mb-1.5">Your job on the chart</p>
+            <div className="flex flex-wrap gap-2">
+              {chip('carrier', 'City Carrier', payRole, setPayRole)}
+              {chip('technician', 'Carrier Technician', payRole, setPayRole)}
+            </div>
+            <p className="text-xs text-gray-500 mt-1.5">Carrier Technicians get the chart's extra 2.1 percent.</p>
+          </div>
+          <div>
+            <label htmlFor="payAnniversary" className="text-xs font-semibold text-gray-700">Anniversary date (your career appointment date)</label>
+            <input
+              id="payAnniversary"
+              type="date"
+              value={payAnniversary}
+              onChange={(e) => setPayAnniversary(e.target.value)}
+              className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            />
+          </div>
+          {configured ? (
+            <p className="text-sm text-green-800 bg-green-50 border border-green-200 rounded-lg px-3 py-2">
+              You are set: {paySummaryLabel(draft)} at {formatMoney(hourlyRateFor(draft))} an hour. Every pay figure the app shows is an estimate, before taxes.
+            </p>
+          ) : started && missing.length ? (
+            <p className="text-sm text-amber-800 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">
+              Almost there. Add {missing.join(' and ')} and the estimated pay line switches on. Until then, no estimate appears.
+            </p>
+          ) : null}
+          <Button onClick={handleSave} disabled={busy} className="w-full">
+            {busy ? 'Saving…' : 'Save'}
+          </Button>
+          {msg && <p className="text-xs text-gray-600">{msg}</p>}
         </div>
       )}
     </Card>
@@ -876,6 +1028,8 @@ export default function SettingsScreen() {
       </Card>
 
       <StationMessagesSettings />
+
+      <PayEstimateSettings />
 
       <Card className="border-2 border-red-200 bg-red-50">
         <div className="flex items-center gap-3 mb-4">

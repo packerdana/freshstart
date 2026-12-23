@@ -43,6 +43,14 @@ export function blankSetupProfile() {
     // carrier_profiles table (migration 20261223000000); this field
     // is the setup-profile copy of the same answer.
     directoryVisible: false,
+    // Pay estimator (Dec 23, 2026): all optional, and the estimate
+    // exists only when table, step, AND anniversary date are all
+    // present (Dana's ruling: no anniversary date, no estimate).
+    // payTable is 'table1' | 'table2' | 'cca', payStep a step key
+    // from utils/payEstimate, payAnniversary the career appointment
+    // date (YYYY-MM-DD), payRole 'carrier' | 'technician'. Rates
+    // and math live in utils/payEstimate.
+    payTable: '', payStep: '', payAnniversary: '', payRole: '',
     // Per-route answers with no routes column, keyed by route number:
     // { collections, pickups, latestCollection, baseUnknown, zip, mix }
     routeExtras: {},
