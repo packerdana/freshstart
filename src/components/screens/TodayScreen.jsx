@@ -39,6 +39,7 @@ import { stuckFlagsByDate } from '../../utils/stuckFlags';
 import { DayNoteModal } from '../shared/DayNotes';
 import { decemberNumbersLine } from '../../services/perRouteModelService';
 import { listDayFlags, createDayFlag } from '../../services/dayFlagsService';
+import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { activeDayFlags, canAddDayFlag, isUsuallyOn, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX } from '../../utils/dayFlags';
 
 export default function TodayScreen() {
@@ -68,6 +69,23 @@ export default function TodayScreen() {
   // carrier counts buckets, the panel converts to footage, and the
   // commit rides the same handleInputChange a typed value uses.
   const [bucketField, setBucketField] = useState(null);
+  // Office-time basis (board decision, Dec 23, 2026): 'standard'
+  // (18-and-8 formula) or 'ownAverage' (the carrier's own pace).
+  // Lives on the setup profile next to the pay answers; the toggle
+  // under Projected depart and the Settings card write the same
+  // field. Local state drives the prediction effect so a tap
+  // recomputes the morning numbers immediately.
+  const authUser = useAuthStore((state) => state.user);
+  const [officeBasis, setOfficeBasis] = useState('standard');
+  useEffect(() => {
+    setOfficeBasis(officeTimeBasisOf(loadSetupProfile(authUser)));
+  }, [authUser]);
+  const handleOfficeBasisChange = (next) => {
+    setOfficeBasis(next);
+    if (!authUser?.id) return;
+    const base = loadSetupProfile(authUser) || blankSetupProfile();
+    saveSetupProfile({ ...base, officeTimeBasis: next }, authUser.id).catch(() => {});
+  };
   const [date, setDate] = useState(new Date());
   const [showCompletionDialog, setShowCompletionDialog] = useState(false);
   const [highlight744, setHighlight744] = useState(false);
@@ -557,7 +575,7 @@ export default function TodayScreen() {
 
       try {
         const pauseMinutes = Math.round((waypointPausedSeconds || 0) / 60);
-        const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus, weatherCtx);
+        const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus, weatherCtx, { officeTimeBasis: officeBasis });
         setPrediction(pred);
 
         // Morning-number snapshot (Dana, Dec 17 2026). The live
@@ -598,7 +616,7 @@ export default function TodayScreen() {
     }
 
     loadPrediction();
-  }, [todayInputs, history, waypoints, currentRouteId, getCurrentRouteConfig, routeDayFlags]);
+  }, [todayInputs, history, waypoints, currentRouteId, getCurrentRouteConfig, routeDayFlags, officeBasis]);
 
   // Autosave critical volumes to Supabase so mobile state loss can't wipe them.
   const [volumesSaveError, setVolumesSaveError] = useState(null);
@@ -1265,7 +1283,12 @@ export default function TodayScreen() {
       
       try {
         if (prediction && typeof prediction === 'object') {
-          const predOfficeTime = prediction.officeTime;
+          // Store the FORMULA office time as predicted_office_time,
+          // never the basis-applied number: history residuals and
+          // the own-average pace factor are both computed against
+          // the 18/8 formula, so storing an adjusted value would
+          // make them chase their own tail (Dec 23, 2026).
+          const predOfficeTime = prediction.officeTimeFormula ?? prediction.officeTime;
           const predStreetTime = prediction.streetTime;
           const predReturnTime = prediction.returnTimeEstimate?.predictedReturnTime;
 
@@ -1621,11 +1644,22 @@ export default function TodayScreen() {
     const devParts = [];
     if (dev.loadDeviationMinutes) devParts.push(`load ran ${Math.abs(dev.loadDeviationMinutes)} min ${dev.loadDeviationMinutes > 0 ? 'over' : 'under'} typical`);
     if (dev.officeDeviationMinutes) devParts.push(`office ran ${Math.abs(dev.officeDeviationMinutes)} min ${dev.officeDeviationMinutes > 0 ? 'over' : 'under'} the estimate`);
+    const ob = prediction.officeBasis || null;
+    const officeMin = (m) => `about ${Math.round(m)} min`;
     return {
       headline: fmt(prediction.safeDepartTime || prediction.projectedDepartTime),
       split: prediction.leaveOfficeTime
         ? `Office done about ${fmt(prediction.leaveOfficeTime)} + ${loadText}.`
         : `${loadText}.`,
+      basis: ob
+        ? (ob.used === 'ownAverage'
+          ? `Office basis: your average pace (${officeMin(prediction.officeTime || 0)} of office). Standard 18/8 would say ${officeMin(ob.standardMinutes)}.`
+          : ob.learning
+            ? `Office basis: Standard 18/8 (${officeMin(ob.standardMinutes)} of office). Your average pace is still learning (${ob.daysUsed} of ${ob.minDays} days logged), so the standard is running.`
+            : ob.ownAverageMinutes != null
+              ? `Office basis: Standard 18/8 (${officeMin(ob.standardMinutes)} of office). Your average pace would say ${officeMin(ob.ownAverageMinutes)}.`
+              : `Office basis: Standard 18/8 (${officeMin(ob.standardMinutes)} of office).`)
+        : null,
       middle: safe.applied && safe.marginMinutes > 0 && prediction.pointDepartTime
         ? `Middle estimate ${fmt(prediction.pointDepartTime)} — the time above adds a ${safe.marginMinutes} min safety margin, so you beat it on about 4 of 5 mornings like this.`
         : null,
@@ -1801,6 +1835,28 @@ export default function TodayScreen() {
               {departDisplay.middle && (
                 <p className="text-xs text-gray-500 mt-1">{departDisplay.middle}</p>
               )}
+              {departDisplay.basis && (
+                <p className="text-xs text-gray-700 mt-1">{departDisplay.basis}</p>
+              )}
+              <div className="flex gap-2 mt-2">
+                {[
+                  { value: 'standard', label: 'Standard 18/8' },
+                  { value: 'ownAverage', label: 'Your average pace' },
+                ].map((opt) => {
+                  const on = officeBasis === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => handleOfficeBasisChange(opt.value)}
+                      className={`px-3 py-1.5 rounded-full border text-xs font-medium transition-colors ${on ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-gray-300 text-gray-700 hover:border-blue-400'}`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -2531,6 +2587,12 @@ export default function TodayScreen() {
                       <p className="text-xs text-gray-500 mt-1">
                         Office done about {new Date(prediction.leaveOfficeTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
                         {prediction?.loadTruckTime ? ` + load ${Math.round(prediction.loadTruckTime)} min${prediction.loadTruckTimeSource === 'actual' ? ' (recorded)' : ' (est.)'}` : ''}
+                      </p>
+                    )}
+                    {prediction?.officeBasis && (
+                      <p className="text-xs text-gray-500 mt-1">
+                        Office basis: {prediction.officeBasis.used === 'ownAverage' ? 'your average pace' : 'Standard 18/8'}
+                        {prediction.officeBasis.learning ? ' (your average is still learning)' : ''}
                       </p>
                     )}
                   </div>

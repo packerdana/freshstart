@@ -75,26 +75,101 @@ function usableResiduals(values) {
 }
 
 /**
- * Office residuals from route history: actual 722 - the office time
- * the app predicted that morning (stored predicted_office_time).
- * Excluded days, missing values, and implausible office times are
- * skipped. No December pool: the Dec 17, 2026 analysis found no
- * December 722 effect beyond volume — December's problem is load,
- * which keeps its own December pool in smart-load-monitor.
+ * Usable office days from route history as { actual, predicted }
+ * pairs: the day's actual 722 against the office time the app
+ * predicted that morning (stored predicted_office_time, which is
+ * ALWAYS the 18/8 formula value — predictionService stores
+ * officeTimeFormula there, never a pace-adjusted number, so these
+ * pairs never chase their own tail). Excluded days, missing values,
+ * and implausible office times are skipped. No December pool: the
+ * Dec 17, 2026 analysis found no December 722 effect beyond
+ * volume — December's problem is load, which keeps its own
+ * December pool in smart-load-monitor.
+ *
+ * This one selector feeds both the residuals below and the
+ * own-average pace factor further down, so the two can never drift
+ * onto different definitions of a usable day.
  */
-export function officeResidualsFromHistory(history) {
-  const residuals = [];
+function usableOfficeDayPairs(history) {
+  const pairs = [];
   for (const day of history || []) {
     if (!day || day.excludeFromAverages || day.exclude_from_averages) continue;
     const actual = Number(day.officeTime ?? day.office_time ?? 0) || 0;
     const predicted = Number(day.predictedOfficeTime ?? day.predicted_office_time ?? 0) || 0;
     if (actual < 15 || actual > 180) continue;
     if (predicted < 15 || predicted > 180) continue;
-    const residual = actual - predicted;
-    if (Math.abs(residual) > 90) continue; // timer accident, not a morning
-    residuals.push(residual);
+    if (Math.abs(actual - predicted) > 90) continue; // timer accident, not a morning
+    pairs.push({ actual, predicted });
   }
-  return residuals;
+  return pairs;
+}
+
+/**
+ * Office residuals from route history: actual 722 - predicted.
+ */
+export function officeResidualsFromHistory(history) {
+  return usableOfficeDayPairs(history).map((p) => p.actual - p.predicted);
+}
+
+/**
+ * Own-average office pace (Dana, board meeting Dec 23, 2026): the
+ * carrier can run the office estimate on the 18/8 standard or on
+ * their own actual average pace. The pace is a single factor fitted
+ * from the route's own usable days: sum of actual 722 divided by
+ * sum of the formula office time for those same days. A carrier
+ * who cases 10% faster than the formula gets factor 0.9, and
+ * today's formula time scales by it. One ratio of sums (not an
+ * average of daily ratios), so a big-mail day weighs more than a
+ * light one, the same way the morning actually feels.
+ *
+ * Below MIN_OFFICE_PACE_DAYS usable days the factor is reported
+ * but NOT ready: the standard keeps running and the UI says the
+ * average is still learning.
+ */
+export const MIN_OFFICE_PACE_DAYS = 5;
+
+export function officePaceFromHistory(history) {
+  const pairs = usableOfficeDayPairs(history);
+  const daysUsed = pairs.length;
+  if (!daysUsed) {
+    return { factor: null, daysUsed: 0, ready: false, minDays: MIN_OFFICE_PACE_DAYS };
+  }
+  const sumActual = pairs.reduce((s, p) => s + p.actual, 0);
+  const sumPredicted = pairs.reduce((s, p) => s + p.predicted, 0);
+  return {
+    factor: sumPredicted > 0 ? sumActual / sumPredicted : null,
+    daysUsed,
+    ready: daysUsed >= MIN_OFFICE_PACE_DAYS,
+    minDays: MIN_OFFICE_PACE_DAYS,
+  };
+}
+
+/**
+ * Apply the carrier's chosen office-time basis to today's formula
+ * office time. 'ownAverage' only takes over when the pace is ready
+ * (enough usable days); otherwise the standard runs and `learning`
+ * says the carrier asked for their average but it is not there yet.
+ * 'standard' reproduces the formula exactly.
+ */
+export function applyOfficeBasis(formulaMinutes, basis, pace) {
+  const formula = Number(formulaMinutes) || 0;
+  const factor = pace?.factor;
+  if (basis === 'ownAverage' && pace?.ready && Number.isFinite(factor) && factor > 0) {
+    return {
+      minutes: formula * factor,
+      basisUsed: 'ownAverage',
+      learning: false,
+      factor,
+      daysUsed: pace.daysUsed,
+    };
+  }
+  return {
+    minutes: formula,
+    basisUsed: 'standard',
+    learning: basis === 'ownAverage',
+    factor: Number.isFinite(factor) ? factor : null,
+    daysUsed: pace?.daysUsed || 0,
+  };
 }
 
 /**

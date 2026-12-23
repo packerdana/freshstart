@@ -22,6 +22,8 @@ import { isAnchorsOnly } from '../../utils/waypointTemplateSync';
 import useBreakStore from '../../stores/breakStore';
 import { predictWaypointTimesDetailed } from '../../services/waypointPredictionService';
 import { calculateFullDayPrediction } from '../../services/predictionService';
+import useAuthStore from '../../stores/authStore';
+import { loadSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { paidHourCrossings, describePaidCrossings, typicalPmOfficeMinutes } from '../../utils/paidCrossings';
 import { forgotTag, segmentHasPlannedEstimate } from '../../utils/forgotLearning';
 import { fetchPaceBaselineForDate } from '../../services/waypointHistoryService';
@@ -424,7 +426,12 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
                 actualOfficeMinutes: todayInputs.actualOfficeTime || 0,
                 loadTruckTime: useBreakStore.getState().loadTruckTime || 0,
                 estimatedLoadMinutes: expectedLoadMinutes,
-              }
+              },
+              null,
+              // Same office-time basis the carrier picked (Today /
+              // Settings), so the projected depart anchoring this
+              // schedule matches Today's morning number (Dec 23, 2026).
+              { officeTimeBasis: officeTimeBasisOf(loadSetupProfile(useAuthStore.getState().user)) }
             );
             if (pred?.pointDepartTime) {
               startTimeForSchedule = pred.pointDepartTime;

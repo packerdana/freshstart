@@ -14,6 +14,8 @@ import { calculateRecordDays, formatRecordValue, formatRecordDate } from '../../
 // Office Performance (% to Standard) removed (was confusing/inaccurate)
 // import { calculateAveragePerformance } from '../../utils/percentToStandard';
 import { calculateFullDayPrediction } from '../../services/predictionService';
+import useAuthStore from '../../stores/authStore';
+import { loadSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { getRouteImpactSummary } from '../../services/perRouteModelService';
 import { listDayFlags } from '../../services/dayFlagsService';
 import { activeDayFlags } from '../../utils/dayFlags';
@@ -167,7 +169,12 @@ export default function StatsScreen() {
           Math.round((useBreakStore.getState().waypointPausedSeconds || 0) / 60),
           // Timestamped breaks, so live waypoint pace never counts a
           // break or lunch as slow pace (Dec 17, 2026).
-          { breakEvents: useBreakStore.getState().breakEvents || [] }
+          { breakEvents: useBreakStore.getState().breakEvents || [] },
+          null,
+          // Same office-time basis the carrier picked (Today /
+          // Settings), so Stats never shows a different morning
+          // number than Today does (Dec 23, 2026).
+          { officeTimeBasis: officeTimeBasisOf(loadSetupProfile(useAuthStore.getState().user)) }
         );
         setTodayPrediction(pred);
       } catch (e) {

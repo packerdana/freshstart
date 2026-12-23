@@ -51,6 +51,15 @@ export function blankSetupProfile() {
     // date (YYYY-MM-DD), payRole 'carrier' | 'technician'. Rates
     // and math live in utils/payEstimate.
     payTable: '', payStep: '', payAnniversary: '', payRole: '',
+    // Office-time basis (board decision, Dec 23, 2026): which basis
+    // the morning office estimate runs on. 'standard' is the 18-and-8
+    // casing formula the app has always used; 'ownAverage' scales
+    // the formula by the carrier's own pace from their route
+    // history (utils/departPrediction officePaceFromHistory). Blank
+    // or anything else reads as 'standard', and the average only
+    // takes over once the route has enough usable days (5), so the
+    // standard is the fallback while the average is still learning.
+    officeTimeBasis: '',
     // Per-route answers with no routes column, keyed by route number:
     // { collections, pickups, latestCollection, baseUnknown, zip, mix }
     routeExtras: {},
@@ -60,6 +69,12 @@ export function blankSetupProfile() {
 
 export function isSetupComplete(profile) {
   return !!(profile && profile.completedAt);
+}
+
+// The carrier's chosen office-time basis, resolved: only the exact
+// 'ownAverage' opts out of the standard.
+export function officeTimeBasisOf(profile) {
+  return profile?.officeTimeBasis === 'ownAverage' ? 'ownAverage' : 'standard';
 }
 
 export function loadSetupProfile(user) {

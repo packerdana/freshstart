@@ -24,7 +24,7 @@ import {
   unblockCarrier,
 } from '../../services/messagingService';
 import { currentBuildStamp } from '../../utils/buildInfo';
-import { loadSetupProfile, saveSetupProfile, blankSetupProfile } from '../../utils/setupProfile';
+import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { payStepOptions, hourlyRateFor, isPayConfigured, paySummaryLabel, formatMoney } from '../../utils/payEstimate';
 import { WhatsNewModal } from '../shared/WhatsNew';
 import { useDisplayPref } from '../../utils/displayPrefs';
@@ -502,6 +502,98 @@ function PayEstimateSettings() {
               Almost there. Add {missing.join(' and ')} and the estimated pay line switches on. Until then, no estimate appears.
             </p>
           ) : null}
+          <Button onClick={handleSave} disabled={busy} className="w-full">
+            {busy ? 'Saving…' : 'Save'}
+          </Button>
+          {msg && <p className="text-xs text-gray-600">{msg}</p>}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// Office-time basis (board decision, Dec 23, 2026): which basis the
+// morning office estimate runs on, the 18-and-8 standard or the
+// carrier's own average pace. Same setup-profile field the Today
+// screen toggle writes. The average needs 5 usable logged days on a
+// route before it can take over; until then the standard runs and
+// Today says the average is still learning.
+function OfficeTimeBasisSettings() {
+  const user = useAuthStore((state) => state.user);
+  const [loaded, setLoaded] = useState(false);
+  const [basis, setBasis] = useState('standard');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  useEffect(() => {
+    const profile = loadSetupProfile(user);
+    setBasis(officeTimeBasisOf(profile));
+    setLoaded(true);
+  }, [user]);
+
+  const handleSave = async () => {
+    if (!user?.id || busy) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      const base = loadSetupProfile(user) || blankSetupProfile();
+      const landed = await saveSetupProfile({ ...base, officeTimeBasis: basis }, user.id);
+      setMsg(landed === 'account'
+        ? (basis === 'ownAverage'
+          ? 'Saved. Your office estimate runs on your average pace wherever a route has 5 or more logged days; the standard covers the rest.'
+          : 'Saved. Your office estimate runs on the Standard 18/8.')
+        : 'That did not save to the account. Your choice is kept on this device; try again when you have signal.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const chip = (value, label) => {
+    const on = basis === value;
+    return (
+      <button
+        key={value}
+        type="button"
+        aria-pressed={on}
+        onClick={() => setBasis(value)}
+        className={`px-3.5 py-2 rounded-full border text-sm font-medium transition-colors ${on ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-gray-300 text-gray-700 hover:border-blue-400'}`}
+      >
+        {label}
+      </button>
+    );
+  };
+
+  return (
+    <Card>
+      <div className="flex items-center gap-3 mb-4">
+        <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center">
+          <Clock className="w-5 h-5 text-blue-600" />
+        </div>
+        <div>
+          <h3 className="text-lg font-bold text-gray-900">Office Time Basis</h3>
+          <p className="text-xs text-gray-600">How your morning office estimate is figured</p>
+        </div>
+      </div>
+
+      {!loaded ? (
+        <p className="text-sm text-gray-500">Loading…</p>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-sm text-gray-700">
+            Your projected depart starts from an office estimate. Run it
+            on the <b>Standard 18/8</b> casing rates, the same for every
+            carrier, or on <b>your average pace</b>, figured from your
+            own logged days on the route. Fast casers get built-in
+            cushion from the standard; if you case slower than standard,
+            your own average keeps the number honest. Your average needs
+            at least 5 logged days on a route before it can take over,
+            and the standard runs until then. You can also switch right
+            on the Today screen, under Projected depart.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {chip('standard', 'Standard 18/8')}
+            {chip('ownAverage', 'Your average pace')}
+          </div>
           <Button onClick={handleSave} disabled={busy} className="w-full">
             {busy ? 'Saving…' : 'Save'}
           </Button>
@@ -1030,6 +1122,8 @@ export default function SettingsScreen() {
       <StationMessagesSettings />
 
       <PayEstimateSettings />
+
+      <OfficeTimeBasisSettings />
 
       <Card className="border-2 border-red-200 bg-red-50">
         <div className="flex items-center gap-3 mb-4">
