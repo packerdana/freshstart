@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.7',
+    date: 'December 23, 2026',
+    bullets: [
+      'The Assist tab is retired. It is gone from the bottom bar.',
+      'Help lives in Texts now. Open the Texts tab and tap App Help at the top to ask a question, report a bug, or suggest a feature, and get an answer right in the thread.',
+      'The union chat that lived in Assist is retired with it. Everything else works the same, and your routes, times, and history are untouched.',
+    ],
+  },
+  {
     id: '2026.12.6',
     date: 'December 23, 2026',
     bullets: [

@@ -3,7 +3,6 @@ import TodayScreen from './components/screens/TodayScreen';
 import RoutesScreen from './components/screens/RoutesScreen';
 import WaypointsScreen from './components/screens/WaypointsScreen';
 import StreetTimeHistoryScreen from './components/screens/StreetTimeHistoryScreen';
-import AssistantScreen from './components/screens/AssistantScreen';
 import MessagesScreen from './components/screens/MessagesScreen';
 import BreaksScreen from './components/screens/BreaksScreen';
 import StatsScreen from './components/screens/StatsScreen';
@@ -329,8 +328,6 @@ function AppContent() {
         return <StreetTimeHistoryScreen />;
       case 'timers':
         return <BreaksScreen />;
-      case 'assistant':
-        return <AssistantScreen />;
       case 'messages':
         return <MessagesScreen onOpenSettings={() => setActiveTab('settings')} />;
       case 'stats':

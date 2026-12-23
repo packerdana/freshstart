@@ -1,4 +1,4 @@
-import { Home, MapPin, BarChart3, Route, Settings, Timer, History, Bot, MessageCircle } from 'lucide-react';
+import { Home, MapPin, BarChart3, Route, Settings, Timer, History, MessageCircle } from 'lucide-react';
 
 export default function BottomNav({ activeTab, onTabChange }) {
   const tabs = [
@@ -7,7 +7,6 @@ export default function BottomNav({ activeTab, onTabChange }) {
     { id: 'waypoints', label: 'Waypts', icon: MapPin },
     { id: 'history', label: 'History', icon: History },
     { id: 'timers', label: 'Timers', icon: Timer },
-    { id: 'assistant', label: 'Assist', icon: Bot },
     { id: 'messages', label: 'Texts', icon: MessageCircle },
     { id: 'stats', label: 'Stats', icon: BarChart3 },
     { id: 'settings', label: 'Settings', icon: Settings },
