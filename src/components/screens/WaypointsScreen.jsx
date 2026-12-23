@@ -16,7 +16,6 @@ import AddWaypointModal from '../shared/AddWaypointModal';
 import DatePicker from '../shared/DatePicker';
 import WaypointDebugModal from '../shared/WaypointDebugModal';
 import EndOfTourPredictionCard from '../shared/EndOfTourPredictionCard';
-import StuckButton from '../shared/StuckButton';
 import { exportWaypointsToJSON, markWaypointCompleted, markWaypointPending, getWaypointsForRoute } from '../../services/waypointsService';
 import { syncTemplateAfterDailyAdd, syncTemplateAfterDailyEdit, syncTemplateAfterDailyDelete } from '../../services/waypointTemplateService';
 import { isAnchorsOnly } from '../../utils/waypointTemplateSync';
@@ -24,6 +23,7 @@ import useBreakStore from '../../stores/breakStore';
 import { predictWaypointTimesDetailed } from '../../services/waypointPredictionService';
 import { calculateFullDayPrediction } from '../../services/predictionService';
 import { paidHourCrossings, describePaidCrossings, typicalPmOfficeMinutes } from '../../utils/paidCrossings';
+import { forgotTag, segmentHasPlannedEstimate } from '../../utils/forgotLearning';
 import { fetchPaceBaselineForDate } from '../../services/waypointHistoryService';
 import { copyWaypointsToToday, verifyHistoricalDataExists } from '../../services/waypointRecoveryService';
 import { format } from 'date-fns';
@@ -96,6 +96,9 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   const endLunch = useBreakStore((state) => state.endLunch);
   const startBreak = useBreakStore((state) => state.startBreak);
   const endBreak = useBreakStore((state) => state.endBreak);
+  const comfortStops = useBreakStore((state) => state.comfortStops || []);
+  const logComfortStop = useBreakStore((state) => state.logComfortStop);
+  const endComfortStop = useBreakStore((state) => state.endComfortStop);
 
   const formatTimer = (seconds) => {
     const s = Math.max(0, Math.round(seconds || 0));
@@ -679,7 +682,12 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
     try {
       setForgotBusy(true);
       await markWaypointCompleted(forgotWaypoint.id, expectedTime.toISOString());
-      const tag = 'Estimated (Forgot: expected)';
+      // Learning rule (Dec 23, 2026): this mark may teach the segment
+      // only if the expected time rests on a planned estimate from
+      // real history. On a no-history segment the chain time leans on
+      // the flat 6-minute stand-in, so the tag says "no estimate" and
+      // history building leaves the segment out (forgotLearning.js).
+      const tag = forgotTag('expected', segmentHasPlannedEstimate(forgotPrediction));
       const newNotes = forgotWaypoint.notes ? `${forgotWaypoint.notes} • ${tag}` : tag;
       await updateWaypoint(forgotWaypoint.id, { notes: newNotes });
       await loadWaypoints();
@@ -703,7 +711,9 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
     try {
       setForgotBusy(true);
       await markWaypointCompleted(forgotWaypoint.id, iso);
-      const tag = 'Estimated (Forgot: manual)';
+      // Same learning rule as the expected path: on a segment with no
+      // planned estimate yet, a typed-in time teaches nothing either.
+      const tag = forgotTag('manual', segmentHasPlannedEstimate(forgotPrediction));
       const newNotes = forgotWaypoint.notes ? `${forgotWaypoint.notes} • ${tag}` : tag;
       await updateWaypoint(forgotWaypoint.id, { notes: newNotes });
       await loadWaypoints();
@@ -714,39 +724,6 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
     } finally {
       setForgotBusy(false);
     }
-  };
-
-  // "I'm stuck, keep going" escape hatch (Dana, Dec 19, 2026: stuck on
-  // this screen, nearly lost the day). The blocking step here is the
-  // next pending stop, so pass it with a PLACEHOLDER: the same estimated
-  // marking Forgot? uses, with its own tag inside the same
-  // "Estimated (Forgot: ...)" shape, so every existing reader treats it
-  // as estimated, not real — the card's "(Estimated)" label, and the
-  // tap-again undo, which strips that tag shape, both work unchanged.
-  // Time is the live expected time like applyForgotExpected, except no
-  // confirm and never in the future: an escape hatch must not stop and
-  // ask questions. StuckButton records the stuck flag either way; this
-  // only runs in today's view and only when a pending stop exists.
-  const handleStuckEscape = async () => {
-    if (viewMode !== 'today') return null;
-    const wp = (waypoints || []).find((w) => w.id === nextPendingWaypointId);
-    if (!wp || wp.status !== 'pending') return null;
-    const prediction = (waypointPredictions || []).find((p) => p.id === wp.id);
-    let when = prediction?.predictedTime ? new Date(prediction.predictedTime) : new Date();
-    if (Number.isNaN(when.getTime())) when = new Date();
-    try {
-      const seqNum = Number(wp.sequence_number || 0);
-      if (scheduleOffset?.fromSeq != null && seqNum > scheduleOffset.fromSeq) {
-        when = new Date(when.getTime() + Number(scheduleOffset.minutes || 0) * 60000);
-      }
-    } catch {}
-    if (when.getTime() > Date.now()) when = new Date();
-    await markWaypointCompleted(wp.id, when.toISOString());
-    const tag = 'Estimated (Forgot: stuck, kept going)';
-    const newNotes = wp.notes ? `${wp.notes} • ${tag}` : tag;
-    await updateWaypoint(wp.id, { notes: newNotes });
-    await loadWaypoints();
-    return { step: `#${wp.sequence_number} ${wp.address}`, waypointId: wp.id };
   };
 
   const handleClearAll = async () => {
@@ -839,6 +816,28 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
 
       setJustCompletedId(waypointId);
       await loadWaypoints();
+
+      // Last waypoint of the day (board meeting Dec 23, 2026): the
+      // back-to-office stop is the highest-sequence stop on the route.
+      // Completing it means the carrier is back and the next job is
+      // 744 (holds and markups), so go straight to Today positioned at
+      // the Start 744 area: leave the flag TodayScreen checks on mount
+      // (same handoff pattern as rw-focus-parcels) and switch tabs.
+      // Intermediate stops never do this.
+      try {
+        if (viewMode === 'today' && onOpenToday) {
+          const dayStops = (waypoints || []).filter((w) => w?.status !== 'skipped');
+          const completedWp = dayStops.find((w) => w.id === waypointId);
+          const maxSeq = dayStops.reduce(
+            (m, w) => Math.max(m, Number(w.sequence_number || 0)),
+            -Infinity
+          );
+          if (completedWp && Number(completedWp.sequence_number || 0) === maxSeq) {
+            try { sessionStorage.setItem('rw-focus-744', '1'); } catch {}
+            onOpenToday();
+          }
+        }
+      } catch {}
     } catch (error) {
       console.error('Failed to mark waypoint completed:', error);
       alert('Could not mark that stop done. Check your connection and try again.');
@@ -1019,20 +1018,32 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   // padding while it is visible so it never covers the stop list.
   const streetBarVisible = viewMode === 'today';
 
-  // Log parcels: there is no parcel entry on this screen and no quick
-  // increment anywhere in the app; the only parcel count entry is the
-  // Parcels field in Today's Morning Inputs (todayInputs.parcels).
-  // So the bar button goes to that existing field instead of inventing
-  // new parcel accounting: leave the focus flag TodayScreen checks on
-  // mount (same sessionStorage handoff as rw-open-waypoint-setup),
-  // then switch to the Today tab.
-  const handleLogParcels = () => {
-    try { sessionStorage.setItem('rw-focus-parcels', '1'); } catch {}
-    if (onOpenToday) onOpenToday();
-  };
+  // Bathroom Break on the street bar (board meeting Dec 23, 2026): a
+  // plain start/end toggle on the existing comfort-stop machinery
+  // (logComfortStop/endComfortStop), so the time lands in the waypoint
+  // pause accumulator exactly like a break: out of the current segment,
+  // still counted in the day's street time. No fixed duration. Guard:
+  // past 15 minutes open, the bar area asks "Did you forget to end
+  // bathroom break?" until it is ended or dismissed for that stop.
+  const openBathroomIndex = (comfortStops || []).findIndex((s) => s && !s.endTime && s.type === 'bathroom');
+  const openBathroom = openBathroomIndex >= 0 ? comfortStops[openBathroomIndex] : null;
+  const [barNow, setBarNow] = useState(Date.now());
+  const [bathroomNudgeDismissedFor, setBathroomNudgeDismissedFor] = useState(null);
+  useEffect(() => {
+    if (!openBathroom) return undefined;
+    setBarNow(Date.now());
+    const t = setInterval(() => setBarNow(Date.now()), 20000);
+    return () => clearInterval(t);
+  }, [openBathroom?.startTime]); // eslint-disable-line react-hooks/exhaustive-deps
+  const bathroomElapsedMinutes = openBathroom
+    ? Math.max(0, Math.floor((barNow - openBathroom.startTime) / 60000))
+    : 0;
+  const showBathroomNudge = !!openBathroom
+    && bathroomElapsedMinutes >= 15
+    && bathroomNudgeDismissedFor !== openBathroom.startTime;
 
   return (
-    <div className={`p-4 max-w-2xl mx-auto ${streetBarVisible ? 'pb-44' : 'pb-20'}`}>
+    <div className={`p-4 max-w-2xl mx-auto ${streetBarVisible ? (showBathroomNudge ? 'pb-64' : 'pb-44') : 'pb-20'}`}>
       <div className="mb-6 flex justify-between items-start">
         <div>
           <h2 className="text-2xl font-bold text-gray-900">Waypoints</h2>
@@ -1053,10 +1064,6 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
           </button>
         )}
       </div>
-
-      {/* Escape hatch: always at the top of the working screen, never
-          in a menu (Dana, Dec 19, 2026). */}
-      <StuckButton screen="waypoints" screenLabel="Waypoints" onEscape={handleStuckEscape} />
 
       {viewMode === 'today' && currentRouteId && !waypointsLoading && !introDismissed && isAnchorsOnly(waypoints) && (
         <Card className="mb-4 border-2 border-blue-200 bg-blue-50">
@@ -1121,7 +1128,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
       )}
 
       {/* Next Stop Card: ONE big card for the next pending stop, right
-          under the header/StuckButton/countdown strip. Only in today's
+          under the header/countdown strip. Only in today's
           working view and only while a pending stop exists; historical
           views and the all-done state show no card. The stop list
           below stays as-is and secondary. Take Break / Take Lunch are
@@ -1668,56 +1675,113 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         </>
       )}
 
-      {/* One-thumb street bar (Dana, Dec 22, 2026): the three actions
-          used most mid-route, fixed at the bottom of today's working
-          view, stacked directly above the app's BottomNav (fixed
-          bottom-0, h-16, so this bar sits at bottom-16). Hidden in
-          historical views. Every button reuses existing logic:
-          - Break: the same breakStore startBreak call (same argument
-            object) as the Take Break button on the next stop's card.
-            While any break/lunch timer runs it shows the running
-            countdown disabled instead of offering a conflicting start;
-            once both breaks are taken it disables like that button.
+      {/* One-thumb street bar, rebuilt to Dana's spec (board meeting
+          Dec 23, 2026): four controls, fixed at the bottom of today's
+          working view, stacked directly above the app's BottomNav
+          (fixed bottom-0, h-16, so this bar sits at bottom-16). Hidden
+          in historical views. The old Parcels jump button is gone.
+          - Start Break: the same breakStore startBreak call (same
+            argument object) as the Take Break button on the next stop's
+            card; while the break timer runs, this slot IS the visible
+            10-minute countdown. Once both breaks are taken it disables
+            like that button. The countdown strip at the top of this
+            screen still carries the End button.
+          - Start Lunch: startLunch, same pattern, 30-minute countdown
+            in this slot while lunch runs.
+          Only one break/lunch timer can start at a time: while one
+          runs, the other start disables.
+          - Bathroom Break: a start/end toggle on the comfort-stop
+            machinery (see openBathroom above). Past 15 minutes open, a
+            banner over the bar asks "Did you forget to end bathroom
+            break?" with an End it now button.
           - Stop done: handleMarkCompleted on the next pending stop,
             the same completion path as the Next Stop Card's I'm here
-            button and a tap on the stop's list card.
-          - Parcels: no new accounting; it opens Today's existing
-            Parcels field (see handleLogParcels above). */}
+            button and a tap on the stop's list card. */}
       {streetBarVisible && (
         <div className="fixed bottom-16 left-0 right-0 z-30 bg-white border-t-2 border-gray-300 shadow-[0_-2px_8px_rgba(0,0,0,0.10)]">
+          {showBathroomNudge && (
+            <div className="max-w-2xl mx-auto px-3 pt-2">
+              <div className="flex items-center justify-between gap-2 rounded-lg border-2 border-amber-400 bg-amber-50 px-3 py-2">
+                <p className="text-sm font-bold text-amber-800">
+                  Did you forget to end bathroom break? ({bathroomElapsedMinutes}m)
+                </p>
+                <div className="flex gap-2 shrink-0">
+                  <button
+                    onClick={() => endComfortStop(openBathroomIndex)}
+                    className="px-3 py-2 rounded-lg bg-amber-500 text-white text-sm font-bold text-center active:bg-amber-600"
+                  >
+                    End it now
+                  </button>
+                  <button
+                    onClick={() => setBathroomNudgeDismissedFor(openBathroom.startTime)}
+                    className="px-3 py-2 rounded-lg border border-amber-400 bg-white text-amber-700 text-sm font-semibold text-center active:bg-amber-100"
+                  >
+                    Still on it
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           <div className="flex gap-2 max-w-2xl mx-auto px-3 py-2">
-            {anyTimerRunning ? (
+            {breakActive ? (
               <button
                 disabled
-                className="flex-1 px-2 py-3.5 rounded-lg border border-orange-300 bg-orange-50 text-orange-700 text-base font-bold text-center tabular-nums"
+                className="flex-1 px-1 py-3.5 rounded-lg border border-orange-300 bg-orange-50 text-orange-700 text-sm font-bold text-center tabular-nums"
               >
-                {lunchActive ? '🍽️' : '☕'} {formatTimer(lunchActive ? lunchTime : breakTime)}
+                {breakType?.icon || '☕'} {formatTimer(breakTime)}
               </button>
             ) : (
               <button
                 onClick={() => startBreak({ id: 'break', label: 'Break', icon: '☕', countDown: true, duration: 10 * 60 })}
-                disabled={bothBreaksTaken}
-                className={bothBreaksTaken
-                  ? 'flex-1 px-2 py-3.5 rounded-lg border border-gray-200 bg-gray-50 text-gray-400 text-base font-bold text-center'
-                  : 'flex-1 px-2 py-3.5 rounded-lg border border-indigo-300 bg-indigo-50 text-indigo-700 text-base font-bold text-center active:bg-indigo-100'}
+                disabled={bothBreaksTaken || lunchActive}
+                className={(bothBreaksTaken || lunchActive)
+                  ? 'flex-1 px-1 py-3.5 rounded-lg border border-gray-200 bg-gray-50 text-gray-400 text-sm font-bold text-center'
+                  : 'flex-1 px-1 py-3.5 rounded-lg border border-indigo-300 bg-indigo-50 text-indigo-700 text-sm font-bold text-center active:bg-indigo-100'}
               >
                 {bothBreaksTaken ? 'Breaks ✓' : '☕ Break'}
+              </button>
+            )}
+            {lunchActive ? (
+              <button
+                disabled
+                className="flex-1 px-1 py-3.5 rounded-lg border border-orange-300 bg-orange-50 text-orange-700 text-sm font-bold text-center tabular-nums"
+              >
+                🍽️ {formatTimer(lunchTime)}
+              </button>
+            ) : (
+              <button
+                onClick={() => startLunch()}
+                disabled={lunchTaken || breakActive}
+                className={(lunchTaken || breakActive)
+                  ? 'flex-1 px-1 py-3.5 rounded-lg border border-gray-200 bg-gray-50 text-gray-400 text-sm font-bold text-center'
+                  : 'flex-1 px-1 py-3.5 rounded-lg border border-blue-300 bg-blue-50 text-blue-700 text-sm font-bold text-center active:bg-blue-100'}
+              >
+                {lunchTaken ? 'Lunch ✓' : '🍽️ Lunch'}
+              </button>
+            )}
+            {openBathroom ? (
+              <button
+                onClick={() => endComfortStop(openBathroomIndex)}
+                className="flex-1 px-1 py-3.5 rounded-lg bg-amber-500 text-white text-sm font-bold text-center active:bg-amber-600 tabular-nums"
+              >
+                🚽 End Bathroom ({bathroomElapsedMinutes}m)
+              </button>
+            ) : (
+              <button
+                onClick={() => logComfortStop('bathroom')}
+                className="flex-1 px-1 py-3.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-700 text-sm font-bold text-center active:bg-amber-100"
+              >
+                🚽 Bathroom
               </button>
             )}
             <button
               onClick={() => { if (nextPendingWaypointId) handleMarkCompleted(nextPendingWaypointId); }}
               disabled={!nextPendingWaypointId}
               className={!nextPendingWaypointId
-                ? 'flex-1 px-2 py-3.5 rounded-lg border border-gray-200 bg-gray-50 text-gray-400 text-base font-bold text-center'
-                : 'flex-1 px-2 py-3.5 rounded-lg bg-green-600 text-white text-base font-bold text-center active:bg-green-700'}
+                ? 'flex-1 px-1 py-3.5 rounded-lg border border-gray-200 bg-gray-50 text-gray-400 text-sm font-bold text-center'
+                : 'flex-1 px-1 py-3.5 rounded-lg bg-green-600 text-white text-sm font-bold text-center active:bg-green-700'}
             >
               ✓ Stop done
-            </button>
-            <button
-              onClick={handleLogParcels}
-              className="flex-1 px-2 py-3.5 rounded-lg border border-blue-300 bg-blue-50 text-blue-700 text-base font-bold text-center active:bg-blue-100 tabular-nums"
-            >
-              📦 Parcels: {todayInputs.parcels || 0}
             </button>
           </div>
         </div>

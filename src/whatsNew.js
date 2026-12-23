@@ -10,6 +10,17 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.3',
+    date: 'December 23, 2026',
+    bullets: [
+      'The I’m Stuck button is gone. If you miss a stop, Forgot on that stop is still the way to mark it.',
+      'Street bar rebuilt. Break and Lunch buttons turn into countdowns while they run, there is a Bathroom Break button now (it taps on, taps off, and reminds you if you forget to end it), and Mark Stop Done is still there. The Parcels button is gone.',
+      'Sunlight Mode now only makes the next stop card big and bold. Today goes back to normal size.',
+      'Finish your last stop and the app takes you straight to Today, right at the Start 744 button.',
+      'Smarter learning from missed stops. When you mark a stop Forgot, the app only learns from it when it had a real estimate for that stop. A guessed time never becomes your route’s average.',
+    ],
+  },
+  {
     id: '2026.12.2',
     date: 'December 22, 2026',
     bullets: [

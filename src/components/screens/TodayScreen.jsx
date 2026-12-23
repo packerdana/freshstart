@@ -32,7 +32,6 @@ import { DEFAULT_ROUTE_CONFIG } from '../../utils/constants';
 import { getLocalDateString, formatTimeAMPM, parseLocalDate } from '../../utils/time';
 import { supabase } from '../../lib/supabase';
 import PredictionExplanation from '../shared/PredictionExplanation';
-import StuckButton from '../shared/StuckButton';
 import VolumeWheel from '../shared/VolumeWheel';
 import { listStuckFlags } from '../../services/stuckFlagService';
 import { stuckFlagsByDate } from '../../utils/stuckFlags';
@@ -65,6 +64,7 @@ export default function TodayScreen() {
   const [wheelField, setWheelField] = useState(null);
   const [date, setDate] = useState(new Date());
   const [showCompletionDialog, setShowCompletionDialog] = useState(false);
+  const [highlight744, setHighlight744] = useState(false);
 
   // Expected time sanity: if the predicted return time appears to be "yesterday" (common after midnight),
   // roll it forward by +24h in the UI. Banner offers a one-tap reset to the raw route prediction.
@@ -159,6 +159,30 @@ export default function TodayScreen() {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         el.focus({ preventScroll: true });
         try { el.select(); } catch {}
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Completing the LAST waypoint over on Waypoints sends the carrier
+  // here (board meeting Dec 23, 2026): the day is done on the street
+  // and 744 is next, so scroll the Start 744 PM Office area into view
+  // and flash a ring on it. Same sessionStorage handoff pattern as
+  // rw-focus-parcels above. If the button is not on screen (route not
+  // started, or 744 already running), nothing happens.
+  useEffect(() => {
+    let wanted = null;
+    try {
+      wanted = sessionStorage.getItem('rw-focus-744');
+    } catch {}
+    if (!wanted) return;
+    try { sessionStorage.removeItem('rw-focus-744'); } catch {}
+    const timer = setTimeout(() => {
+      const el = document.getElementById('today-start-744');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setHighlight744(true);
+        setTimeout(() => setHighlight744(false), 2600);
       }
     }, 350);
     return () => clearTimeout(timer);
@@ -1657,10 +1681,6 @@ export default function TodayScreen() {
           </div>
         </div>
 
-        {/* Escape hatch: right under the header, always reachable while
-            working, never in a menu (Dana, Dec 19, 2026). */}
-        <StuckButton screen="today" screenLabel="Today" />
-
         {routeOptions.length > 1 && (
           <div className="mt-4">
             <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -1781,9 +1801,7 @@ export default function TodayScreen() {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div className="bg-gray-50 rounded-lg p-4 border border-gray-200">
               <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Projected return</p>
-              {/* rw-predicted-clockout: Sunlight Mode scales this one
-                  number up (see src/index.css). Class only, no logic. */}
-              <p className="rw-predicted-clockout text-4xl font-extrabold text-gray-900 tracking-tight tabular-nums mt-1">
+              <p className="text-4xl font-extrabold text-gray-900 tracking-tight tabular-nums mt-1">
                 {clockOutSanity?.time ? clockOutSanity.time.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '—'}
               </p>
               {rangeText && (
@@ -2508,14 +2526,16 @@ export default function TodayScreen() {
             )}
 
             {!pmOfficeSession && (
-              <Button
-                onClick={handleStartPmOffice}
-                variant="secondary"
-                className="w-full flex items-center justify-center gap-2"
-              >
-                <Clock className="w-5 h-5" />
-                Start 744 PM Office
-              </Button>
+              <div id="today-start-744" className={highlight744 ? 'rounded-lg ring-4 ring-amber-400 transition-shadow' : 'rounded-lg'}>
+                <Button
+                  onClick={handleStartPmOffice}
+                  variant="secondary"
+                  className="w-full flex items-center justify-center gap-2"
+                >
+                  <Clock className="w-5 h-5" />
+                  Start 744 PM Office
+                </Button>
+              </div>
             )}
             <Button
               onClick={() => setShowWorkOffRouteModal(true)}

@@ -3,6 +3,7 @@ import { fetchRestJSON, getAccessTokenFromStorage, withTimeout } from './supabas
 import { toLocalDateKey } from '../utils/dateKey';
 import { getDayType, getDayTypeLabel, isSameDecemberPool } from '../utils/holidays';
 import { offRouteByDate, offRouteOverlapMinutes, OFF_ROUTE_CODES } from '../utils/offRoute';
+import { isNoEstimateForgot } from '../utils/forgotLearning';
 
 export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = null) {
   try {
@@ -58,7 +59,7 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
 
     let query = supabase
       .from('waypoints')
-      .select('date, address, delivery_time, sequence_number')
+      .select('date, address, delivery_time, sequence_number, notes')
       .eq('route_id', routeId)
       .eq('status', 'completed');
 
@@ -104,7 +105,7 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
       if (!supabaseUrl || !anonKey) return [];
 
       const queryParams = {
-        select: 'date,address,delivery_time,sequence_number',
+        select: 'date,address,delivery_time,sequence_number,notes',
         route_id: `eq.${routeId}`,
         status: 'eq.completed',
         order: 'date.desc,sequence_number.asc',
@@ -184,10 +185,20 @@ function groupDeliveriesByDate(deliveries, offRouteMap = {}) {
     // ✅ FIX: Calculate duration FROM PREVIOUS WAYPOINT, not from start
     const waypoint_timings = [];
     let previousTime = startTime;
+    // Forgot learning rule (board meeting Dec 23, 2026): a Forgot mark
+    // made when its segment had no planned estimate (tag carries
+    // "no estimate", see utils/forgotLearning.js) teaches nothing.
+    // Its timing entry is left out entirely, and the NEXT stop's
+    // segment gets durationFromPrevious null: its true start point is
+    // the unrecorded real arrival, so that segment has no honest
+    // sample from this day either. The chain clock still advances
+    // through the mark so later stops keep true cumulative times.
+    let previousWasNoEstimate = false;
 
     completedDeliveries.forEach((delivery, index) => {
       const deliveryTime = new Date(delivery.delivery_time);
-      
+      const noEstimate = isNoEstimateForgot(delivery.notes);
+
       // Calculate duration from PREVIOUS waypoint (not from start!)
       const durationFromPreviousMs = deliveryTime - previousTime;
       const intervals = offRouteMap[date]?.intervals || [];
@@ -197,7 +208,7 @@ function groupDeliveriesByDate(deliveries, offRouteMap = {}) {
       // Guardrail: ignore obviously bad segment durations (usually caused by forgetting to end a day
       // or a bad timestamp). Cap to keep predictions sane.
       const SAFE_MAX_SEGMENT_MINUTES = 180;
-      
+
       // Also calculate cumulative time from start (for reference/debugging)
       const cumulativeMs = deliveryTime - startTime;
       const cumulativeMinutes = Math.round(cumulativeMs / (1000 * 60)
@@ -205,14 +216,18 @@ function groupDeliveriesByDate(deliveries, offRouteMap = {}) {
 
       const safeSegment = Math.max(0, Math.min(SAFE_MAX_SEGMENT_MINUTES, durationFromPreviousMinutes));
 
-      waypoint_timings.push({
-        name: delivery.address,
-        durationFromPrevious: safeSegment, // ← DURATION!
-        cumulativeFromStart: Math.max(0, cumulativeMinutes), // ← For reference
-        timestamp: delivery.delivery_time,
-        sequence: delivery.sequence_number,
-        isStart: index === 0
-      });
+      if (!noEstimate) {
+        waypoint_timings.push({
+          name: delivery.address,
+          durationFromPrevious: previousWasNoEstimate ? null : safeSegment, // ← DURATION!
+          cumulativeFromStart: Math.max(0, cumulativeMinutes), // ← For reference
+          timestamp: delivery.delivery_time,
+          sequence: delivery.sequence_number,
+          isStart: index === 0
+        });
+      }
+
+      previousWasNoEstimate = noEstimate;
 
       // Update previous time for next waypoint
       previousTime = deliveryTime;

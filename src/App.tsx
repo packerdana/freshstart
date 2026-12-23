@@ -145,7 +145,7 @@ function AppContent() {
       try {
         useBreakStore.getState().checkAndResetDailyBreakData?.();
       } catch (e) {
-        console.warn('[App] Failed to reset daily break data:', e?.message || e);
+        console.warn('[App] Failed to reset daily break data:', e instanceof Error ? e.message : e);
       }
       
       loadUserRoutes(user?.id || null).then(() => {

@@ -160,15 +160,9 @@ body {
   font-weight: 700;
 }
 
-/* The morning number a carrier reads at a glance: extra large. */
-.sunlight-mode .rw-predicted-clockout {
-  font-size: 4.5rem;
-  line-height: 1.05;
-  font-weight: 800;
-  color: #000000;
-}
-
-/* The current/next stop card: heavy outline and larger address/times. */
+/* The current/next stop card: heavy outline and larger address/times.
+   Sunlight Mode's extra-large treatment lives here only (board meeting
+   Dec 23, 2026: off the Today screen, kept on this card). */
 .sunlight-mode .rw-next-stop-card {
   box-shadow: 0 0 0 4px #000000;
 }
