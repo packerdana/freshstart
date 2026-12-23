@@ -4,6 +4,7 @@ import RoutesScreen from './components/screens/RoutesScreen';
 import WaypointsScreen from './components/screens/WaypointsScreen';
 import StreetTimeHistoryScreen from './components/screens/StreetTimeHistoryScreen';
 import AssistantScreen from './components/screens/AssistantScreen';
+import MessagesScreen from './components/screens/MessagesScreen';
 import BreaksScreen from './components/screens/BreaksScreen';
 import StatsScreen from './components/screens/StatsScreen';
 import SettingsScreen from './components/screens/SettingsScreen';
@@ -311,6 +312,9 @@ function AppContent() {
     // But we still allow Settings so the user can run Diagnostics / sign out / etc.
     if (!hasRoutes || !currentRouteId) {
       if (activeTab === 'settings') return <SettingsScreen />;
+      // App Help must be reachable before a first route exists: a new
+      // carrier's first question is usually about setup itself.
+      if (activeTab === 'messages') return <MessagesScreen onOpenSettings={() => setActiveTab('settings')} />;
       return <RoutesScreen />;
     }
 
@@ -327,6 +331,8 @@ function AppContent() {
         return <BreaksScreen />;
       case 'assistant':
         return <AssistantScreen />;
+      case 'messages':
+        return <MessagesScreen onOpenSettings={() => setActiveTab('settings')} />;
       case 'stats':
         return <StatsScreen />;
       case 'settings':
@@ -339,7 +345,7 @@ function AppContent() {
   const requireRouteSetup = !hasRoutes || !currentRouteId;
 
   const handleTabChange = (tabId: string) => {
-    if (requireRouteSetup && !['routes', 'settings'].includes(tabId)) {
+    if (requireRouteSetup && !['routes', 'settings', 'messages'].includes(tabId)) {
       setActiveTab('routes');
       return;
     }

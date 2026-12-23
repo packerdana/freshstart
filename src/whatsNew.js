@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.6',
+    date: 'December 23, 2026',
+    bullets: [
+      'New: Texts. There is a Texts tab at the bottom now. App Help lives there: ask how to do something in the app, report a bug, or suggest a feature, and get an answer right in the thread.',
+      'New: text carriers at your own station. In Settings, under Station Messages, add the name you want shown and your station ZIP, then turn on "List me in my station directory." You only see carriers at your station who turned it on too, and nobody is listed unless they turn it on themselves.',
+      'Private by design. Messages are carrier to carrier only, nothing is visible to management, and a text never shows anyone\'s times or history. You can block a carrier (their messages stop, and they are not told) and report a message from inside the thread.',
+      'One limit to know: there are no push notifications yet. A thread updates live while you have it open, and new replies are waiting the next time you open Texts.',
+    ],
+  },
+  {
     id: '2026.12.5',
     date: 'December 23, 2026',
     bullets: [

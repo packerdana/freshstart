@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { format } from 'date-fns';
-import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug, CloudSun, Hand, Sun, Flag } from 'lucide-react';
+import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug, CloudSun, Hand, Sun, Flag, MessageCircle } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import RouteSetupModal from '../shared/RouteSetupModal';
@@ -16,6 +16,13 @@ import { listDayFlags, createDayFlag, updateDayFlag } from '../../services/dayFl
 import { MIN_FLAG_DAYS } from '../../services/perRouteModelService';
 import { activeDayFlags, canAddDayFlag, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX, MAX_DAY_FLAGS_PER_ROUTE } from '../../utils/dayFlags';
 import { backfillWeatherForRoute } from '../../services/weatherBackfillService';
+import {
+  getMyCarrierProfile,
+  getProfilesByIds,
+  listMyBlockedIds,
+  saveMyCarrierProfile,
+  unblockCarrier,
+} from '../../services/messagingService';
 import { currentBuildStamp } from '../../utils/buildInfo';
 import { WhatsNewModal } from '../shared/WhatsNew';
 import { useDisplayPref } from '../../utils/displayPrefs';
@@ -191,6 +198,165 @@ function DayFlagsManager({ routeId }) {
         </p>
       )}
     </div>
+  );
+}
+
+// Station directory & messaging (Dec 23, 2026): the opt-in that
+// puts a carrier in their station's directory. Default is NOT
+// listed, and it stays that way until the carrier turns it on here.
+// The name and ZIP start from the setup profile (name / officeZip);
+// saving writes the carrier_profiles row the directory reads, and
+// mirrors the same answers back into the setup profile.
+function StationMessagesSettings() {
+  const user = useAuthStore((state) => state.user);
+  const [loaded, setLoaded] = useState(false);
+  const [displayName, setDisplayName] = useState('');
+  const [stationZip, setStationZip] = useState('');
+  const [visible, setVisible] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [blocked, setBlocked] = useState([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!user?.id) { setLoaded(true); return; }
+      const profile = await getMyCarrierProfile(user);
+      if (cancelled) return;
+      if (profile) {
+        setDisplayName(profile.displayName || '');
+        setStationZip(profile.stationZip || '');
+        setVisible(!!profile.directoryVisible);
+      }
+      const ids = await listMyBlockedIds(user);
+      if (!cancelled && ids.size > 0) {
+        const byId = await getProfilesByIds(user, [...ids]);
+        if (!cancelled) {
+          setBlocked([...ids].map((id) => ({ id, name: byId.get(id)?.displayName || 'A carrier' })));
+        }
+      }
+      setLoaded(true);
+    })();
+    return () => { cancelled = true; };
+  }, [user]);
+
+  const handleSave = async () => {
+    if (!user?.id || busy) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      const saved = await saveMyCarrierProfile(user, {
+        displayName,
+        stationZip,
+        directoryVisible: visible,
+      });
+      if (saved) {
+        setDisplayName(saved.displayName);
+        setStationZip(saved.stationZip);
+        setVisible(saved.directoryVisible);
+        setMsg(saved.directoryVisible
+          ? 'Saved. You are listed in your station directory now.'
+          : 'Saved. You are not listed in the station directory.');
+      } else {
+        setMsg('That did not save to the account. Your answers are kept in your setup on this device; try again when you have signal.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUnblock = async (id) => {
+    if (!user?.id) return;
+    const done = await unblockCarrier(user, id);
+    if (done) setBlocked((prev) => prev.filter((b) => b.id !== id));
+  };
+
+  return (
+    <Card>
+      <div className="flex items-center gap-3 mb-4">
+        <div className="w-10 h-10 bg-green-100 rounded-lg flex items-center justify-center">
+          <MessageCircle className="w-5 h-5 text-green-600" />
+        </div>
+        <div>
+          <h3 className="text-lg font-bold text-gray-900">Station Messages</h3>
+          <p className="text-xs text-gray-600">Text carriers at your station, and App Help</p>
+        </div>
+      </div>
+
+      {!loaded ? (
+        <p className="text-sm text-gray-500">Loading…</p>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-sm text-gray-700">
+            The station directory lists carriers at your own station who chose
+            to be listed, so you can text each other one to one. It is{' '}
+            <b>off unless you turn it on</b>. Messages are carrier to carrier
+            only — nothing here is visible to management, and the directory
+            shows only the name you pick and your station ZIP. There are no
+            push notifications yet, so replies wait in the Texts tab until
+            you open it.
+          </p>
+          <div>
+            <label htmlFor="msgDisplayName" className="text-xs font-semibold text-gray-700">Name shown in the directory</label>
+            <input
+              id="msgDisplayName"
+              type="text"
+              autoComplete="name"
+              placeholder="e.g. Dana Olson"
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            />
+          </div>
+          <div>
+            <label htmlFor="msgStationZip" className="text-xs font-semibold text-gray-700">Station ZIP (your office ZIP)</label>
+            <input
+              id="msgStationZip"
+              type="text"
+              inputMode="numeric"
+              placeholder="e.g. 54601"
+              value={stationZip}
+              onChange={(e) => setStationZip(e.target.value)}
+              className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono"
+            />
+          </div>
+          <DisplayModeToggle
+            icon={MessageCircle}
+            title="List me in my station directory"
+            description="Other carriers at your station can see your name and text you. Off is the default."
+            checked={visible}
+            onChange={setVisible}
+          />
+          <Button onClick={handleSave} disabled={busy} className="w-full">
+            {busy ? 'Saving…' : 'Save'}
+          </Button>
+          {msg && <p className="text-xs text-gray-600">{msg}</p>}
+
+          {blocked.length > 0 && (
+            <div className="pt-3 border-t border-gray-200">
+              <p className="text-xs font-semibold text-gray-700 mb-2">Blocked carriers</p>
+              <div className="space-y-2">
+                {blocked.map((b) => (
+                  <div key={b.id} className="flex items-center justify-between p-2 bg-gray-50 rounded-lg">
+                    <span className="text-sm text-gray-800">{b.name}</span>
+                    <button
+                      onClick={() => handleUnblock(b.id)}
+                      className="text-xs font-semibold text-blue-700"
+                    >
+                      Unblock
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-gray-500 mt-2">
+                A blocked carrier&apos;s messages stop arriving and they leave
+                your directory. They are never told they were blocked.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -708,6 +874,8 @@ export default function SettingsScreen() {
           </button>
         </div>
       </Card>
+
+      <StationMessagesSettings />
 
       <Card className="border-2 border-red-200 bg-red-50">
         <div className="flex items-center gap-3 mb-4">

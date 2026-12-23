@@ -1,0 +1,489 @@
+import {
+  HELP_THREAD_TITLE,
+  filterDirectory,
+  lastMessageByConversation,
+  normalizeCarrierProfile,
+  normalizeCarrierProfiles,
+  normalizeConversation,
+  normalizeConversations,
+  normalizeMessage,
+  normalizeMessages,
+  sortThreads,
+  unreadCount,
+  validateMessageBody,
+  validateReportReason,
+  visibleMessages,
+} from '../utils/messaging.js';
+import { loadSetupProfile, saveSetupProfile } from '../utils/setupProfile.js';
+
+/**
+ * In-app messaging (board meeting Dec 23, 2026; Dana approved the
+ * build the same day).
+ *
+ * Two halves, in build order:
+ * 1. App Help — one support thread per carrier, tied to their
+ *    account. Keegan works that inbox from outside the app and may
+ *    answer app help questions directly (Dana's standing
+ *    authorization); feature suggestions get passed up to Dana.
+ * 2. Station texting — an OPT-IN directory of carriers at the same
+ *    station ZIP, and one-to-one threads between them.
+ *
+ * Storage: the tables from migration 20261223000000_add_messaging.sql
+ * (carrier_profiles, carrier_blocks, conversations, messages,
+ * message_reports), all behind row-level security: a carrier can
+ * only read conversations they are a party to, and the directory
+ * rule (same station, opted in) is enforced by policy, not just
+ * here. The profile also mirrors into the setup profile
+ * (routewise_setup name / officeZip / directoryVisible), the same
+ * account home the rest of setup uses.
+ *
+ * Every function is total: on any failure (including a database that
+ * has not been migrated yet) reads return empty/null and writes
+ * return a failure marker, so the Messages screen can say
+ * "messaging is not available yet" instead of crashing. Nothing here
+ * ever touches route data: messaging has no access to times,
+ * history, or numbers, by design.
+ */
+
+async function getSupabase() {
+  // Lazy import: pure helpers around this module are unit-tested in
+  // Node, where the app's extensionless supabase import does not
+  // resolve (same reason setupProfile.js imports lazily).
+  const { supabase } = await import('../lib/supabase');
+  return supabase;
+}
+
+const PROFILE_COLUMNS = 'user_id, display_name, station_zip, directory_visible, updated_at';
+
+/* ---------- Profile ---------- */
+
+/**
+ * My messaging profile. The carrier_profiles row is the truth when
+ * it exists; until a carrier saves one, the setup profile's name /
+ * officeZip stand in (directoryVisible still defaults false, so a
+ * pre-messaging account is never listed without opting in).
+ */
+export async function getMyCarrierProfile(user) {
+  if (!user?.id) return null;
+  const fallback = () => {
+    const setup = loadSetupProfile(user);
+    return normalizeCarrierProfile({
+      userId: user.id,
+      displayName: setup?.name || '',
+      stationZip: setup?.officeZip || '',
+      directoryVisible: setup?.directoryVisible ?? false,
+    });
+  };
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return fallback();
+    const { data, error } = await supabase
+      .from('carrier_profiles')
+      .select(PROFILE_COLUMNS)
+      .eq('user_id', user.id)
+      .maybeSingle();
+    if (error || !data) return fallback();
+    return normalizeCarrierProfile(data) || fallback();
+  } catch {
+    return fallback();
+  }
+}
+
+/**
+ * Save my messaging profile: upsert the carrier_profiles row, and
+ * mirror name / officeZip / directoryVisible back into the setup
+ * profile so setup and Settings never disagree. Returns the saved
+ * profile, or null when the database write failed (the setup mirror
+ * is still attempted, so the answer is not lost).
+ */
+export async function saveMyCarrierProfile(user, { displayName, stationZip, directoryVisible }) {
+  if (!user?.id) return null;
+  const profile = normalizeCarrierProfile({
+    userId: user.id,
+    displayName,
+    stationZip,
+    directoryVisible: !!directoryVisible,
+  });
+  try {
+    const setup = loadSetupProfile(user) || {};
+    await saveSetupProfile({
+      ...setup,
+      name: profile.displayName || setup.name || '',
+      officeZip: profile.stationZip || setup.officeZip || '',
+      directoryVisible: profile.directoryVisible,
+    }, user.id);
+  } catch {}
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return null;
+    const { data, error } = await supabase
+      .from('carrier_profiles')
+      .upsert({
+        user_id: profile.userId,
+        display_name: profile.displayName,
+        station_zip: profile.stationZip,
+        directory_visible: profile.directoryVisible,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: 'user_id' })
+      .select(PROFILE_COLUMNS)
+      .single();
+    if (error || !data) return null;
+    return normalizeCarrierProfile(data);
+  } catch {
+    return null;
+  }
+}
+
+/* ---------- Blocks ---------- */
+
+/** Ids I have blocked (a Set of user ids). */
+export async function listMyBlockedIds(user) {
+  if (!user?.id) return new Set();
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return new Set();
+    const { data, error } = await supabase
+      .from('carrier_blocks')
+      .select('blocked_id')
+      .eq('blocker_id', user.id);
+    if (error || !data) return new Set();
+    return new Set(data.map((r) => String(r.blocked_id)));
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * Ids that have blocked me. The database deliberately exposes NO
+ * policy for reading other carriers' blocks (a block is silent), so
+ * this always returns an empty set in the app: the directory filter
+ * accepts the parameter so the rule is complete in one place, and
+ * the database policies enforce the hidden direction server-side
+ * (a carrier who blocked me simply cannot be sent messages by me —
+ * their sends to me are what stop, and my sends fail at the policy).
+ */
+export async function listBlockedByIds(_user) {
+  return new Set();
+}
+
+export async function blockCarrier(user, otherUserId) {
+  if (!user?.id || !otherUserId || otherUserId === user.id) return false;
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return false;
+    const { error } = await supabase
+      .from('carrier_blocks')
+      .upsert({ blocker_id: user.id, blocked_id: otherUserId }, { onConflict: 'blocker_id,blocked_id' });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function unblockCarrier(user, otherUserId) {
+  if (!user?.id || !otherUserId) return false;
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return false;
+    const { error } = await supabase
+      .from('carrier_blocks')
+      .delete()
+      .eq('blocker_id', user.id)
+      .eq('blocked_id', otherUserId);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Profiles for a set of user ids, as far as RLS lets me read them
+ * (own row, plus same-station opted-in carriers). Used to put names
+ * on conversation peers and on the blocked list; a carrier whose
+ * profile is not readable simply has no entry here.
+ */
+export async function getProfilesByIds(user, ids) {
+  if (!user?.id) return new Map();
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return new Map();
+    return await fetchProfilesById(supabase, ids);
+  } catch {
+    return new Map();
+  }
+}
+
+/* ---------- Directory ---------- */
+
+/**
+ * The station directory for this carrier: same station ZIP, opted
+ * in, not me, not blocked in either direction. RLS already restricts
+ * the rows this query can return to own + same-station visible; the
+ * pure filter applies the full rule again on whatever came back.
+ */
+export async function listStationDirectory(user, myProfile) {
+  if (!user?.id || !myProfile?.stationZip) return [];
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return [];
+    const { data, error } = await supabase
+      .from('carrier_profiles')
+      .select(PROFILE_COLUMNS)
+      .eq('directory_visible', true)
+      .eq('station_zip', myProfile.stationZip);
+    if (error || !data) return [];
+    const [blockedIds, blockedByIds] = await Promise.all([
+      listMyBlockedIds(user),
+      listBlockedByIds(user),
+    ]);
+    return filterDirectory(normalizeCarrierProfiles(data), {
+      myUserId: user.id,
+      myStationZip: myProfile.stationZip,
+      blockedIds,
+      blockedByIds,
+    });
+  } catch {
+    return [];
+  }
+}
+
+/* ---------- Conversations & messages ---------- */
+
+async function fetchProfilesById(supabase, ids) {
+  const out = new Map();
+  const wanted = [...new Set((ids || []).filter(Boolean))];
+  if (!supabase || wanted.length === 0) return out;
+  try {
+    const { data, error } = await supabase
+      .from('carrier_profiles')
+      .select(PROFILE_COLUMNS)
+      .in('user_id', wanted);
+    if (error || !data) return out;
+    for (const p of normalizeCarrierProfiles(data)) out.set(p.userId, p);
+  } catch {}
+  return out;
+}
+
+/**
+ * My inbox: my conversations (App Help first after sorting), each
+ * with its peer's display name, last message preview, and my unread
+ * count. Blocked senders' messages are excluded from previews and
+ * unread counts by the same rule the thread view applies.
+ */
+export async function listInbox(user) {
+  if (!user?.id) return { available: false, threads: [] };
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return { available: false, threads: [] };
+    const { data: convRows, error } = await supabase
+      .from('conversations')
+      .select('id, kind, participant_one, participant_two, created_at, last_message_at')
+      .or(`participant_one.eq.${user.id},participant_two.eq.${user.id}`)
+      .order('last_message_at', { ascending: false });
+    if (error) return { available: false, threads: [] };
+
+    const blockedIds = await listMyBlockedIds(user);
+    const peerIds = (convRows || []).map((r) =>
+      r.participant_one === user.id ? r.participant_two : r.participant_one);
+    const profilesById = await fetchProfilesById(supabase, peerIds);
+    const conversations = normalizeConversations(convRows, user.id, profilesById);
+
+    let messages = [];
+    if (conversations.length > 0) {
+      const { data: msgRows } = await supabase
+        .from('messages')
+        .select('id, conversation_id, sender_id, body, created_at, read_at')
+        .in('conversation_id', conversations.map((c) => c.id))
+        .order('created_at', { ascending: false })
+        .limit(500);
+      messages = visibleMessages(normalizeMessages(msgRows), blockedIds);
+    }
+    const lastBy = lastMessageByConversation(messages);
+    const threads = sortThreads(conversations).map((c) => ({
+      ...c,
+      title: c.kind === 'help' ? HELP_THREAD_TITLE : c.peerName,
+      lastMessage: lastBy.get(c.id) || null,
+      unread: unreadCount(messages, c.id, user.id),
+    }));
+    return { available: true, threads };
+  } catch {
+    return { available: false, threads: [] };
+  }
+}
+
+/** My App Help thread, created on first use. Null when unavailable. */
+export async function getOrCreateHelpConversation(user) {
+  if (!user?.id) return null;
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return null;
+    const { data: existing } = await supabase
+      .from('conversations')
+      .select('id, kind, participant_one, participant_two, created_at, last_message_at')
+      .eq('kind', 'help')
+      .eq('participant_one', user.id)
+      .maybeSingle();
+    if (existing) return normalizeConversation(existing, user.id);
+    const { data, error } = await supabase
+      .from('conversations')
+      .insert({ kind: 'help', participant_one: user.id, participant_two: null, created_by: user.id })
+      .select('id, kind, participant_one, participant_two, created_at, last_message_at')
+      .single();
+    if (error || !data) {
+      // Lost a create race (unique index): read the winner back.
+      const { data: retry } = await supabase
+        .from('conversations')
+        .select('id, kind, participant_one, participant_two, created_at, last_message_at')
+        .eq('kind', 'help')
+        .eq('participant_one', user.id)
+        .maybeSingle();
+      return retry ? normalizeConversation(retry, user.id) : null;
+    }
+    return normalizeConversation(data, user.id);
+  } catch {
+    return null;
+  }
+}
+
+/** The direct thread with one carrier, created on first use. */
+export async function getOrCreateDirectConversation(user, peerId) {
+  if (!user?.id || !peerId || peerId === user.id) return null;
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return null;
+    const findExisting = async () => {
+      const { data } = await supabase
+        .from('conversations')
+        .select('id, kind, participant_one, participant_two, created_at, last_message_at')
+        .eq('kind', 'direct')
+        .or(
+          `and(participant_one.eq.${user.id},participant_two.eq.${peerId}),` +
+          `and(participant_one.eq.${peerId},participant_two.eq.${user.id})`
+        )
+        .maybeSingle();
+      return data;
+    };
+    const existing = await findExisting();
+    if (existing) return normalizeConversation(existing, user.id);
+    const { data, error } = await supabase
+      .from('conversations')
+      .insert({ kind: 'direct', participant_one: user.id, participant_two: peerId, created_by: user.id })
+      .select('id, kind, participant_one, participant_two, created_at, last_message_at')
+      .single();
+    if (error || !data) {
+      const retry = await findExisting();
+      return retry ? normalizeConversation(retry, user.id) : null;
+    }
+    return normalizeConversation(data, user.id);
+  } catch {
+    return null;
+  }
+}
+
+/** One thread's messages, oldest first, minus blocked senders. */
+export async function listMessages(user, conversationId) {
+  if (!user?.id || !conversationId) return [];
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return [];
+    const { data, error } = await supabase
+      .from('messages')
+      .select('id, conversation_id, sender_id, body, created_at, read_at')
+      .eq('conversation_id', conversationId)
+      .order('created_at', { ascending: true })
+      .limit(500);
+    if (error || !data) return [];
+    const blockedIds = await listMyBlockedIds(user);
+    return visibleMessages(normalizeMessages(data), blockedIds);
+  } catch {
+    return [];
+  }
+}
+
+/** Send a message. Returns the stored message, or null on failure. */
+export async function sendMessage(user, conversationId, body) {
+  const check = validateMessageBody(body);
+  if (!user?.id || !conversationId || !check.ok) return null;
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return null;
+    const { data, error } = await supabase
+      .from('messages')
+      .insert({ conversation_id: conversationId, sender_id: user.id, body: check.body })
+      .select('id, conversation_id, sender_id, body, created_at, read_at')
+      .single();
+    if (error || !data) return null;
+    return normalizeMessage(data);
+  } catch {
+    return null;
+  }
+}
+
+/** Mark everything the other party sent in this thread as read. */
+export async function markConversationRead(user, conversationId) {
+  if (!user?.id || !conversationId) return false;
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return false;
+    const { error } = await supabase
+      .from('messages')
+      .update({ read_at: new Date().toISOString() })
+      .eq('conversation_id', conversationId)
+      .neq('sender_id', user.id)
+      .is('read_at', null);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+/** Report one message. The report is mine alone to read back. */
+export async function reportMessage(user, message, reason) {
+  if (!user?.id || !message?.id || !message?.conversationId) return false;
+  const check = validateReportReason(reason);
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return false;
+    const { error } = await supabase
+      .from('message_reports')
+      .insert({
+        message_id: message.id,
+        conversation_id: message.conversationId,
+        reporter_id: user.id,
+        reason: check.reason,
+      });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Live delivery for an open thread: calls onMessage with each new
+ * normalized message inserted into the conversation. Realtime reads
+ * still pass through RLS. Returns an unsubscribe function; safe to
+ * call on a database without the publication (it simply never
+ * fires, and the screen's refresh-on-open covers the gap).
+ */
+export async function subscribeToConversation(conversationId, onMessage) {
+  try {
+    const supabase = await getSupabase();
+    if (!supabase || !conversationId) return () => {};
+    const channel = supabase
+      .channel(`messages:${conversationId}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'messages', filter: `conversation_id=eq.${conversationId}` },
+        (payload) => {
+          const msg = normalizeMessage(payload?.new);
+          if (msg) onMessage(msg);
+        }
+      )
+      .subscribe();
+    return () => {
+      try { supabase.removeChannel(channel); } catch {}
+    };
+  } catch {
+    return () => {};
+  }
+}

@@ -37,6 +37,12 @@ export function blankSetupProfile() {
     lunch: '', logMode: '', breakNote: '',
     payStart: '', nsdType: '', nsdDay: '', nsdNext: '',
     ot: '', restriction: '', restrictionNote: '',
+    // Station directory opt-in for in-app messaging (Dec 23, 2026).
+    // Default FALSE: a carrier is never listed until they turn this
+    // on themselves in Settings. The directory itself lives in the
+    // carrier_profiles table (migration 20261223000000); this field
+    // is the setup-profile copy of the same answer.
+    directoryVisible: false,
     // Per-route answers with no routes column, keyed by route number:
     // { collections, pickups, latestCollection, baseUnknown, zip, mix }
     routeExtras: {},
