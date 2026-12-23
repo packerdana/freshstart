@@ -21,6 +21,7 @@ export async function upsertTodayVolumes({
   curtailedLetters,
   curtailedFlats,
   dailyLog,
+  dayFlags,
 }) {
   if (!routeId) throw new Error('Missing routeId');
   if (!date) throw new Error('Missing date');
@@ -41,12 +42,14 @@ export async function upsertTodayVolumes({
     curtailed_flats: Number(curtailedFlats || 0) || 0,
     // daily_log exists on newer DBs; if missing we will retry without it.
     daily_log: dailyLog ?? null,
+    // Day flags checked today (flag ids); same newer-DB tolerance.
+    day_flags: Array.isArray(dayFlags) ? dayFlags.filter((id) => typeof id === 'string') : [],
     updated_at: new Date().toISOString(),
   };
 
   const doUpsert = async (p, skipCols = []) => {
     // Build select list dynamically to avoid columns that don't exist
-    let selectCols = ['id', 'route_id', 'date', 'dps', 'flats', 'letters', 'parcels', 'spurs', 'safety_talk', 'has_boxholder', 'cased_boxholder', 'cased_boxholder_type', 'curtailed_letters', 'curtailed_flats', 'daily_log', 'updated_at'];
+    let selectCols = ['id', 'route_id', 'date', 'dps', 'flats', 'letters', 'parcels', 'spurs', 'safety_talk', 'has_boxholder', 'cased_boxholder', 'cased_boxholder_type', 'curtailed_letters', 'curtailed_flats', 'daily_log', 'day_flags', 'updated_at'];
     selectCols = selectCols.filter(col => !skipCols.includes(col));
     
     return supabase
@@ -66,10 +69,12 @@ export async function upsertTodayVolumes({
     const missingCurtailedFlats = msg.includes('curtailed_flats') && msg.includes('does not exist');
     const missingCasedBoxholder = msg.includes('cased_boxholder') && msg.includes('does not exist');
     const missingCasedBoxholderType = msg.includes('cased_boxholder_type') && msg.includes('does not exist');
+    const missingDayFlags = msg.includes('day_flags') && (msg.includes('does not exist') || msg.includes('schema cache'));
 
-    if (missingDailyLog || missingHasBoxholder || missingCurtailedLetters || missingCurtailedFlats || missingCasedBoxholder || missingCasedBoxholderType) {
+    if (missingDailyLog || missingHasBoxholder || missingCurtailedLetters || missingCurtailedFlats || missingCasedBoxholder || missingCasedBoxholderType || missingDayFlags) {
       const fallback = { ...payload };
       const skipCols = [];
+      if (missingDayFlags) { delete fallback.day_flags; skipCols.push('day_flags'); }
       if (missingDailyLog) { delete fallback.daily_log; skipCols.push('daily_log'); }
       if (missingHasBoxholder) { delete fallback.has_boxholder; skipCols.push('has_boxholder'); }
       if (missingCurtailedLetters) { delete fallback.curtailed_letters; skipCols.push('curtailed_letters'); }

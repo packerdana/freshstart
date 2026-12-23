@@ -15,6 +15,8 @@ import { calculateRecordDays, formatRecordValue, formatRecordDate } from '../../
 // import { calculateAveragePerformance } from '../../utils/percentToStandard';
 import { calculateFullDayPrediction } from '../../services/predictionService';
 import { getRouteImpactSummary } from '../../services/perRouteModelService';
+import { listDayFlags } from '../../services/dayFlagsService';
+import { activeDayFlags } from '../../utils/dayFlags';
 import { ensureRouteHistoryDay, updateRouteHistory, moveDayToRoute, getRouteHistory } from '../../services/routeHistoryService';
 import { getStreetTimeSummaryByDate, getOperationCodesForDate } from '../../services/streetTimeHistoryService';
 import { syncPmOfficeToHistory } from '../../services/pmOfficeSyncService';
@@ -208,14 +210,31 @@ export default function StatsScreen() {
   };
 
 
+  // Day-flag definitions for the active route, so the impact summary
+  // can fit and report each flag's learned cost (or still-learning
+  // count) next to the other drivers.
+  const [statsDayFlags, setStatsDayFlags] = useState([]);
+  useEffect(() => {
+    let cancelled = false;
+    if (!activeRoute?.id) {
+      setStatsDayFlags([]);
+      return;
+    }
+    (async () => {
+      const flags = await listDayFlags(activeRoute.id);
+      if (!cancelled) setStatsDayFlags(flags);
+    })();
+    return () => { cancelled = true; };
+  }, [activeRoute?.id]);
+
   // TEST BUILD: per-route impact summary from this route's own fitted model.
   const routeImpact = useMemo(() => {
     try {
-      return getRouteImpactSummary(history || []);
+      return getRouteImpactSummary(history || [], activeDayFlags(statsDayFlags).map((f) => ({ id: f.id, name: f.name })));
     } catch {
       return null;
     }
-  }, [history]);
+  }, [history, statsDayFlags]);
 
   const volumeRows = useMemo(() => {
     // routeStore.loadRouteHistory loads ~90 days by default
@@ -717,7 +736,6 @@ export default function StatsScreen() {
       <Card className="mb-4 bg-gradient-to-br from-indigo-50 to-blue-50 border-2 border-indigo-300">
         <div className="flex items-center justify-between mb-2">
           <h3 className="text-lg font-bold text-gray-900">What moves your street time</h3>
-          <span className="rounded bg-indigo-600 px-1.5 py-0.5 text-xs font-semibold text-white">TEST</span>
         </div>
         {routeImpact && !routeImpact.insufficient ? (
           <>
@@ -2060,7 +2078,7 @@ export default function StatsScreen() {
                     onChange={(e) => setFixDayForm((s) => ({ ...s, hasBoxholder: e.target.checked }))}
                     className="w-4 h-4"
                   />
-                  Boxholder/EDDM
+                  Boxholder/ECRWSS
                 </label>
 
                 <label className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg">

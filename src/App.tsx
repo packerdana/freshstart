@@ -7,14 +7,14 @@ import AssistantScreen from './components/screens/AssistantScreen';
 import BreaksScreen from './components/screens/BreaksScreen';
 import StatsScreen from './components/screens/StatsScreen';
 import SettingsScreen from './components/screens/SettingsScreen';
+import FirstLoginSetup from './components/screens/FirstLoginSetup';
+import { isSetupComplete, loadSetupProfile } from './utils/setupProfile';
 import LoginScreen from './components/screens/LoginScreen';
 import ReportProblemModal from './components/ReportProblemModal';
 import WhatsNewGate from './components/shared/WhatsNew';
 import SignupScreen from './components/screens/SignupScreen';
 import AuthCallbackScreen from './components/screens/AuthCallbackScreen';
 import ResetPasswordScreen from './components/screens/ResetPasswordScreen';
-import SetupWizard from './components/screens/SetupWizard';
-import WaypointWizard from './components/screens/WaypointWizard';
 import TestHub from './components/screens/TestHub';
 import BottomNav from './components/layout/BottomNav';
 import Button from './components/shared/Button';
@@ -22,6 +22,7 @@ import useRouteStore from './stores/routeStore';
 import useAuthStore from './stores/authStore';
 import useBreakTimer from './hooks/useBreakTimer';
 import useBreakStore from './stores/breakStore'; // ADDED: Import for daily reset check
+import { useDisplayPref } from './utils/displayPrefs';
 
 function AppContent() {
   const [testMode, setTestMode] = useState<string | null>(null);
@@ -32,6 +33,11 @@ function AppContent() {
   const checkAndResetDailyData = useRouteStore((state: any) => state.checkAndResetDailyData);
   const autoPopulateWaypointsIfNeeded = useRouteStore((state: any) => state.autoPopulateWaypointsIfNeeded);
   const { user, initializing, error, initializeAuth, hardResetAuth, passwordRecovery } = useAuthStore();
+  // Glove Mode (Settings toggle, persisted on-device): adds a root class
+  // that enlarges tap targets via src/index.css. Display only.
+  const [gloveMode] = useDisplayPref('gloveMode');
+  // Sunlight Mode: same pattern, high-contrast root class. Display only.
+  const [sunlightMode] = useDisplayPref('sunlightMode');
   const currentRoute = useRouteStore((state: any) => state.currentRoute);
   const currentRouteId = useRouteStore((state: any) => state.currentRouteId);
   const routes = useRouteStore((state: any) => state.routes);
@@ -66,6 +72,14 @@ function AppContent() {
 
   // If auth initializing persists too long, show a self-heal button (must be declared before any early returns).
   const [loadingStuck, setLoadingStuck] = useState(false);
+
+  // First-login setup: shown to a signed-in carrier with no routes and
+  // no completed setup on their account. Session-only dismiss so a
+  // carrier who skips it is not trapped; a completed setup is recorded
+  // in the profile and the gate never fires again.
+  const [routesChecked, setRoutesChecked] = useState(false);
+  const [setupDismissed, setSetupDismissed] = useState(false);
+  const [setupFinished, setSetupFinished] = useState(false);
 
   useEffect(() => {
     if (!initializing) {
@@ -111,6 +125,13 @@ function AppContent() {
     };
   }, [initializeAuth]);
 
+  // A different signed-in account re-arms the setup gate.
+  useEffect(() => {
+    setRoutesChecked(false);
+    setSetupDismissed(false);
+    setSetupFinished(false);
+  }, [user?.id]);
+
   useEffect(() => {
     if (user) {
       // Restore any running break timers (lunch/break/load truck) on app refresh.
@@ -128,8 +149,9 @@ function AppContent() {
       }
       
       loadUserRoutes(user?.id || null).then(() => {
+        setRoutesChecked(true);
         autoPopulateWaypointsIfNeeded();
-      });
+      }).catch(() => setRoutesChecked(true));
     }
   }, [user, breaksInitialized, initializeBreaksFromDatabase, loadUserRoutes, checkAndResetDailyData, autoPopulateWaypointsIfNeeded]);
 
@@ -264,6 +286,26 @@ function AppContent() {
     );
   }
 
+  // First-login setup: a signed-in carrier with no routes who has not
+  // completed setup gets the seven-step flow before the app shell. It
+  // only fires once the route load has settled, so a returning carrier
+  // whose routes are still loading never sees it.
+  if (
+    routesChecked &&
+    !hasRoutes &&
+    !setupDismissed &&
+    !setupFinished &&
+    !isSetupComplete(loadSetupProfile(user))
+  ) {
+    return (
+      <FirstLoginSetup
+        user={user}
+        onComplete={() => setSetupFinished(true)}
+        onSkip={() => setSetupDismissed(true)}
+      />
+    );
+  }
+
   const renderScreen = () => {
     // Must set up at least one route first.
     // But we still allow Settings so the user can run Diagnostics / sign out / etc.
@@ -278,7 +320,7 @@ function AppContent() {
       case 'routes':
         return <RoutesScreen />;
       case 'waypoints':
-        return <WaypointsScreen onOpenSettings={() => setActiveTab('settings')} />;
+        return <WaypointsScreen onOpenSettings={() => setActiveTab('settings')} onOpenToday={() => setActiveTab('today')} />;
       case 'history':
         return <StreetTimeHistoryScreen />;
       case 'timers':
@@ -305,7 +347,7 @@ function AppContent() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className={`min-h-screen flex flex-col${gloveMode ? ' glove-mode' : ''}${sunlightMode ? ' sunlight-mode' : ''}`}>
       <header className="bg-blue-600 text-white py-4 px-6 shadow-md">
         <div className="flex items-center justify-between gap-3">
           <img

@@ -32,20 +32,28 @@ export async function createRoute(routeData) {
     
     console.log('Creating route for user:', user.id);
     
+    const insert = {
+      user_id: user.id,
+      route_number: routeData.routeNumber,
+      route_type: routeData.routeType || 'mixed',
+      stops: routeData.stops ?? null,
+      base_parcels: routeData.baseParcels ?? null,
+      start_time: routeData.startTime || '07:30',
+      tour_length: parseFloat(routeData.tourLength) || 8.5,
+      lunch_duration: parseInt(routeData.lunchDuration) || 30,
+      comfort_stop_duration: parseInt(routeData.comfortStopDuration) || 10,
+      is_active: true,
+    };
+
+    // Optional evaluated times (decimal hours, the shape
+    // RouteEvaluationModal writes). Only the first-login setup passes
+    // these; existing callers are unaffected.
+    if (routeData.evaluatedOfficeTime != null) insert.evaluated_office_time = routeData.evaluatedOfficeTime;
+    if (routeData.evaluatedStreetTime != null) insert.evaluated_street_time = routeData.evaluatedStreetTime;
+
     const { data, error } = await supabase
       .from('routes')
-      .insert({
-        user_id: user.id,
-        route_number: routeData.routeNumber,
-        route_type: routeData.routeType || 'mixed',
-        stops: routeData.stops ?? null,
-        base_parcels: routeData.baseParcels ?? null,
-        start_time: routeData.startTime || '07:30',
-        tour_length: parseFloat(routeData.tourLength) || 8.5,
-        lunch_duration: parseInt(routeData.lunchDuration) || 30,
-        comfort_stop_duration: parseInt(routeData.comfortStopDuration) || 10,
-        is_active: true,
-      })
+      .insert(insert)
       .select()
       .maybeSingle();
     

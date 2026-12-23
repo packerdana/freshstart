@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { format } from 'date-fns';
-import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug, CloudSun } from 'lucide-react';
+import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug, CloudSun, Hand, Sun, Flag } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import RouteSetupModal from '../shared/RouteSetupModal';
@@ -12,12 +12,192 @@ import useAuthStore from '../../stores/authStore';
 import useRouteStore from '../../stores/routeStore';
 import { createRoute, updateRoute, deleteRoute } from '../../services/routeHistoryService';
 import { getRouteLocation, saveRouteLocation } from '../../services/weatherService';
+import { listDayFlags, createDayFlag, updateDayFlag } from '../../services/dayFlagsService';
+import { MIN_FLAG_DAYS } from '../../services/perRouteModelService';
+import { activeDayFlags, canAddDayFlag, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX, MAX_DAY_FLAGS_PER_ROUTE } from '../../utils/dayFlags';
 import { backfillWeatherForRoute } from '../../services/weatherBackfillService';
 import { currentBuildStamp } from '../../utils/buildInfo';
 import { WhatsNewModal } from '../shared/WhatsNew';
+import { useDisplayPref } from '../../utils/displayPrefs';
+
+// On/off row for a display mode, rendered as a real switch so it is
+// usable with gloves on. State lives in utils/displayPrefs (localStorage).
+function DisplayModeToggle({ icon: Icon, title, description, checked, onChange }) {
+  return (
+    <div className="w-full flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+      <div className="flex items-center gap-3">
+        <Icon className="w-5 h-5 text-gray-600" />
+        <div>
+          <p className="text-sm font-semibold text-gray-900">{title}</p>
+          <p className="text-xs text-gray-600">{description}</p>
+        </div>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={title}
+        onClick={() => onChange(!checked)}
+        className={`relative flex-shrink-0 w-14 h-9 rounded-full transition-colors ${checked ? 'bg-blue-600' : 'bg-gray-300'}`}
+      >
+        <span
+          className={`absolute top-1 w-7 h-7 bg-white rounded-full shadow transition-all ${checked ? 'left-6' : 'left-1'}`}
+        />
+      </button>
+    </div>
+  );
+}
+
+// Day flags for one route (Dana, Dec 22, 2026): rename, set the usual
+// weekday (a hint tag only — it never checks the box by itself),
+// archive a flag that stopped happening, or add a new one. History
+// follows the flag's id, so a rename never orphans past days. The
+// morning check-off itself lives on Today, next to the boxholder.
+function DayFlagsManager({ routeId }) {
+  const [flags, setFlags] = useState([]);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newWeekday, setNewWeekday] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const list = await listDayFlags(routeId);
+      if (!cancelled) {
+        setFlags(list);
+        setLoaded(true);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [routeId]);
+
+  const applyPatch = async (flagId, patch) => {
+    setBusy(true);
+    try {
+      const updated = await updateDayFlag(routeId, flagId, patch);
+      if (updated) {
+        setFlags((prev) => prev.map((f) => (f.id === flagId ? updated : f)));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAdd = async () => {
+    const name = newName.trim();
+    if (!name || busy) return;
+    setBusy(true);
+    try {
+      const flag = await createDayFlag(routeId, {
+        name,
+        usualWeekday: newWeekday === '' ? null : parseInt(newWeekday, 10),
+      });
+      if (flag) {
+        setFlags((prev) => [...prev, flag]);
+        setNewName('');
+        setNewWeekday('');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!loaded) {
+    return <p className="text-xs text-gray-500 mt-3">Loading day flags…</p>;
+  }
+
+  return (
+    <div className="mt-3 pt-3 border-t border-gray-200">
+      <p className="text-xs font-semibold text-gray-700 mb-1">Day flags for this route</p>
+      <p className="text-xs text-gray-500 mb-2">
+        Your own named day markers (a weekly newspaper, ADVO days). Check them off on
+        Today next to the boxholder; after {MIN_FLAG_DAYS} flagged days the app learns what the
+        day costs in street time. The usual day is only a reminder tag — it never
+        checks the box for you.
+      </p>
+
+      {flags.length === 0 && (
+        <p className="text-xs text-gray-500 mb-2">No flags yet on this route.</p>
+      )}
+
+      <div className="space-y-2">
+        {flags.map((flag) => (
+          <div key={flag.id} className={`flex flex-wrap items-center gap-2 ${flag.archived ? 'opacity-50' : ''}`}>
+            <input
+              type="text"
+              defaultValue={flag.name}
+              maxLength={DAY_FLAG_NAME_MAX}
+              disabled={busy || flag.archived}
+              onBlur={(e) => {
+                const name = e.target.value.trim();
+                if (name && name !== flag.name) applyPatch(flag.id, { name });
+              }}
+              className="flex-1 min-w-[120px] px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
+              aria-label="Flag name"
+            />
+            <select
+              value={flag.usualWeekday == null ? '' : String(flag.usualWeekday)}
+              disabled={busy || flag.archived}
+              onChange={(e) => applyPatch(flag.id, { usualWeekday: e.target.value === '' ? null : parseInt(e.target.value, 10) })}
+              className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
+              aria-label="Usually on"
+            >
+              <option value="">No set day</option>
+              {WEEKDAY_LABELS.map((label, i) => (
+                <option key={label} value={i}>{label}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => applyPatch(flag.id, { archived: !flag.archived })}
+              className="text-xs text-gray-600 font-medium hover:text-gray-800"
+            >
+              {flag.archived ? 'Restore' : 'Archive'}
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {canAddDayFlag(flags) ? (
+        <div className="flex flex-wrap items-center gap-2 mt-3">
+          <input
+            type="text"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="New flag — Newspaper, ADVO…"
+            maxLength={DAY_FLAG_NAME_MAX}
+            className="flex-1 min-w-[140px] px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
+          />
+          <select
+            value={newWeekday}
+            onChange={(e) => setNewWeekday(e.target.value)}
+            className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
+            aria-label="Usually on"
+          >
+            <option value="">No set day</option>
+            {WEEKDAY_LABELS.map((label, i) => (
+              <option key={label} value={i}>{label}</option>
+            ))}
+          </select>
+          <Button size="sm" onClick={handleAdd} disabled={!newName.trim() || busy}>
+            Add flag
+          </Button>
+        </div>
+      ) : (
+        <p className="text-xs text-gray-500 mt-2">
+          {activeDayFlags(flags).length} active flags — the limit is {MAX_DAY_FLAGS_PER_ROUTE} per route. Archive one to add another.
+        </p>
+      )}
+    </div>
+  );
+}
 
 export default function SettingsScreen() {
   const { user, signOut, loading } = useAuthStore();
+  const [gloveMode, setGloveMode] = useDisplayPref('gloveMode');
+  const [sunlightMode, setSunlightMode] = useDisplayPref('sunlightMode');
   const { history, currentRoute, currentRouteId, routes, loadUserRoutes, activateRoute } = useRouteStore();
   const [currentTime, setCurrentTime] = useState(new Date());
   const [showRouteModal, setShowRouteModal] = useState(false);
@@ -26,6 +206,7 @@ export default function SettingsScreen() {
   const [showDiagnosticsModal, setShowDiagnosticsModal] = useState(false);
   const [editingRoute, setEditingRoute] = useState(null);
   const [waypointRoute, setWaypointRoute] = useState(null);
+  const [flagsRouteId, setFlagsRouteId] = useState(null);
   const [stampCopied, setStampCopied] = useState(false);
   const [showWhatsNew, setShowWhatsNew] = useState(false);
   const stamp = currentBuildStamp();
@@ -335,6 +516,13 @@ export default function SettingsScreen() {
                       <MapPin className="w-3 h-3" />
                       Waypoints
                     </button>
+                    <button
+                      onClick={() => setFlagsRouteId((prev) => (prev === route.id ? null : route.id))}
+                      className="text-xs text-blue-600 font-medium hover:text-blue-700 flex items-center gap-1"
+                    >
+                      <Flag className="w-3 h-3" />
+                      Day flags
+                    </button>
                     {route.id === currentRouteId && (
                       <button
                         onClick={() => setShowEvaluationModal(true)}
@@ -355,6 +543,9 @@ export default function SettingsScreen() {
                     )}
                   </div>
                 </div>
+                {flagsRouteId === route.id && (
+                  <DayFlagsManager routeId={route.id} />
+                )}
               </div>
             ))
           )}
@@ -460,6 +651,20 @@ export default function SettingsScreen() {
           </div>
         </div>
         <div className="space-y-2">
+          <DisplayModeToggle
+            icon={Hand}
+            title="Glove Mode"
+            description="Bigger buttons, checkboxes and rows for working one-handed in gloves"
+            checked={gloveMode}
+            onChange={setGloveMode}
+          />
+          <DisplayModeToggle
+            icon={Sun}
+            title="Sunlight Mode"
+            description="Maximum contrast and bold text for reading the screen in bright sun"
+            checked={sunlightMode}
+            onChange={setSunlightMode}
+          />
           <button
             onClick={() => setShowDiagnosticsModal(true)}
             className="w-full flex items-center justify-between p-3 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors text-left"

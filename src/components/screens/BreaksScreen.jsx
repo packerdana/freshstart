@@ -1,6 +1,7 @@
 import { Coffee, Clock, Coffee as BreakIcon, Truck } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import Card from '../shared/Card';
+import StuckButton from '../shared/StuckButton';
 import Button from '../shared/Button';
 import Input from '../shared/Input';
 import useBreakStore from '../../stores/breakStore';
@@ -124,6 +125,7 @@ export default function BreaksScreen() {
 
     return (
       <div className="p-4 max-w-2xl mx-auto pb-20">
+        <StuckButton screen="breaks" screenLabel="Breaks & Timers (Load Truck)" />
         <button
           onClick={() => {
             if (confirm('Are you sure you want to cancel loading?')) {
@@ -192,6 +194,7 @@ export default function BreaksScreen() {
   if (breakActive && breakType) {
     return (
       <div className="p-4 max-w-2xl mx-auto pb-20">
+        <StuckButton screen="breaks" screenLabel="Breaks & Timers (Break timer)" />
         <button
           onClick={() => {
             if (confirm('Are you sure you want to cancel this break?')) {
@@ -286,6 +289,7 @@ export default function BreaksScreen() {
   if (lunchActive) {
     return (
       <div className="p-4 max-w-2xl mx-auto pb-20">
+        <StuckButton screen="breaks" screenLabel="Breaks & Timers (Lunch timer)" />
         <button
           onClick={() => {
             if (confirm('Are you sure you want to end lunch early?')) {
@@ -330,6 +334,9 @@ export default function BreaksScreen() {
 
   return (
     <div className="p-4 max-w-2xl mx-auto pb-20">
+      {/* Escape hatch at the top of every Breaks view, this one included
+          (Dana, Dec 19, 2026); the timer views above carry their own. */}
+      <StuckButton screen="breaks" screenLabel="Breaks & Timers" />
       <div className="mb-6">
         <h2 className="text-2xl font-bold text-gray-900">Breaks & Timers</h2>
         <p className="text-sm text-gray-500">Optional timers to help track your breaks</p>

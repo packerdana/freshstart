@@ -110,7 +110,6 @@ export default function PredictionExplanation({ prediction, todayInputs }) {
         <div className="flex items-center gap-2">
           <span className="text-lg">📬</span>
           <span className="font-semibold text-sm text-gray-900">How today's estimate was calculated</span>
-          <span className="ml-auto rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">TEST MODEL</span>
         </div>
 
         <div className="flex items-start gap-2">
@@ -227,6 +226,28 @@ export default function PredictionExplanation({ prediction, todayInputs }) {
             </div>
           );
         })()}
+
+        {(p.flagInfo || []).filter((f) => f.checkedToday).map((f) => (
+          <div key={f.id} className="flex items-start gap-2">
+            <span>🏷️</span>
+            <span>
+              {f.learned ? (
+                <>
+                  <span className="font-medium">{f.name} day: about {f.costMinutes} min on this route.</span>{' '}
+                  Learned from {f.days} flagged days on this route, and already
+                  counted in the estimate above — the headline stays one number.
+                </>
+              ) : (
+                <>
+                  <span className="font-medium">{f.name} day: still learning ({f.days} of {f.minDays} days logged).</span>{' '}
+                  No cost is counted until this route has {f.minDays} flagged
+                  days — a number built on two or three days would swing with
+                  one bad day, so the app waits for a real one.
+                </>
+              )}
+            </span>
+          </div>
+        ))}
 
         {p.safeEstimate?.applied && (
           <div className="flex items-start gap-2">
