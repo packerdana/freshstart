@@ -365,16 +365,12 @@ function AppContent() {
       <header className="bg-blue-600 text-white py-4 px-6 shadow-md">
         <div className="flex items-center justify-between gap-3">
           <img
-            src="/routewise-icon.svg"
-            alt="RouteWise"
-            className="h-9 w-9"
+            src="/routewise-rw-mark.webp"
+            alt=""
+            className="h-10 w-10 shrink-0"
           />
           <div className="min-w-0">
-            <img
-              src="/routewise-logo.svg"
-              alt="RouteWise"
-              className="h-7 w-auto"
-            />
+            <p className="text-xl font-extrabold leading-tight tracking-tight text-white">RouteWise</p>
             <p className="text-sm text-blue-100 truncate">
               {requireRouteSetup ? 'Set up a route to get started' : `Route ${currentRoute}`}
               <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white align-middle">TEST</span>
