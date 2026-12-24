@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.15',
+    date: 'December 24, 2026',
+    bullets: [
+      'New: a Fuel button in the street bar at the bottom of the Waypoints screen, where Stop done used to be. Tap Fuel when you pull in for gas, and tap End Fuel when you are rolling again.',
+      'Fuel time does not count against the stop you are on, so a wait at the pump will not make that stop look slower than it is. It still counts in your street time for the day, like it should.',
+      'Stop done is gone from the bar because it did the same thing as tapping a stop in the list, or the I’m here button on the Next Stop card. Marking stops works exactly like it always did, from the cards.',
+      'On a sideways day, Leave Office and Return to PO are marked from their cards in the list, same as every other stop.',
+    ],
+  },
+  {
     id: '2026.12.14',
     date: 'December 24, 2026',
     bullets: [

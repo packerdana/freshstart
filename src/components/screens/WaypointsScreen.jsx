@@ -213,16 +213,11 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   };
 
   // While sideways, the only markable stops are the two office
-  // anchors. The street bar's Stop done button walks those instead
-  // of the next route stop.
-  const sidewaysNextAnchor = useMemo(() => {
-    if (!sidewaysOn || viewMode !== 'today') return null;
-    const pending = (waypoints || [])
-      .filter((w) => w.status === 'pending' && isSidewaysAnchor(w))
-      .sort((a, b) => Number(a.sequence_number || 0) - Number(b.sequence_number || 0));
-    return pending.length ? pending[0] : null;
-  }, [sidewaysOn, viewMode, waypoints]);
-
+  // anchors, and they are marked from their list cards or the Next
+  // Stop card: handleMarkCompleted itself refuses any other stop
+  // while the mode is on. (The street bar used to walk the anchors
+  // with its fourth slot; that slot is the Fuel toggle now, Dec 24,
+  // 2026.)
 
   // First-open explanation, once per route, and only for a route with
   // nothing but the anchors. An established route is never nagged.
@@ -833,7 +828,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   const handleMarkCompleted = async (waypointId) => {
     // Sideways suspension: while the mode is on, only the two office
     // anchors can be marked. Any other completion path (list tap,
-    // street bar, Next Stop card) stops here.
+    // Next Stop card) stops here.
     if (sidewaysOn) {
       const target = (waypoints || []).find((w) => w.id === waypointId);
       if (target && target.status === 'pending' && !isSidewaysAnchor(target)) return;
@@ -1135,16 +1130,29 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   // bathroom break?" until it is ended or dismissed for that stop.
   const openBathroomIndex = (comfortStops || []).findIndex((s) => s && !s.endTime && s.type === 'bathroom');
   const openBathroom = openBathroomIndex >= 0 ? comfortStops[openBathroomIndex] : null;
+  // Fuel on the street bar (Dana, Dec 24, 2026): the same comfort-stop
+  // toggle as Bathroom, in the slot Stop done used to hold. Marking a
+  // stop from its card or the Next Stop card is the same completion
+  // path Stop done called, so nothing is lost; fueling used to vanish
+  // into street time and inflate the segment it fell inside. A fuel
+  // stop rides the comfort machinery (utils/fuelStop.js): out of the
+  // segment, still in the day's street total. No forgotten-fuel
+  // nudge in v1, deliberately (Bathroom has one, fuel does not).
+  const openFuelIndex = (comfortStops || []).findIndex((s) => s && !s.endTime && s.type === 'fuel');
+  const openFuel = openFuelIndex >= 0 ? comfortStops[openFuelIndex] : null;
   const [barNow, setBarNow] = useState(Date.now());
   const [bathroomNudgeDismissedFor, setBathroomNudgeDismissedFor] = useState(null);
   useEffect(() => {
-    if (!openBathroom) return undefined;
+    if (!openBathroom && !openFuel) return undefined;
     setBarNow(Date.now());
     const t = setInterval(() => setBarNow(Date.now()), 20000);
     return () => clearInterval(t);
-  }, [openBathroom?.startTime]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [openBathroom?.startTime, openFuel?.startTime]); // eslint-disable-line react-hooks/exhaustive-deps
   const bathroomElapsedMinutes = openBathroom
     ? Math.max(0, Math.floor((barNow - openBathroom.startTime) / 60000))
+    : 0;
+  const fuelElapsedMinutes = openFuel
+    ? Math.max(0, Math.floor((barNow - openFuel.startTime) / 60000))
     : 0;
   const showBathroomNudge = !!openBathroom
     && bathroomElapsedMinutes >= 15
@@ -1873,9 +1881,16 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
             machinery (see openBathroom above). Past 15 minutes open, a
             banner over the bar asks "Did you forget to end bathroom
             break?" with an End it now button.
-          - Stop done: handleMarkCompleted on the next pending stop,
-            the same completion path as the Next Stop Card's I'm here
-            button and a tap on the stop's list card. */}
+          - Fuel: the same comfort-stop toggle as Bathroom (see
+            openFuel above), in the slot Stop done held until Dec 24,
+            2026. Dana's call: Stop done only repeated the Next Stop
+            Card's I'm here button and the tap on a stop's list card
+            (all three call handleMarkCompleted), while fueling had no
+            home at all and silently inflated the segment it fell in.
+            No forgotten-fuel nudge in v1. In sideways mode the Leave
+            Office / Return to PO anchors are marked from their list
+            cards now; handleMarkCompleted still gates marking to
+            those two while the mode is on. */}
       {streetBarVisible && (
         <div className="fixed bottom-16 left-0 right-0 z-30 bg-white border-t-2 border-gray-300 shadow-[0_-2px_8px_rgba(0,0,0,0.10)]">
           {showBathroomNudge && (
@@ -1953,24 +1968,24 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
                 🚽 Bathroom
               </button>
             )}
-            {/* Sideways: this button walks the two anchors instead of
-                the next route stop (Leave Office, then Return to PO). */}
-            <button
-              onClick={() => {
-                const id = sidewaysOn ? sidewaysNextAnchor?.id : nextPendingWaypointId;
-                if (id) handleMarkCompleted(id);
-              }}
-              disabled={sidewaysOn ? !sidewaysNextAnchor : !nextPendingWaypointId}
-              className={(sidewaysOn ? !sidewaysNextAnchor : !nextPendingWaypointId)
-                ? 'flex-1 px-1 py-3.5 rounded-lg border border-gray-200 bg-gray-50 text-gray-400 text-sm font-bold text-center'
-                : 'flex-1 px-1 py-3.5 rounded-lg bg-green-600 text-white text-sm font-bold text-center active:bg-green-700'}
-            >
-              {sidewaysOn
-                ? (sidewaysNextAnchor
-                  ? `✓ ${Number(sidewaysNextAnchor.sequence_number) === 0 ? 'Leave Office' : 'Return to PO'}`
-                  : '✓ Sideways')
-                : '✓ Stop done'}
-            </button>
+            {/* Fuel: a comfort-stop toggle like Bathroom, in the
+                slot Stop done held until Dec 24, 2026 (see the bar
+                comment above and openFuel). */}
+            {openFuel ? (
+              <button
+                onClick={() => endComfortStop(openFuelIndex)}
+                className="flex-1 px-1 py-3.5 rounded-lg bg-teal-600 text-white text-sm font-bold text-center active:bg-teal-700 tabular-nums"
+              >
+                ⛽ End Fuel ({fuelElapsedMinutes}m)
+              </button>
+            ) : (
+              <button
+                onClick={() => logComfortStop('fuel')}
+                className="flex-1 px-1 py-3.5 rounded-lg border border-teal-300 bg-teal-50 text-teal-700 text-sm font-bold text-center active:bg-teal-100"
+              >
+                ⛽ Fuel
+              </button>
+            )}
           </div>
         </div>
       )}

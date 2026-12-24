@@ -5,6 +5,7 @@ import { saveBreakState, loadBreakState, clearBreakState } from '../services/bre
 import useRouteStore from './routeStore';
 import { supabase } from '../lib/supabase';
 import { getLocalDateString } from '../utils/time';
+import { comfortStopCode, comfortStopIcon, comfortBreakEvent } from '../utils/fuelStop';
 
 // ADDED: Auto-save interval (save state every 30 seconds while timer is active)
 let autoSaveInterval = null;
@@ -1305,7 +1306,7 @@ const useBreakStore = create(
 
     // Comfort stops don't have a pre-set duration; mark as TBD
     const newStop = {
-      type: stopType, // 'bathroom', 'phone', 'other'
+      type: stopType, // 'bathroom', 'phone', 'fuel', 'other'
       startTime: now,
       endTime: null,
       label: stopType.charAt(0).toUpperCase() + stopType.slice(1),
@@ -1343,20 +1344,14 @@ const useBreakStore = create(
       waypointPausedSeconds: waypointPausedSeconds + secondsElapsed,
       breakEvents: [
         ...(breakEvents || []),
-        {
-          kind: 'comfort',
-          label: `${stop.label} (${Math.round(secondsElapsed / 60)}m)`,
-          startTime: stop.startTime,
-          endTime,
-          seconds: secondsElapsed,
-        },
+        comfortBreakEvent(stop, endTime),
       ],
       todaysBreaksDate: getLocalDateString(),
       todaysBreaks: [
         ...todaysBreaks,
         {
           type: stop.label,
-          icon: '🚽',
+          icon: comfortStopIcon(stop.type),
           time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
           duration: `${Math.round(secondsElapsed / 60)}m`,
         },
@@ -1374,18 +1369,12 @@ const useBreakStore = create(
         const today = getLocalDateString();
         const sessionId = `comfort_${Date.now()}_${user?.email?.split('@')[0] || user?.id || 'user'}`;
 
-        const codeMap = {
-          bathroom: 'BRK_BATHROOM',
-          phone: 'BRK_PHONE',
-          other: 'BRK_OTHER',
-        };
-
         await supabase
           .from('operation_codes')
           .insert({
             session_id: sessionId,
             date: today,
-            code: codeMap[stop.type] || 'BRK_OTHER',
+            code: comfortStopCode(stop.type),
             code_name: `${stop.label} (${Math.round(secondsElapsed / 60)}m)`,
             start_time: new Date(stop.startTime).toISOString(),
             end_time: new Date(endTime).toISOString(),
