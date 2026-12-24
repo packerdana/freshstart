@@ -28,7 +28,7 @@ import { syncPmOfficeToHistory } from '../../services/pmOfficeSyncService';
 import { streetTimeService } from '../../services/streetTimeService';
 import { amOfficeService } from '../../services/amOfficeService';
 import { getOperationCodeRowsForDate } from '../../services/streetTimeHistoryService';
-import { withSplitDay, buildTimeline, totalOfficeMinutes } from '../../utils/splitDay';
+import { withSplitDay, buildTimeline, totalOfficeMinutes, isSplitDay } from '../../utils/splitDay';
 import { deriveOfficeTimeMinutes } from '../../utils/deriveOfficeTime';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate } from '../../utils/offRoute';
@@ -618,9 +618,36 @@ export default function TodayScreen() {
         }
       }
 
+      // Split day (Dana, Dec 24, 2026): once Back to Office has
+      // split today, hand the prediction the day's real shape —
+      // when the first street run ended (he came back in), the
+      // morning office minutes already worked, and the mid-day
+      // 722 minutes so far — so the projected leave, depart, and
+      // clock-out move later by the street run instead of sitting
+      // at the morning guess. Any failure degrades to the normal
+      // morning projection; the prediction still runs.
+      let splitDayInfo = null;
+      if (currentRouteId && isSplitDay(todayInputs)) {
+        try {
+          const first721 = await streetTimeService.getFirstSessionToday(currentRouteId);
+          const backToOfficeTime = first721?.end_time
+            ? new Date(first721.end_time)
+            : (todayInputs.dailyLog?.splitDayAt ? new Date(todayInputs.dailyLog.splitDayAt) : null);
+          if (backToOfficeTime && Number.isFinite(backToOfficeTime.getTime())) {
+            splitDayInfo = {
+              backToOfficeTime,
+              morningOfficeMinutes: todayInputs.actualOfficeTime || 0,
+              middayOfficeMinutes: await amOfficeService.getTodayMiddayMinutes(currentRouteId),
+            };
+          }
+        } catch (e) {
+          console.warn('[TodayScreen] Split-day projection inputs unavailable:', e?.message || e);
+        }
+      }
+
       try {
         const pauseMinutes = Math.round((waypointPausedSeconds || 0) / 60);
-        const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus, weatherCtx, { officeTimeBasis: officeBasis });
+        const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus, weatherCtx, { officeTimeBasis: officeBasis, splitDay: splitDayInfo });
         setPrediction(pred);
 
         // Morning-number snapshot (Dana, Dec 17 2026). The live

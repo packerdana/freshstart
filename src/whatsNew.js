@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.16',
+    date: 'December 24, 2026',
+    bullets: [
+      'Fixed: on a split day, your leave office time moves like it should. When you tap Back to Office, the street time you already ran gets counted, so your projected leave, depart, and return times shift later by that run instead of sitting at the morning guess.',
+      'Your office time still adds up the same way it did: the casing from the morning plus the casing you do when you come back in. The casing you still owe is what pushes the leave time out.',
+      'Nothing changes on a normal day. This only kicks in after you use Back to Office.',
+    ],
+  },
+  {
     id: '2026.12.15',
     date: 'December 24, 2026',
     bullets: [

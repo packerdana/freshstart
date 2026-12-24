@@ -5,7 +5,7 @@ import { getDayType, canExceedStreetTimeLimit } from '../utils/holidays';
 import { findSimilarDays } from './similarDayService';
 import { calculatePerRouteModelPrediction, selectDecemberPool } from './perRouteModelService';
 import { estimateReturnTime, predictWaypointTimesDetailed } from './waypointPredictionService';
-import { officeResidualsFromHistory, computeDepartTimes, morningDeviations, officePaceFromHistory, applyOfficeBasis, MIN_OFFICE_PACE_DAYS } from '../utils/departPrediction';
+import { officeResidualsFromHistory, computeDepartTimes, morningDeviations, officePaceFromHistory, applyOfficeBasis, splitDayProjection, MIN_OFFICE_PACE_DAYS } from '../utils/departPrediction';
 import { typicalPmOfficeMinutes } from '../utils/paidCrossings';
 import { withHelpAdjustedStreet } from '../utils/assistance';
 import { isSidewaysDay } from '../utils/sideways';
@@ -425,7 +425,27 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
   };
 
   const startTime = parseTime(routeConfig.startTime);
-  const leaveOfficeTime = addMinutes(startTime, totalOfficeTime);
+
+  // Split day (Dana, Dec 24, 2026): when Back to Office split the
+  // day, the carrier ran a street segment in the middle of the
+  // office morning, so start + office estimate is stale — Dana's
+  // leave time sat at the morning guess (8:15) after he had
+  // already carted back out well past it. The caller passes the
+  // day's real shape in options.splitDay; the projection re-anchors
+  // office-done at the back-in time plus the office minutes still
+  // owed, which shifts leave, depart, and clock-out later by the
+  // street segment, exactly once. No split info (every normal day)
+  // leaves the morning projection untouched.
+  const splitProjection = splitDayProjection({
+    startTime,
+    totalOfficeMinutes: totalOfficeTime,
+    backToOfficeTime: options?.splitDay?.backToOfficeTime || null,
+    morningOfficeMinutes: options?.splitDay?.morningOfficeMinutes || 0,
+    middayOfficeMinutes: options?.splitDay?.middayOfficeMinutes || 0,
+  });
+  const leaveOfficeTime = splitProjection
+    ? splitProjection.officeDoneTime
+    : addMinutes(startTime, totalOfficeTime);
 
   // Safe morning number (TEST BUILD, Dec 16, 2026): when the per-route
   // model supplied a safe (late-biased) street time, the headline
@@ -474,12 +494,33 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
   // the 0.4-min/piece formula (which runs ~20 min over a December
   // fit and would invent a negative deviation), so the deviation is
   // only taken when the caller supplied a history estimate.
-  const deviations = morningDeviations({
+  const rawDeviations = morningDeviations({
     actualLoadMinutes: loadTruckTimeSource === 'actual' ? loadTruckTime : 0,
     estimatedLoadMinutes: breakStatus?.estimatedLoadMinutes || 0,
     actualOfficeMinutes: breakStatus?.actualOfficeMinutes || 0,
     predictedOfficeMinutes: totalOfficeTime,
   });
+
+  // Split day: the office deviation must NOT ride on top of the
+  // re-anchored office-done. That anchor already contains the
+  // morning actual (remaining = estimate - morning actual), so
+  // applying (morning actual - estimate) again would subtract the
+  // morning's early finish twice — and on a split day the "early
+  // finish" was never saved time anyway, it was spent on the
+  // street run and the casing still owed mid-day. The load
+  // deviation still applies; it is a different part of the day.
+  // With the office term zeroed, clock-out below (office-done +
+  // street estimate + deviations) shifts by exactly the street
+  // segment: the street estimate added after the new anchor is
+  // the remaining street work, the mail run, and the segment
+  // enters exactly once, through the anchor.
+  const deviations = splitProjection
+    ? {
+        ...rawDeviations,
+        officeDeviationMinutes: 0,
+        totalDeviationMinutes: rawDeviations.loadDeviationMinutes,
+      }
+    : rawDeviations;
 
   let clockOutTime = addMinutes(leaveOfficeTime, headlineStreetTime + deviations.totalDeviationMinutes);
   let pointClockOutTime = addMinutes(leaveOfficeTime, totalStreetTime + deviations.totalDeviationMinutes);
@@ -599,6 +640,12 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
     safeDepartTime,
     safeDepart,
     morningDeviations: deviations,
+    splitDayProjection: splitProjection
+      ? {
+          remainingOfficeMinutes: splitProjection.remainingOfficeMinutes,
+          shiftMinutes: splitProjection.shiftMinutes,
+        }
+      : null,
     estimatedLoadMinutes: breakStatus?.estimatedLoadMinutes || null,
     estimatedLoadPool: breakStatus?.estimatedLoadPool || null,
     leaveOfficeTime,

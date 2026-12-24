@@ -286,3 +286,65 @@ export function morningDeviations({
     totalDeviationMinutes: loadDeviationMinutes + officeDeviationMinutes,
   };
 }
+
+/**
+ * Split-day office-done (Dana, Dec 24, 2026): on a Back to Office
+ * day the street ran in the middle of the office morning, so the
+ * morning projection (route start + total office estimate) is
+ * stale the moment the carrier walks back in. The recompute Dana
+ * approved: projected office-done = back-to-office time + the
+ * office minutes still owed (total estimate minus the morning
+ * office minutes actually worked). Algebraically that is the
+ * morning projection shifted later by exactly the street segment
+ * (back-in time minus first departure), so depart and clock-out,
+ * which ride on office-done, shift by the segment too — the day
+ * really is that much longer.
+ *
+ * The mid-day 722 minutes actually worked since coming back in
+ * floor the projection: once they pass the remaining estimate,
+ * office-done slides with them, and once the segment has ended
+ * (carrier back out), office-done lands on the actual moment the
+ * office work finished. One split is the pinned case; a second
+ * Back to Office the same day still gets the first back-in anchor
+ * plus all mid-day minutes, which stays sane if conservative.
+ *
+ * The double-count trap (the caller owns this half): the morning
+ * office deviation must NOT be applied on top of this anchor. The
+ * remaining-minutes term already contains the morning actual, so
+ * adding (morning actual - total estimate) again would subtract
+ * the morning's early finish twice. predictionService zeroes the
+ * office deviation whenever this projection applies; the load
+ * deviation still applies, it is a different part of the day.
+ *
+ * Returns null when the inputs cannot support the recompute (no
+ * back-in time, no morning actual captured, no office estimate):
+ * the caller keeps the morning projection, byte-identical to a
+ * non-split day.
+ */
+export function splitDayProjection({
+  startTime,
+  totalOfficeMinutes,
+  backToOfficeTime,
+  morningOfficeMinutes,
+  middayOfficeMinutes = 0,
+} = {}) {
+  if (!(startTime instanceof Date) || !Number.isFinite(startTime.getTime())) return null;
+  const backIn = backToOfficeTime instanceof Date
+    ? backToOfficeTime
+    : (backToOfficeTime ? new Date(backToOfficeTime) : null);
+  if (!backIn || !Number.isFinite(backIn.getTime())) return null;
+  if (backIn.getTime() < startTime.getTime()) return null;
+
+  const total = Number(totalOfficeMinutes) || 0;
+  const morning = Number(morningOfficeMinutes) || 0;
+  if (total <= 0 || morning <= 0) return null;
+
+  const remainingOfficeMinutes = Math.max(0, Math.round(total - morning));
+  const midday = Math.max(0, Math.round(Number(middayOfficeMinutes) || 0));
+  const officeDoneTime = new Date(
+    backIn.getTime() + Math.max(remainingOfficeMinutes, midday) * 60000,
+  );
+  const morningProjection = new Date(startTime.getTime() + total * 60000);
+  const shiftMinutes = Math.round((officeDoneTime - morningProjection) / 60000);
+  return { officeDoneTime, remainingOfficeMinutes, shiftMinutes };
+}
