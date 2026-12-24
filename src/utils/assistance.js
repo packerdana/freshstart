@@ -40,6 +40,7 @@
  */
 
 import { isSidewaysDay } from './sideways.js';
+import { isSplitDay } from './splitDay.js';
 
 export const ASSISTANCE_FACTOR = 1.15;
 
@@ -115,7 +116,7 @@ export function helpAdjustedStreetMinutes(days, opts = {}) {
   const list = days || [];
 
   const reference = list
-    .filter((d) => d && !isExcludedDay(d) && !isAssistanceDay(d) && !isSidewaysDay(d))
+    .filter((d) => d && !isExcludedDay(d) && !isAssistanceDay(d) && !isSidewaysDay(d) && !isSplitDay(d))
     .map((d) => getRaw(d))
     .filter((st) => st >= MIN_STREET_MINUTES && st <= MAX_ADJUSTED_STREET_MINUTES);
   const med = reference.length >= MIN_REFERENCE_DAYS ? median(reference) : null;
@@ -127,6 +128,12 @@ export function helpAdjustedStreetMinutes(days, opts = {}) {
     // of the model and the averages, like an excluded day; the day
     // itself still counts for pay and history, which never read this.
     if (isSidewaysDay(day)) return null;
+    // Split days (utils/splitDay.js): street ran in two pieces with
+    // office work in the middle, so the street total is not the
+    // route's normal day either. Out of the street model the same
+    // way; the day still counts for pay, history, and office
+    // learning, which never read this.
+    if (isSplitDay(day)) return null;
     const raw = getRaw(day);
 
     if (!isAssistanceDay(day)) {

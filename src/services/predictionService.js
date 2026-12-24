@@ -9,6 +9,7 @@ import { officeResidualsFromHistory, computeDepartTimes, morningDeviations, offi
 import { typicalPmOfficeMinutes } from '../utils/paidCrossings';
 import { withHelpAdjustedStreet } from '../utils/assistance';
 import { isSidewaysDay } from '../utils/sideways';
+import { isSplitDay } from '../utils/splitDay';
 
 function getStreetTime(day) {
   if (day.streetTimeNormalized != null && day.streetTimeNormalized > 0) {
@@ -63,6 +64,13 @@ function filterValidHistory(history) {
     // Reject sideways days (utils/sideways.js): the route ran out of
     // order, so the day teaches the prediction model nothing.
     if (isSidewaysDay(day)) return false;
+
+    // Reject split days (utils/splitDay.js): the street ran in two
+    // pieces around a trip back to the office, so the street total
+    // teaches the street model nothing. Office learning still counts
+    // the day; that pool lives in departPrediction and does not read
+    // this filter.
+    if (isSplitDay(day)) return false;
 
     // Reject street time outliers (with exception for day-after-holiday / peak season)
     if (st < MIN_VALID_STREET_MINUTES) return false;

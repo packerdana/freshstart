@@ -109,11 +109,11 @@ export const streetTimeService = {
   async getTodaySession() {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session?.user) return null;
-    
+
     const user = session.user;
     const today = getLocalDateString();
     const sessionPattern = `rw_%_${user.email?.split('@')[0] || user.id}`;
-    
+
     const { data, error } = await supabase
       .from('operation_codes')
       .select('*')
@@ -122,7 +122,38 @@ export const streetTimeService = {
       .like('session_id', sessionPattern)
       .order('start_time', { ascending: false })
       .maybeSingle();
-    
+
+    if (error) throw error;
+    return data;
+  },
+
+  /**
+   * The FIRST 721 session started today on this route (earliest
+   * start_time), or null. The Back to Office flow needs it: the
+   * morning 722 runs from route start to this moment, no matter how
+   * many street segments the day ends up with.
+   */
+  async getFirstSessionToday(routeId = null) {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.user) return null;
+
+    const user = session.user;
+    const today = getLocalDateString();
+    const sessionPattern = `rw_%_${user.email?.split('@')[0] || user.id}`;
+
+    let query = supabase
+      .from('operation_codes')
+      .select('*')
+      .eq('code', '721')
+      .eq('date', today)
+      .like('session_id', sessionPattern);
+    if (routeId) query = query.or(`route_id.eq.${routeId},route_id.is.null`);
+
+    const { data, error } = await query
+      .order('start_time', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+
     if (error) throw error;
     return data;
   },

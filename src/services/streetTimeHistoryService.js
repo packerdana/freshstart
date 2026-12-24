@@ -220,6 +220,28 @@ export async function getOperationCodesForDate(currentRouteId, date) {
 }
 
 /**
+ * Raw operation-code rows for one date, exactly as recorded: no
+ * derived 722 synthesis, no duration filter, running rows included.
+ * The End of Day Review timeline reads this (utils/splitDay
+ * buildTimeline shapes the rows for display).
+ */
+export async function getOperationCodeRowsForDate(currentRouteId, date) {
+  if (!currentRouteId || !date) return [];
+  const { data, error } = await withTimeout(
+    supabase
+      .from('operation_codes')
+      .select('date, code, code_name, start_time, end_time, duration_minutes, route_id, session_id')
+      .eq('route_id', currentRouteId)
+      .eq('date', date)
+      .order('start_time', { ascending: true }),
+    8000,
+    'operation_codes raw day rows query'
+  );
+  if (error) throw error;
+  return data || [];
+}
+
+/**
  * Format duration minutes to hours and minutes
  * @param {number} minutes - Duration in minutes
  * @returns {string} Formatted string like "2:45"

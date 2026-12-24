@@ -26,6 +26,10 @@ import { getDayType } from '../../utils/holidays';
 import { pmOfficeService } from '../../services/pmOfficeService';
 import { syncPmOfficeToHistory } from '../../services/pmOfficeSyncService';
 import { streetTimeService } from '../../services/streetTimeService';
+import { amOfficeService } from '../../services/amOfficeService';
+import { getOperationCodeRowsForDate } from '../../services/streetTimeHistoryService';
+import { withSplitDay, buildTimeline, totalOfficeMinutes } from '../../utils/splitDay';
+import { deriveOfficeTimeMinutes } from '../../utils/deriveOfficeTime';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate } from '../../utils/offRoute';
 import { DEFAULT_ROUTE_CONFIG } from '../../utils/constants';
@@ -112,6 +116,16 @@ export default function TodayScreen() {
   const [showWorkOffRouteModal, setShowWorkOffRouteModal] = useState(false);
   const [pmOfficeSession, setPmOfficeSession] = useState(null);
   const [pmOfficeTime, setPmOfficeTime] = useState(0);
+  // Back to Office split day (Dana, Dec 24, 2026): the mid-day 722
+  // segment, the 722/744 choice prompt, and whether the running 744
+  // came from Back to Office (only that 744 grows a Back Out button;
+  // the flag survives a refresh in sessionStorage).
+  const [amOfficeSession, setAmOfficeSession] = useState(null);
+  const [amOfficeTime, setAmOfficeTime] = useState(0);
+  const [showBackToOfficeChoice, setShowBackToOfficeChoice] = useState(false);
+  const [backToOffice744, setBackToOffice744] = useState(() => {
+    try { return sessionStorage.getItem('rw-back-to-office-744') === '1'; } catch { return false; }
+  });
   const [streetTimeSession, setStreetTimeSession] = useState(null);
   const [streetTime, setStreetTime] = useState(0);
   const [completedStreetTimeMinutes, setCompletedStreetTimeMinutes] = useState(null);
@@ -289,6 +303,7 @@ export default function TodayScreen() {
   useEffect(() => {
     loadActiveSession();
     loadStreetTimeSession();
+    loadAmOfficeSession();
     loadOffRouteSession();
     loadWeekTotal();
 
@@ -296,6 +311,7 @@ export default function TodayScreen() {
     // re-check active timers so off-route sessions don't "disappear".
     const onFocus = () => {
       loadStreetTimeSession();
+      loadAmOfficeSession();
       loadOffRouteSession();
     };
 
@@ -307,6 +323,7 @@ export default function TodayScreen() {
       }
       if (document.visibilityState === 'visible') {
         loadStreetTimeSession();
+        loadAmOfficeSession();
         loadOffRouteSession();
       }
     };
@@ -335,6 +352,17 @@ export default function TodayScreen() {
 
     return () => clearInterval(interval);
   }, [pmOfficeSession]);
+
+  useEffect(() => {
+    if (!amOfficeSession) return;
+
+    const interval = setInterval(() => {
+      const duration = amOfficeService.calculateCurrentDuration(amOfficeSession);
+      setAmOfficeTime(duration);
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [amOfficeSession]);
 
   // ✅ FIXED: Calculate total street time (accumulated + current segment)
   useEffect(() => {
@@ -401,6 +429,20 @@ export default function TodayScreen() {
       }
     } catch (error) {
       console.error('Error loading active session:', error);
+    }
+  };
+
+  const loadAmOfficeSession = async () => {
+    try {
+      const session = await amOfficeService.getActiveSession();
+      setAmOfficeSession(session);
+      if (session) {
+        const duration = amOfficeService.calculateCurrentDuration(session);
+        setAmOfficeTime(duration);
+        setRouteStarted(true);
+      }
+    } catch (error) {
+      console.error('Error loading active AM Office session:', error);
     }
   };
 
@@ -763,22 +805,49 @@ export default function TodayScreen() {
       if (preRouteLoadingMinutes > 0) {
       }
 
+      // Street minutes already banked today, from earlier segments
+      // of a split day (Back to Office). Read BEFORE the new segment
+      // starts: the on-screen total is accumulated + current segment,
+      // so the accumulation must carry every finished segment or the
+      // display (and the End Tour total built from it) counts only
+      // this run until the next reload (Dec 24, 2026 fix; this is
+      // the same total loadStreetTimeSession rebuilds on refresh).
+      let priorStreetMinutes = 0;
+      try {
+        priorStreetMinutes = await offRouteService.getTotalStreetTimeToday(currentRouteId);
+      } catch {}
+
       // Start 721 street time at the actual leave moment (button press)
       const session = await streetTimeService.startSession(currentRouteId, 0);
       setStreetTimeSession(session);
 
       // If user tracked load truck before leaving, include it in totals without backdating leave time.
       const preloadSeconds = Math.max(0, Math.round(preRouteLoadingMinutes * 60));
-      setStreetPreloadSeconds(preloadSeconds);
-      setAccumulatedStreetSeconds(preloadSeconds);
-      setStreetTime(preloadSeconds);
-      
+      // A split day's second start must not wipe the morning's
+      // load-truck preload either; it rides the day total all day.
+      const carriedPreloadSeconds = Math.max(preloadSeconds, Number(streetPreloadSeconds || 0) || 0);
+      setStreetPreloadSeconds(carriedPreloadSeconds);
+      const accumulatedSeconds = Math.max(0, Math.floor(priorStreetMinutes * 60)) + carriedPreloadSeconds;
+      setAccumulatedStreetSeconds(accumulatedSeconds);
+      setStreetTime(accumulatedSeconds);
+
       setCompletedStreetTimeMinutes(null);
       setStreetStartTime(null);
       setRouteStarted(true);
       setCompletedStreetTimeMinutes(null);
       setStreetStartTime(null);
       setRouteStarted(true);
+
+      // Only the FIRST street start of the day ends the morning 722.
+      // A split day's later starts must not recapture office time
+      // from the route start time; that would bury the morning plus
+      // the mid-day casing under one giant "office" number.
+      if (todayInputs.streetTimerStartTime) {
+        if (preRouteLoadingMinutes > 0) {
+          useRouteStore.getState().setPreRouteLoadingMinutes(0);
+        }
+        return;
+      }
 
       // Capture the actual "leave office" moment (721 start) as the end of 722 (AM office) for today.
       const leaveDate = new Date(session.start_time);
@@ -840,11 +909,18 @@ export default function TodayScreen() {
       if (streetTimeSession && !streetTimeSession.end_time) {
         await streetTimeService.endSession(streetTimeSession.id);
       }
+      // Same for a mid-day 722 segment left running.
+      if (amOfficeSession && !amOfficeSession.end_time) {
+        await amOfficeService.endSession(amOfficeSession.id);
+        setAmOfficeSession(null);
+        setAmOfficeTime(0);
+      }
     } catch (e) {
       console.warn('Could not stop 721 timer on cancel:', e);
       // Continue clearing local UI state anyway.
     }
 
+    setBackToOffice744Flag(false);
     setRouteStarted(false);
     setStreetPreloadSeconds(0);
     setStreetTimeSession(null);
@@ -895,6 +971,142 @@ export default function TodayScreen() {
     }
   };
 
+  // --- Back to Office split day (Dana, Dec 24, 2026) -----------------
+  // The 744-from-Back-to-Office flag: only a 744 started through
+  // this flow grows a Back Out button. It lives in sessionStorage so
+  // a refresh mid-segment keeps the distinction; the plain end-of-day
+  // Start 744 clears it.
+  const setBackToOffice744Flag = (on) => {
+    setBackToOffice744(on);
+    try {
+      if (on) sessionStorage.setItem('rw-back-to-office-744', '1');
+      else sessionStorage.removeItem('rw-back-to-office-744');
+    } catch {}
+  };
+
+  const handleStartPmOfficeNormal = async () => {
+    setBackToOffice744Flag(false);
+    await handleStartPmOffice();
+  };
+
+  /**
+   * Back to Office: bank the running street segment, persist the
+   * morning 722 as a real segment (before any mid-day 722 exists, so
+   * the history synthesis cannot lose it), mark the day split, then
+   * ask the carrier what the trip back in is for.
+   */
+  const handleBackToOffice = async () => {
+    try {
+      if (!streetTimeSession || streetTimeSession.end_time) return;
+
+      const endedSession = await streetTimeService.endSession(streetTimeSession.id);
+      const durationMinutes = totalStreetMinutesFromEnded(endedSession, accumulatedStreetSeconds);
+      setCompletedStreetTimeMinutes(durationMinutes);
+      setStreetStartTime(streetTimeSession.start_time);
+      setStreetTime(0);
+      setStreetTimeSession(null);
+
+      try {
+        const first721 = await streetTimeService.getFirstSessionToday(currentRouteId);
+        if (first721?.start_time) {
+          const routeConfig = getCurrentRouteConfig();
+          const startTimeStr = todayInputs.startTimeOverride || routeConfig?.startTime || '07:30';
+          let morningMinutes = Number(todayInputs.actualOfficeTime || 0) || 0;
+          if (morningMinutes <= 0) {
+            morningMinutes = deriveOfficeTimeMinutes(startTimeStr, first721.start_time);
+          }
+          if (morningMinutes > 0) {
+            const startIso = new Date(`${today}T${startTimeStr}:00`).toISOString();
+            await amOfficeService.ensureMorningSegment(currentRouteId, {
+              startIso,
+              endIso: first721.start_time,
+              minutes: morningMinutes,
+            });
+
+            // If the morning capture was lost (phone storage wiped
+            // mid-day, the case the hydrate effect defends against),
+            // restore it from the same database facts. Without this,
+            // the Back Out street start would look like a first start
+            // and recapture office time all the way from route start
+            // to the second departure.
+            if (!todayInputs.streetTimerStartTime) {
+              updateTodayInputs({
+                streetTimerStartTime: first721.start_time,
+                leaveOfficeTime: new Date(first721.start_time).toLocaleTimeString('en-US', {
+                  hour12: false,
+                  hour: '2-digit',
+                  minute: '2-digit',
+                }),
+                actualOfficeTime: morningMinutes,
+              });
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('[TodayScreen] Could not persist morning 722 segment:', e?.message || e);
+      }
+
+      // Mark the day split right away, the same write-through the
+      // volumes autosave uses, so the marker is durable in
+      // route_history even if the day never reaches End Tour cleanly.
+      const nextLog = withSplitDay(todayInputs.dailyLog, new Date().toISOString());
+      updateTodayInputs({ dailyLog: nextLog });
+      scheduleVolumesAutosave({ ...todayInputs, dailyLog: nextLog });
+
+      setShowBackToOfficeChoice(true);
+    } catch (error) {
+      console.error('Error going back to office:', error);
+      alert(error.message || 'Failed to pause street time');
+    }
+  };
+
+  const handleBackToOffice722 = async () => {
+    try {
+      const session = await amOfficeService.startSession(currentRouteId);
+      setAmOfficeSession(session);
+      setShowBackToOfficeChoice(false);
+    } catch (error) {
+      console.error('Error starting AM Office segment:', error);
+      alert(error.message || 'Failed to start AM Office timer');
+    }
+  };
+
+  const handleBackToOffice744 = async () => {
+    setBackToOffice744Flag(true);
+    setShowBackToOfficeChoice(false);
+    await handleStartPmOffice();
+  };
+
+  /**
+   * Back Out to Street: close whichever office segment the Back to
+   * Office flow opened, then start the next 721 segment. A 722
+   * segment ENDS (its minutes are banked as office time). A 744 from
+   * this flow PAUSES instead of ending: the same session resumes
+   * when the carrier is back in for the night, and pmOfficeService
+   * already keeps paused time out of its duration. Also serves as
+   * the choice prompt's "never mind" path, where no office segment
+   * is running yet and only the street start happens.
+   */
+  const handleBackOutToStreet = async () => {
+    try {
+      if (amOfficeSession) {
+        await amOfficeService.endSession(amOfficeSession.id);
+        setAmOfficeSession(null);
+        setAmOfficeTime(0);
+      }
+      if (pmOfficeSession && backToOffice744) {
+        await pmOfficeService.pauseSession(pmOfficeSession.id);
+        setBackToOffice744Flag(false);
+        await loadActiveSession();
+      }
+      setShowBackToOfficeChoice(false);
+      await handleStartRoute();
+    } catch (error) {
+      console.error('Error going back out to street:', error);
+      alert(error.message || 'Failed to restart street time');
+    }
+  };
+
   const handleEndOffRouteNow = async () => {
     try {
       await offRouteService.endOffRouteActivity(offRouteSession?.id || null);
@@ -928,6 +1140,7 @@ export default function TodayScreen() {
       setPmOfficeTime(0);
       setNotes('');
       setShowNotes(false);
+      setBackToOffice744Flag(false);
     } catch (error) {
       console.error('Error ending PM Office:', error);
       alert(error.message || 'Failed to end PM Office timer');
@@ -1126,6 +1339,25 @@ export default function TodayScreen() {
         }
       }
 
+      // End a mid-day 722 segment if one is still running (the
+      // carrier End Toured from the office on a split day), then
+      // read today's mid-day segments back for the office total.
+      let amSegments = [];
+      if (amOfficeSession && !amOfficeSession.end_time) {
+        try {
+          await amOfficeService.endSession(amOfficeSession.id);
+          setAmOfficeSession(null);
+          setAmOfficeTime(0);
+        } catch (error) {
+          console.error('Error stopping AM Office during route completion:', error);
+        }
+      }
+      try {
+        amSegments = await amOfficeService.getTodaySegments(currentRouteId);
+      } catch (e) {
+        console.warn('[TodayScreen] Could not read mid-day 722 segments at End Tour:', e?.message || e);
+      }
+
       if (pmOfficeSession && !pmOfficeSession.ended_at) {
         try {
           const endedSession = await pmOfficeService.endSession(pmOfficeSession.id, notes);
@@ -1209,9 +1441,7 @@ export default function TodayScreen() {
       }
       
       const actualStreetTime = completionData.streetTime || streetTimeMinutes || 0;
-      const actualTotalMinutes = actualOfficeTime + actualStreetTime + pmOfficeTimeMinutes;
       const tourLengthMinutes = (currentRoute?.tourLength || 8.5) * 60;
-      const actualOvertime = Math.max(0, actualTotalMinutes - tourLengthMinutes);
 
       const actualLeaveTime = streetTimeSession?.start_time
         ? new Date(streetTimeSession.start_time).toLocaleTimeString('en-US', {
@@ -1245,9 +1475,15 @@ export default function TodayScreen() {
         return Math.round(mins);
       })();
 
-      const officeMinutesFinal = (Number(actualOfficeTime || 0) > 0)
-        ? actualOfficeTime
-        : (recoveredOfficeMinutes ?? 0);
+      // The day's office minutes: the morning 722 plus any mid-day
+      // 722 casing segments from a split day (zero on a normal day,
+      // so this is the old value whenever Back to Office never ran).
+      const officeMinutesFinal = totalOfficeMinutes(
+        (Number(actualOfficeTime || 0) > 0) ? actualOfficeTime : (recoveredOfficeMinutes ?? 0),
+        amSegments,
+      );
+      const actualTotalMinutes = officeMinutesFinal + actualStreetTime + pmOfficeTimeMinutes;
+      const actualOvertime = Math.max(0, actualTotalMinutes - tourLengthMinutes);
 
       const historyData = {
         date: today,
@@ -1360,6 +1596,18 @@ export default function TodayScreen() {
       const offRouteMap = offRouteByDate(await offRouteService.fetchOffRouteRows(currentRouteId));
       const todayOffRoute = offRouteMap[historyData.date] || { minutes: 0, intervals: [] };
 
+      // Today's timeline for the End of Day Review: every timer
+      // block the day actually ran, in order. Read-only display; a
+      // failed read just leaves the review without the card. Break
+      // rows stay out: the review already covers breaks elsewhere.
+      let dayTimeline = [];
+      try {
+        const rows = await getOperationCodeRowsForDate(currentRouteId, historyData.date);
+        dayTimeline = buildTimeline((rows || []).filter((r) => !String(r?.code || '').startsWith('BRK_')));
+      } catch (e) {
+        console.warn('[TodayScreen] Could not load day timeline for EOD review:', e?.message || e);
+      }
+
       const reportData = {
         date: historyData.date,
         routeNumber: currentRoute?.routeNumber || 'Unknown',
@@ -1393,6 +1641,7 @@ export default function TodayScreen() {
         mailNotDelivered: historyData.mailNotDelivered || false,
         notes: historyData.notes || null,
         weekTotal: 0,
+        timeline: dayTimeline,
         // End of Day insight cards (Dec 17 2026), each removable
         // on its own. Morning pieces prefer the frozen snapshot;
         // the live prediction at completion is the fallback.
@@ -1417,6 +1666,7 @@ export default function TodayScreen() {
       setEodReportData(reportData);
       setShowEodReport(true);
       setShowCompletionDialog(false);
+      setBackToOffice744Flag(false);
       setRouteStarted(false);
       setStreetPreloadSeconds(0);
       setCompletedStreetTimeMinutes(null);
@@ -2387,6 +2637,17 @@ export default function TodayScreen() {
           <p className="text-xs text-blue-700 text-center">
             Timer will stop automatically when you start 744 PM Office or complete your route
           </p>
+
+          <Button
+            onClick={handleBackToOffice}
+            variant="secondary"
+            className="w-full mt-4 py-4 text-base"
+          >
+            Back to Office (pause street time)
+          </Button>
+          <p className="text-xs text-gray-500 text-center mt-2">
+            Going back in mid-route, then out again? Pause here and the app keeps both street runs.
+          </p>
         </Card>
       )}
 
@@ -2529,12 +2790,67 @@ export default function TodayScreen() {
             Stop PM Office Timer
           </Button>
 
+          {backToOffice744 && !pmOfficeSession.is_paused && (
+            <Button
+              onClick={handleBackOutToStreet}
+              variant="secondary"
+              className="w-full mt-2 py-4 text-base"
+            >
+              Back Out to Street (pause 744)
+            </Button>
+          )}
+
           <Button
             onClick={handleCompleteRouteClick}
             variant="secondary"
             className="w-full mt-2"
           >
             End Tour (stop 744)
+          </Button>
+        </Card>
+      )}
+
+      {amOfficeSession && (
+        <Card>
+          <div className="flex items-center gap-3 mb-4">
+            <div className="w-12 h-12 bg-indigo-600 rounded-full flex items-center justify-center animate-pulse">
+              <Clock className="w-6 h-6 text-white" />
+            </div>
+            <div className="flex-1">
+              <h3 className="text-lg font-bold text-gray-900">
+                722 AM OFFICE ACTIVE
+              </h3>
+              <p className="text-xs text-gray-600">
+                Started at {new Date(amOfficeSession.start_time).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-gray-50 rounded-lg p-6 mb-4 border border-gray-200">
+            <div className="text-center">
+              <div className="text-5xl font-bold text-indigo-600 mb-2 font-mono tabular-nums tracking-tight">
+                {streetTimeService.formatDuration(amOfficeTime)}
+              </div>
+              <p className="text-sm text-gray-600">
+                {Math.floor(amOfficeTime / 60)} minutes back in the office
+              </p>
+            </div>
+          </div>
+
+          <p className="text-xs text-indigo-700 text-center mb-4">
+            You are casing in the office. Your street time is paused and banked, both runs count.
+          </p>
+
+          <Button onClick={handleBackOutToStreet} className="w-full py-4 text-base">
+            Back Out to Street
+          </Button>
+
+          <Button
+            onClick={handleCompleteRouteClick}
+            variant="secondary"
+            className="w-full mt-2"
+          >
+            End Tour
           </Button>
         </Card>
       )}
@@ -2628,7 +2944,7 @@ export default function TodayScreen() {
             {!pmOfficeSession && (
               <div id="today-start-744" className={highlight744 ? 'rounded-lg ring-4 ring-amber-400 transition-shadow' : 'rounded-lg'}>
                 <Button
-                  onClick={handleStartPmOffice}
+                  onClick={handleStartPmOfficeNormal}
                   variant="secondary"
                   className="w-full flex items-center justify-center gap-2"
                 >
@@ -2659,6 +2975,40 @@ export default function TodayScreen() {
           </Button>
         )}
       </Card>
+
+      {showBackToOfficeChoice && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
+          <div className="bg-white rounded-lg max-w-lg w-full overflow-hidden">
+            <div className="p-6">
+              <h2 className="text-xl font-bold text-gray-900 mb-2">Back to Office</h2>
+              <p className="text-sm text-gray-600 mb-4">
+                Your street time is paused and banked. What are you going back in for?
+              </p>
+
+              <div className="space-y-3">
+                <Button onClick={handleBackToOffice722} className="w-full py-4 text-lg">
+                  Casing mail (722)
+                </Button>
+                <Button onClick={handleBackToOffice744} variant="secondary" className="w-full py-4 text-lg">
+                  PM office work (744)
+                </Button>
+              </div>
+
+              <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3 mt-4">
+                Pausing here makes today a split day. The app will not learn street times from today. Your totals and pay still count, and office casing still counts.
+              </p>
+
+              <Button
+                onClick={handleBackOutToStreet}
+                variant="secondary"
+                className="w-full mt-4"
+              >
+                Never mind, back out to street
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showPmOfficePrompt && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">

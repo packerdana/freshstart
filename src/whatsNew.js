@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.14',
+    date: 'December 24, 2026',
+    bullets: [
+      'New: Back to Office, for days when the mail splits your day in two. The trucks or the DPS run late, you deliver packages first, then come back in to case. Tap Back to Office on the Today screen and your street time pauses while you are inside.',
+      'The app asks what you came back for: casing mail (722) or PM office work (744). When you head out again, tap Back Out to Street and the street clock starts again. Both street runs add together into one street time for the day.',
+      'Pausing makes today a split day. The app will not learn street times from a split day, because the day did not run the normal way. Your totals and pay still count, and your office casing time still counts like always.',
+      'The End of Day Review now ends with a timeline of your day: every timer block with its start, end, and minutes, so you can see the whole day at a glance and spot anything you forgot to tap.',
+    ],
+  },
+  {
     id: '2026.12.13',
     date: 'December 23, 2026',
     bullets: [

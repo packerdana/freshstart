@@ -100,6 +100,10 @@ function usableOfficeDayPairs(history) {
     // late DPS day leaves the office morning normal and its office
     // pair is good data. Only street and segment learning leave a
     // sideways day out (utils/sideways.js).
+    // Split days COUNT here too (Dana, Dec 24, 2026): the day's
+    // office minutes include the mid-day 722 casing segment, and
+    // casing is casing, so the pair is good data. Only street
+    // learning leaves a split day out (utils/splitDay.js).
     const actual = Number(day.officeTime ?? day.office_time ?? 0) || 0;
     const predicted = Number(day.predictedOfficeTime ?? day.predicted_office_time ?? 0) || 0;
     if (actual < 15 || actual > 180) continue;

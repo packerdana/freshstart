@@ -5,6 +5,7 @@ import { getDayType, getDayTypeLabel, isSameDecemberPool } from '../utils/holida
 import { offRouteByDate, offRouteOverlapMinutes, OFF_ROUTE_CODES } from '../utils/offRoute';
 import { isNoEstimateForgot } from '../utils/forgotLearning';
 import { isSidewaysDay } from '../utils/sideways';
+import { isSplitDay } from '../utils/splitDay';
 
 export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = null) {
   try {
@@ -20,7 +21,9 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
     // stops were skipped, so their segment times are not the route's
     // times (Dana, Dec 17, 2026). Sideways days (utils/sideways.js)
     // ran out of order, so their segment times are not the route's
-    // times either; the marker rides the daily_log JSON.
+    // times either; the marker rides the daily_log JSON. Split days
+    // (utils/splitDay.js) are out for the same reason: the segment
+    // chain has an office-sized hole in the middle of it.
     let excludedDates = new Set();
     try {
       const runFlagsQuery = (cols) => {
@@ -43,7 +46,7 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
 
       if (!historyError && excludedRows && excludedRows.length > 0) {
         excludedDates = new Set(excludedRows
-          .filter(r => r.exclude_from_averages || r.auxiliary_assistance || Number(r.assistance_minutes) > 0 || isSidewaysDay(r))
+          .filter(r => r.exclude_from_averages || r.auxiliary_assistance || Number(r.assistance_minutes) > 0 || isSidewaysDay(r) || isSplitDay(r))
           .map(r => r.date));
       }
     } catch (e) {

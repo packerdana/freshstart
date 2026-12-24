@@ -294,6 +294,36 @@ export default function EndOfDayReport({ reportData, onClose }) {
             {/* Estimated pay (Dana, Dec 23 2026): standalone card, renders nothing unless pay is fully set up. */}
             <EstimatedPayCard reportData={reportData} />
 
+            {/* Today's timeline (Dana, Dec 24 2026): every timer block
+                the day ran, in order, so a forgotten Back Out or any
+                other missed tap is visible before the day is filed
+                away. Plain list, read-only. */}
+            {Array.isArray(reportData.timeline) && reportData.timeline.length > 0 && (
+              <Card>
+                <div className="flex items-center gap-2 mb-3">
+                  <Clock className="w-5 h-5 text-gray-700" />
+                  <h3 className="font-bold text-gray-900">Today's timeline</h3>
+                </div>
+                <div className="space-y-2">
+                  {reportData.timeline.map((seg, i) => (
+                    <div key={`${seg.code}-${seg.startTime}-${i}`} className="flex items-center justify-between text-sm border-b border-gray-100 pb-2 last:border-0 last:pb-0">
+                      <div>
+                        <span className="font-semibold text-gray-900">{seg.code} {seg.codeName}</span>
+                        <span className="text-gray-500 ml-2">
+                          {new Date(seg.startTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                          {' to '}
+                          {seg.endTime
+                            ? new Date(seg.endTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+                            : 'still running'}
+                        </span>
+                      </div>
+                      <div className="font-semibold text-gray-900 tabular-nums">{seg.minutes} min</div>
+                    </div>
+                  ))}
+                </div>
+              </Card>
+            )}
+
             {officePerformance && (
               <Card className="bg-gradient-to-br from-indigo-50 to-blue-50 border-2 border-indigo-200">
                 <div className="flex items-center gap-2 mb-4">
