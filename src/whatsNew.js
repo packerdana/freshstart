@@ -13,8 +13,8 @@ export const RELEASES = [
     id: '2026.12.11',
     date: 'December 23, 2026',
     bullets: [
-      'New: sideways mode, for days the route cannot run in order. The DPS shows up in two trips, mail runs late, or a package day blows up your stop order: turn it on from the Waypoints screen, where the stops are.',
-      'While it is on, you only mark two stops, Leave Post Office and Return to Post Office, the same moments as your out and back scans. Breaks and lunch log the way they always do.',
+      'New: sideways mode, for days that are not normal days: half your DPS shows up, or you have to go back to pick up packages, or something just happens and you have to run your route out of order. Turn it on from the Waypoints screen, where the stops are. Marking stops on a day like that would screw up your waypoint averages.',
+      'While it is on, you only mark two stops, Leave Post Office and Return to Post Office, the same moments as your out and back scans. Still check your Leave Office waypoint and your Return to Office waypoint. That will collect your total street time for the day. Breaks and lunch log the way they always do.',
       'The day counts like any worked day, in your history and your hours. Its stop times are not learned, because they are not your route\'s real times.',
       'If you start marking stops out of order, the app offers to switch the day sideways. One tap, and you can turn it back off if the day recovers.',
     ],

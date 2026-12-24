@@ -2,9 +2,10 @@
  * sideways — "the day went sideways" mode (board meeting Dec 23, 2026,
  * Dana; built the same night at his direction).
  *
- * Some days the route cannot run in order: the DPS truck brings half
- * the DPS and the rest comes later, mail runs late, a package day
- * blows up the stop order. On a day like that, waypoint segment times
+ * Some days are not normal days: half your DPS shows up, or you have
+ * to go back to pick up packages, or something just happens and you
+ * have to run your route out of order. On a day like that, waypoint
+ * segment times
  * are not the route's times. Marking stops out of order anyway would
  * teach the model garbage; marking nothing makes the day look broken.
  * Sideways mode is the honest middle: the day counts, the segments

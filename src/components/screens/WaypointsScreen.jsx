@@ -1173,11 +1173,14 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
             {sidewaysOn ? 'Sideways mode is on' : 'Day gone sideways?'}
           </p>
           <p className="text-sm text-gray-700 mt-1">
-            Some days the route cannot run in order. The DPS truck brings half your mail and
-            the rest shows up later, mail comes in late, or a package day blows up your stop
-            order. Turn sideways mode on and stop marking stops. You only mark two stops all
+            Some days are not normal days. Half your DPS shows up, or you have to go back to
+            pick up packages, or something just happens and you have to run your route out of
+            order. Marking those stops would screw up your waypoint averages. Turn sideways
+            mode on and stop marking stops. You only mark two stops all
             day, Leave Post Office and Return to Post Office, the same moments as your out and
-            back scans. Breaks and lunch log the way they always do. The day still counts like
+            back scans. <strong>Still check your Leave Office waypoint and your Return to
+            Office waypoint. That will collect your total street time for the day.</strong>
+            Breaks and lunch log the way they always do. The day still counts like
             any worked day, but its stop times are not learned, because they are not your
             route&apos;s real times.
           </p>
