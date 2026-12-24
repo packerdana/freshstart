@@ -1170,19 +1170,25 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
       {viewMode === 'today' && currentRouteId && (
         <Card className={sidewaysOn ? 'mb-4 border-2 border-amber-400 bg-amber-50' : 'mb-4 border-2 border-gray-300'}>
           <p className="text-base font-bold text-gray-900">
-            {sidewaysOn ? 'Sideways mode is on' : 'Day gone sideways?'}
+            Day went sideways
           </p>
           <p className="text-sm text-gray-700 mt-1">
             Some days are not normal days. Half your DPS shows up, or you have to go back to
-            pick up packages, or something just happens and you have to run your route out of
-            order. Marking those stops would screw up your waypoint averages. Turn sideways
-            mode on and stop marking stops. You only mark two stops all
-            day, Leave Post Office and Return to Post Office, the same moments as your out and
-            back scans. <strong>Still check your Leave Office waypoint and your Return to
-            Office waypoint. That will collect your total street time for the day.</strong>
-            Breaks and lunch log the way they always do. The day still counts like
-            any worked day, but its stop times are not learned, because they are not your
-            route&apos;s real times.
+            the office to pick up packages, or something just happens and you have to run your
+            route out of order. Marking those stops would screw up your waypoint averages, so
+            flip this on instead.
+          </p>
+          <p className="text-sm text-gray-700 mt-2">
+            While it is on, every waypoint is dimmed out. There is nothing to mark on this
+            screen. Your street time still counts. Start Route (721) starts your street clock
+            like always, and when you get back to the office, <strong>starting your PM office
+            time (744) or hitting End Tour, both on the Today screen, stops your street clock
+            and records your street time for the day</strong>. Log breaks and lunch the way
+            you always do.
+          </p>
+          <p className="text-sm text-gray-700 mt-2">
+            The day counts like any other day, it just does not teach the app any stop times.
+            If the day straightens back out, turn it off and mark your stops like normal.
           </p>
           <button
             onClick={() => handleSidewaysToggle(!sidewaysOn)}
@@ -1194,9 +1200,8 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
           </button>
           {sidewaysOn && (
             <p className="text-xs text-gray-600 mt-2">
-              Mark Leave Post Office when you pull out and Return to Post Office when you get
-              back. Turning the mode off restarts normal marking if the day recovers. Today
-              still counts as a sideways day, so its stop times stay out of your averages.
+              Today still counts as a sideways day, so its stop times stay out of your
+              averages.
             </p>
           )}
         </Card>
