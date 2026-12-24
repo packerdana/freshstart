@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.12',
+    date: 'December 23, 2026',
+    bullets: [
+      'New message banner. When a carrier at your station texts you, or App Help answers, a slim banner slides in under the top bar while the app is open. Tap it to go straight to the message.',
+      'Texts tab badge. The Texts tab at the bottom now shows how many messages you have not read yet, so a reply never sits there unnoticed.',
+      'One banner at a time, and it never pops up over the conversation you are already reading. It fades away on its own after a few seconds.',
+      'Still no alerts when the app is closed. That takes the phone app version, which comes later. Until then, the banner catches up when you open the app: it tells you how many messages came in while you were away.',
+    ],
+  },
+  {
     id: '2026.12.11',
     date: 'December 23, 2026',
     bullets: [

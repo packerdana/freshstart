@@ -3,6 +3,7 @@ import { ArrowLeft, LifeBuoy, MessageCircle, Send, ShieldAlert, Ban, Flag, Trash
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import useAuthStore from '../../stores/authStore';
+import useMessageAlertStore from '../../stores/messageAlertStore';
 import {
   blockCarrier,
   clearHelpThread,
@@ -58,6 +59,8 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
     setMessages(list);
     setLoaded(true);
     await markConversationRead(user, conversation.id);
+    // Keep the Texts tab badge honest without waiting for an insert.
+    useMessageAlertStore.getState().requestRefresh();
   }, [user, conversation.id]);
 
   useEffect(() => {
@@ -231,6 +234,8 @@ export default function MessagesScreen({ onOpenSettings }) {
   const [directory, setDirectory] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [openThread, setOpenThread] = useState(null);
+  const openRequest = useMessageAlertStore((state) => state.openRequest);
+  const setViewingConversationId = useMessageAlertStore((state) => state.setViewingConversationId);
 
   const refresh = useCallback(async () => {
     if (!user?.id) return;
@@ -244,9 +249,29 @@ export default function MessagesScreen({ onOpenSettings }) {
       setDirectory([]);
     }
     setLoaded(true);
+    useMessageAlertStore.getState().requestRefresh();
   }, [user]);
 
   useEffect(() => { refresh(); }, [refresh]);
+
+  // The app-wide alert watcher suppresses arrivals for the thread
+  // on screen: register the open thread (and clear it on the way
+  // out) so a message never banners the conversation being read.
+  useEffect(() => {
+    setViewingConversationId(openThread?.id || null);
+    return () => setViewingConversationId(null);
+  }, [openThread, setViewingConversationId]);
+
+  // A banner tap asks for one thread by id: open it once the inbox
+  // has loaded. If it is not in the inbox (should not happen, the
+  // banner only fires for real threads), the request is dropped and
+  // the carrier lands on the inbox instead.
+  useEffect(() => {
+    if (!openRequest?.conversationId || !loaded) return;
+    const target = threads.find((t) => t.id === openRequest.conversationId);
+    useMessageAlertStore.getState().clearOpenRequest();
+    if (target) setOpenThread(target);
+  }, [openRequest, threads, loaded]);
 
   const openHelp = async () => {
     const conv = await getOrCreateHelpConversation(user);

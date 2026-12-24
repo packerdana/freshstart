@@ -18,8 +18,11 @@ import ResetPasswordScreen from './components/screens/ResetPasswordScreen';
 import TestHub from './components/screens/TestHub';
 import BottomNav from './components/layout/BottomNav';
 import Button from './components/shared/Button';
+import NewMessageBanner from './components/shared/NewMessageBanner';
 import useRouteStore from './stores/routeStore';
 import useAuthStore from './stores/authStore';
+import useMessageAlertStore from './stores/messageAlertStore';
+import useMessageAlerts from './hooks/useMessageAlerts';
 import useBreakTimer from './hooks/useBreakTimer';
 import useBreakStore from './stores/breakStore'; // ADDED: Import for daily reset check
 import { useDisplayPref } from './utils/displayPrefs';
@@ -33,6 +36,14 @@ function AppContent() {
   const checkAndResetDailyData = useRouteStore((state: any) => state.checkAndResetDailyData);
   const autoPopulateWaypointsIfNeeded = useRouteStore((state: any) => state.autoPopulateWaypointsIfNeeded);
   const { user, initializing, error, initializeAuth, hardResetAuth, passwordRecovery } = useAuthStore();
+  // New-message alerts (Design's call, Dec 23, 2026): the watcher
+  // runs app-wide while signed in; the banner renders under the
+  // header and the Texts tab carries the unread badge.
+  useMessageAlerts(user);
+  const messageBanner = useMessageAlertStore((state: any) => state.banner);
+  const messageUnreadTotal = useMessageAlertStore((state: any) => state.unreadTotal);
+  const dismissMessageBanner = useMessageAlertStore((state: any) => state.dismissBanner);
+  const requestOpenConversation = useMessageAlertStore((state: any) => state.requestOpenConversation);
   // Glove Mode (Settings toggle, persisted on-device): adds a root class
   // that enlarges tap targets via src/index.css. Display only.
   const [gloveMode] = useDisplayPref('gloveMode');
@@ -388,6 +399,17 @@ function AppContent() {
       <div className="bg-red-700 text-white text-center text-xs font-semibold px-4 py-1.5">
         TEST VERSION — new prediction model. Same data as the live app.
       </div>
+      {messageBanner && (
+        <NewMessageBanner
+          banner={messageBanner}
+          onDismiss={dismissMessageBanner}
+          onOpen={(conversationId: string | null) => {
+            if (conversationId) requestOpenConversation(conversationId);
+            dismissMessageBanner();
+            handleTabChange('messages');
+          }}
+        />
+      )}
       <main className="flex-1 overflow-auto">
         {reportOpen && <ReportProblemModal onClose={() => setReportOpen(false)} />}
         <WhatsNewGate user={user} />
@@ -483,7 +505,7 @@ function AppContent() {
 
         {renderScreen()}
       </main>
-      <BottomNav activeTab={activeTab} onTabChange={handleTabChange} />
+      <BottomNav activeTab={activeTab} onTabChange={handleTabChange} badges={{ messages: messageUnreadTotal }} />
     </div>
   );
 }

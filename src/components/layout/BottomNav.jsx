@@ -1,6 +1,6 @@
 import { Home, MapPin, BarChart3, Route, Settings, Timer, History, MessageCircle } from 'lucide-react';
 
-export default function BottomNav({ activeTab, onTabChange }) {
+export default function BottomNav({ activeTab, onTabChange, badges }) {
   const tabs = [
     { id: 'today', label: 'Today', icon: Home },
     { id: 'routes', label: 'Routes', icon: Route },
@@ -18,7 +18,8 @@ export default function BottomNav({ activeTab, onTabChange }) {
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
-          
+          const badge = Math.max(0, Number(badges?.[tab.id]) || 0);
+
           return (
             <button
               key={tab.id}
@@ -29,7 +30,14 @@ export default function BottomNav({ activeTab, onTabChange }) {
                   : 'text-gray-400 hover:text-gray-300'
               }`}
             >
-              <Icon className={`w-6 h-6 mb-1 ${isActive ? 'stroke-2' : 'stroke-1.5'}`} />
+              <span className="relative">
+                <Icon className={`w-6 h-6 mb-1 ${isActive ? 'stroke-2' : 'stroke-1.5'}`} />
+                {badge > 0 && (
+                  <span className="absolute -top-1.5 -right-3 min-w-5 h-5 px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center">
+                    {badge}
+                  </span>
+                )}
+              </span>
               <span className={`text-xs ${isActive ? 'font-semibold' : 'font-normal'}`}>
                 {tab.label}
               </span>

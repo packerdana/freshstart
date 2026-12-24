@@ -504,6 +504,43 @@ export async function reportMessage(user, message, reason) {
  * call on a database without the publication (it simply never
  * fires, and the screen's refresh-on-open covers the gap).
  */
+/**
+ * Live delivery for the app-wide new-message alert: calls onMessage
+ * with each new normalized message inserted into ANY conversation.
+ * There is deliberately no conversation filter on the channel:
+ * realtime passes through the same RLS as a select, so a carrier
+ * only ever receives inserts for conversations they are a party to
+ * (their direct threads and their own App Help thread, where
+ * RouteWise Support's replies arrive as the other party). The
+ * caller still re-checks every event against a fresh inbox read
+ * before announcing anything, so a stray event can never surface a
+ * message the inbox would not show. Returns an unsubscribe
+ * function; safe on a database without the publication (it simply
+ * never fires, and refresh-on-open covers the gap).
+ */
+export async function subscribeToAllMessages(onMessage) {
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return () => {};
+    const channel = supabase
+      .channel('messages:inbox-alerts')
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'messages' },
+        (payload) => {
+          const msg = normalizeMessage(payload?.new);
+          if (msg) onMessage(msg);
+        }
+      )
+      .subscribe();
+    return () => {
+      try { supabase.removeChannel(channel); } catch {}
+    };
+  } catch {
+    return () => {};
+  }
+}
+
 export async function subscribeToConversation(conversationId, onMessage) {
   try {
     const supabase = await getSupabase();
