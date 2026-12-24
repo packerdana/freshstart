@@ -17,9 +17,9 @@
  *  - sideways: sticky day marker. Set the first time the carrier turns
  *    the mode on and never unset that day. A day that went sideways
  *    for any stretch has a hole in its segment chain, so the whole
- *    day stays out of learning even if the carrier turns the mode
- *    back off when the day recovers. This is the key History shows
- *    and every learning pool reads.
+ *    day stays out of street learning even if the carrier turns the
+ *    mode back off when the day recovers. This is the key History
+ *    shows and the street learning pools read.
  *  - sidewaysActive: the live toggle. While true, waypoint marking is
  *    suspended except the two office anchors. Turning the mode off
  *    clears only this key.
@@ -30,10 +30,14 @@
  *  - Segment times: a sideways day never enters waypoint history
  *    (waypointHistoryService drops the whole date, the way it drops
  *    help days).
- *  - Street and office models: a sideways day is out of the
- *    help-adjusted street pools, the prediction filter, and the
- *    office pace/residual pairs (utils/assistance.js,
- *    predictionService, departPrediction).
+ *  - Street model: a sideways day is out of the help-adjusted street
+ *    pools and the prediction filter (utils/assistance.js,
+ *    predictionService).
+ *  - Office learning counts a sideways day like any other day
+ *    (Dana's ruling, Dec 23, 2026): DPS is not cased mail, it
+ *    arrives sequenced in trays, so a split or late DPS day leaves
+ *    the office morning normal. The office pace/residual pairs in
+ *    departPrediction do NOT filter on this marker.
  *  - The day still counts where a worked day should count: it saves
  *    normally at End Tour, shows in Day History with its marker, and
  *    pay figures it like any other day (payEstimate and routeStats

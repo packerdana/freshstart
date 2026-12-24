@@ -14,11 +14,14 @@ import { paidMinutesOfDay } from '../src/utils/routeStats.js';
 
 /**
  * Sideways mode (board meeting Dec 23, 2026, Dana): a day the route
- * could not run in order counts like any worked day, but teaches
- * nothing. The marker rides dailyLog; these tests pin the marker
- * contract, the learning exclusions at every pure pool builder, the
- * "day still counts" side (pay and paid-hours stats never read the
- * marker), and the out-of-order offer trigger.
+ * could not run in order counts like any worked day, but its street
+ * and segment times teach nothing. Office time is the exception
+ * (Dana's ruling, Dec 23, 2026): DPS is not cased mail, so the
+ * office morning on a sideways day is normal and counts. The marker
+ * rides dailyLog; these tests pin the marker contract, the street
+ * learning exclusions at every pure pool builder, the office
+ * inclusion, the "day still counts" side (pay and paid-hours stats
+ * never read the marker), and the out-of-order offer trigger.
  *
  * The segment exclusion itself lives in waypointHistoryService's
  * date filter, which reads the same isSidewaysDay predicate on the
@@ -85,7 +88,11 @@ assert.equal(adjusted[10], null); // sideways day teaches no street time
 assert.equal(adjusted[0], 400); // plain days untouched
 assert.ok(adjusted.slice(0, 10).every((v) => v === 400));
 
-// --- Learning exclusion: office pools ---------------------------------
+// --- Office pools: a sideways day COUNTS (Dana's ruling) ---------------
+// DPS is not cased mail, it arrives sequenced in trays, so a split or
+// late DPS day leaves the office morning normal. The sideways day's
+// office pair feeds the residuals and the pace factor like any other
+// day; only the street exclusions above keep it out.
 const officeDay = (date, actual, predicted, extra = {}) => ({
   date, officeTime: actual, predictedOfficeTime: predicted, ...extra,
 });
@@ -94,13 +101,13 @@ const officeHistory = [
   officeDay('2026-12-02', 70, 90, { dailyLog: { sideways: true } }),
   officeDay('2026-12-03', 100, 90),
 ];
-assert.deepEqual(officeResidualsFromHistory(officeHistory), [-10, 10]);
+assert.deepEqual(officeResidualsFromHistory(officeHistory), [-10, -20, 10]);
 const pace = officePaceFromHistory([
   ...Array.from({ length: 5 }, (_, i) => officeDay(`2026-12-0${i + 1}`, 90, 100)),
-  officeDay('2026-12-06', 10, 100, { dailyLog: { sideways: true } }),
+  officeDay('2026-12-06', 80, 100, { dailyLog: { sideways: true } }),
 ]);
-assert.equal(pace.daysUsed, 5); // the sideways day is not a sixth pair
-assert.equal(pace.factor, 0.9);
+assert.equal(pace.daysUsed, 6); // the sideways day is a full sixth pair
+assert.ok(Math.abs(pace.factor - 530 / 600) < 1e-9);
 
 // --- The day still counts: pay and paid-hours stats --------------------
 // A sideways day is a worked day. Pay never reads the marker, and
