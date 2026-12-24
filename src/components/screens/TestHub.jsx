@@ -81,7 +81,7 @@ export default function TestHub() {
           <div className="text-5xl mb-3">🚀</div>
           <h2 className="text-2xl font-bold mb-2">Full Demo Flow</h2>
           <p className="text-lg font-semibold mb-1">Complete New Experience</p>
-          <p className="text-sm opacity-90">Setup Wizard → Waypoint Wizard → Today Screen → Street Time</p>
+          <p className="text-sm opacity-90">Setup Wizard → Waypoint Wizard → Office Screen → Street Time</p>
         </button>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

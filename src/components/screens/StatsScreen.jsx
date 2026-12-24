@@ -3,6 +3,7 @@ import { format } from 'date-fns';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import Input from '../shared/Input';
+import StreetTimeHistoryScreen from './StreetTimeHistoryScreen';
 import useRouteStore from '../../stores/routeStore';
 import useBreakStore from '../../stores/breakStore';
 // pmOfficeService removed (744 PM Office Time card removed)
@@ -655,20 +656,28 @@ export default function StatsScreen() {
   // % to Standard uses total 722 time, so no extra setup data is required.
   const hasCasingWithdrawalData = true;
 
+  // History lives at the top of Stats now (Dana, Dec 24, 2026): the
+  // History tab left the bottom bar, and this screen opens with the
+  // full History screen as its first section, stats content below it.
   if (loading) {
     return (
-      <div className="p-4 max-w-2xl mx-auto">
-        <h2 className="text-2xl font-bold text-gray-900 mb-6">Performance</h2>
-        <Card>
-          <p className="text-center text-gray-600">Loading statistics...</p>
-        </Card>
-      </div>
+      <>
+        <StreetTimeHistoryScreen />
+        <div className="p-4 max-w-2xl mx-auto">
+          <h2 className="text-2xl font-bold text-gray-900 mb-6">Performance</h2>
+          <Card>
+            <p className="text-center text-gray-600">Loading statistics...</p>
+          </Card>
+        </div>
+      </>
     );
   }
 
   if (!stats) {
     return (
-      <div className="p-4 max-w-2xl mx-auto">
+      <>
+        <StreetTimeHistoryScreen />
+        <div className="p-4 max-w-2xl mx-auto">
         <div className="mb-6">
           <h2 className="text-2xl font-bold text-gray-900">Performance</h2>
           <p className="text-sm text-gray-500">{format(currentTime, 'h:mm:ss a')}</p>
@@ -697,7 +706,8 @@ export default function StatsScreen() {
             </div>
           </Card>
         )}
-      </div>
+        </div>
+      </>
     );
   }
 
@@ -730,7 +740,9 @@ export default function StatsScreen() {
   };
 
   return (
-    <div className="p-4 max-w-2xl mx-auto pb-20">
+    <>
+      <StreetTimeHistoryScreen />
+      <div className="p-4 max-w-2xl mx-auto pb-20">
       <div className="mb-6">
         <h2 className="text-2xl font-bold text-gray-900">Performance</h2>
         <div className="flex items-center justify-between">
@@ -2203,6 +2215,7 @@ export default function StatsScreen() {
       )}
 
       {/* Recent History removed */}
-    </div>
+      </div>
+    </>
   );
 }

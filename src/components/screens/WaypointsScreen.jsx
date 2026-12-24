@@ -1162,7 +1162,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
     <div className={`p-4 max-w-2xl mx-auto ${streetBarVisible ? (showBathroomNudge ? 'pb-64' : 'pb-44') : 'pb-20'}`}>
       <div className="mb-6 flex justify-between items-start">
         <div>
-          <h2 className="text-2xl font-bold text-gray-900">Waypoints</h2>
+          <h2 className="text-2xl font-bold text-gray-900">Street</h2>
           <p className="text-sm text-gray-500">
             {viewMode === 'today'
               ? `Today: ${waypoints.length} stops`
@@ -1190,7 +1190,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
             While it is on, every waypoint is dimmed out. There is nothing to mark on this
             screen. Your street time still counts. Start Route (721) starts your street clock
             like always, and when you get back to the office, <strong>starting your PM office
-            time (744) or hitting End Tour, both on the Today screen, stops your street clock
+            time (744) or hitting End Tour, both on the Office screen, stops your street clock
             and records your street time for the day</strong>. Log breaks and lunch the way
             you always do.
           </p>

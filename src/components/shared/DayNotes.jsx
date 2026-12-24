@@ -280,7 +280,7 @@ export function NotesTimelineView({ notes, notSetUp, loading, routeId, routeLabe
 
       {shown.length === 0 ? (
         <Card><p className="text-center text-sm text-gray-500 py-6">
-          {(notes || []).length ? 'No notes match that.' : 'No notes yet. Add one here, on Today, or on any day in History.'}
+          {(notes || []).length ? 'No notes match that.' : 'No notes yet. Add one here, on Office, or on any day in History.'}
         </p></Card>
       ) : shown.map((n) => (
         <NoteCard key={n.id} note={n} onEdit={setModal} onChanged={onChanged} showDate />

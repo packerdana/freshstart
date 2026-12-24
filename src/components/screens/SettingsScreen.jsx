@@ -597,7 +597,7 @@ function OfficeTimeBasisSettings() {
             Standard keeps the number honest. Your % to Standard needs
             at least 5 logged days on a route before it can take over,
             and the standard runs until then. You can also switch right
-            on the Today screen, under Projected depart.
+            on the Office screen, under Projected depart.
           </p>
           <div className="flex flex-wrap gap-2">
             {chip('standard', 'Standard 18/8')}
@@ -1020,7 +1020,7 @@ export default function SettingsScreen() {
                 Attach past weather (snow, rain, cold) to your logged days, plus
                 the day before each one, so the prediction can learn what snow
                 already on the road does to this route. It also runs
-                automatically, about once a day, when you open the Today screen.
+                automatically, about once a day, when you open the Office screen.
               </p>
               <Button
                 variant="secondary"

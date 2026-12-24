@@ -1,11 +1,14 @@
-import { Home, MapPin, BarChart3, Route, Settings, Timer, History, MessageCircle } from 'lucide-react';
+import { Home, MapPin, BarChart3, Route, Settings, Timer, MessageCircle } from 'lucide-react';
 
 export default function BottomNav({ activeTab, onTabChange, badges }) {
+  // Tab labels in carrier language (Dana, Dec 24, 2026): the day-start
+  // screen is Office, the stop list is Street, and they lead the bar in
+  // the order a carrier works the day. History has no tab anymore; it
+  // lives at the top of Stats. Internal tab ids are unchanged.
   const tabs = [
-    { id: 'today', label: 'Today', icon: Home },
+    { id: 'today', label: 'Office', icon: Home },
+    { id: 'waypoints', label: 'Street', icon: MapPin },
     { id: 'routes', label: 'Routes', icon: Route },
-    { id: 'waypoints', label: 'Waypts', icon: MapPin },
-    { id: 'history', label: 'History', icon: History },
     { id: 'timers', label: 'Timers', icon: Timer },
     { id: 'messages', label: 'Texts', icon: MessageCircle },
     { id: 'stats', label: 'Stats', icon: BarChart3 },

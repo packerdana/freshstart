@@ -313,7 +313,7 @@ async function testWaypointsAccess() {
         name: 'Waypoints Access',
         status: 'warning',
         details: 'No waypoints found for any date',
-        recommendation: 'Add waypoints on the Waypoints screen'
+        recommendation: 'Add waypoints on the Street screen'
       };
     }
 

@@ -260,7 +260,7 @@ export default function PredictionExplanation({ prediction, todayInputs }) {
               {p.safeEstimate.percentile}th percentile of how far this route's
               actual days landed from the model's estimate across the{' '}
               {p.safeEstimate.poolDays} days used, so the projected return on
-              the Today screen is a time this route beats about 4 days out of 5.
+              the Office screen is a time this route beats about 4 days out of 5.
             </span>
           </div>
         )}

@@ -747,7 +747,7 @@ export default function FirstLoginSetup({ user, onComplete, onSkip }) {
       <p className="text-xs text-gray-600 mb-4">Do not work out stops. One CBU may be a single stop, but every unit in it still gets a boxholder, so deliveries are what count. The number is on your route evaluation if you want it exact, and close is fine to start.</p>
       <div className="mb-5"><BoxholderPayoff draft={draft} /></div>
       <div className="rounded-xl border border-gray-200 bg-gray-50 p-4 mb-5">
-        <p className="text-sm text-gray-800"><b>Do not add the boxholder to your volume.</b> On the Today screen there are two boxholder options. Pick the one that matches how you handled it that day.</p>
+        <p className="text-sm text-gray-800"><b>Do not add the boxholder to your volume.</b> On the Office screen there are two boxholder options. Pick the one that matches how you handled it that day.</p>
         <div className="space-y-3 mt-3">
           <div className="flex gap-3">
             <span className="h-6 w-6 shrink-0 rounded-full bg-blue-600 text-white text-sm font-bold flex items-center justify-center">1</span>

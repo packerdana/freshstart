@@ -657,7 +657,7 @@ export default function StreetTimeHistoryScreen() {
                                     Stuck {dayStuckFlags.length === 1 ? 'flag' : 'flags'} this day ({dayStuckFlags.length})
                                   </p>
                                   <p className="text-xs text-amber-800 mt-1">
-                                    You tapped “I’m stuck — keep going” here. If a stop got a placeholder estimated time, fix its real time on the Waypoints screen or in Stats.
+                                    You tapped “I’m stuck — keep going” here. If a stop got a placeholder estimated time, fix its real time on the Street screen or in Stats.
                                   </p>
                                   <div className="mt-2 space-y-1.5">
                                     {dayStuckFlags.map((flag) => (

@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.18',
+    date: 'December 24, 2026',
+    bullets: [
+      'Two tabs have new names. Today is now called Office, and Waypoints is now called Street. Same screens, same buttons, just the names carriers actually use for those parts of the day.',
+      'The bottom tabs now run in the order you work: Office first, then Street, then Routes.',
+      'History moved. It is not on the bottom bar anymore. Open Stats and History is the first thing at the top, with your stats below it. Your day list, your day details, and everything History did before all work the same in the new spot.',
+      'Nothing about your days, your times, or your averages changed. Only the labels moved.',
+    ],
+  },
+  {
     id: '2026.12.17',
     date: 'December 24, 2026',
     bullets: [
