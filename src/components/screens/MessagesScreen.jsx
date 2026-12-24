@@ -22,6 +22,8 @@ import {
   subscribeToConversation,
 } from '../../services/messagingService';
 import { GROUP_MIN_OTHERS, isDirectoryEligible, threadTitle } from '../../utils/messaging';
+import useDictation from '../../hooks/useDictation';
+import DictationButton from '../shared/DictationButton';
 
 // Messages (board meeting Dec 23, 2026; Dana approved the build the
 // same day). Three things live here:
@@ -56,6 +58,10 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
   const [messages, setMessages] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [draft, setDraft] = useState('');
+  // Dictation (Dana, Dec 24, 2026): one mic for every thread kind,
+  // since they all share this composer. Interim words preview in
+  // the box through displayValue and commit only when final.
+  const dictation = useDictation({ value: draft, onChange: setDraft });
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState('');
   const scrollRef = useRef(null);
@@ -261,12 +267,15 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
       <div className="flex gap-2 pt-3">
         <input
           type="text"
-          value={draft}
+          value={dictation.displayValue}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') handleSend(); }}
           placeholder={isHelp ? 'Ask App Help…' : 'Write a message…'}
           className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
         />
+        {dictation.supported && (
+          <DictationButton listening={dictation.listening} error={dictation.error} toggle={dictation.toggle} />
+        )}
         <Button onClick={handleSend} disabled={sending || !draft.trim()}>
           <span className="inline-flex items-center gap-1"><Send className="w-4 h-4" /> Send</span>
         </Button>

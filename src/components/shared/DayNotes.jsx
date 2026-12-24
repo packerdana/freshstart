@@ -4,6 +4,8 @@ import Card from './Card';
 import Button from './Button';
 import { NOTE_TAGS, noteTagLabel, isEditedNote, filterNotes, notesToTimelineText, notesToCsv } from '../../utils/dayNotes';
 import { createDayNote, updateDayNote, deleteDayNote } from '../../services/dayNotesService';
+import useDictation from '../../hooks/useDictation';
+import DictationButton from './DictationButton';
 
 /**
  * Private day notes UI (Dana, Dec 18, 2026).
@@ -44,6 +46,15 @@ export function DayNoteModal({ isOpen, onClose, date, routeId, routeLabel, note 
   const [form, setForm] = useState({ date: '', tag: 'supervisor', who: '', body: '', witnesses: '' });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
+  // Dictation (Dana, Dec 24, 2026): the same mic as the Texts
+  // composer, on the "What happened" box, so a carrier can talk a
+  // note out while it is fresh. It writes into form.body through
+  // the same state the textarea uses; only final results commit,
+  // and the note saves exactly as it did before, on Save.
+  const bodyDictation = useDictation({
+    value: form.body,
+    onChange: (v) => setForm((f) => ({ ...f, body: v })),
+  });
 
   useEffect(() => {
     if (!isOpen) return;
@@ -110,8 +121,13 @@ export function DayNoteModal({ isOpen, onClose, date, routeId, routeLabel, note 
         <input value={form.who} onChange={set('who')} placeholder="Supervisor's name, address, whoever it was"
           className="w-full px-3 py-2 border border-gray-300 rounded-lg mb-3" />
 
-        <label className="block text-sm font-medium text-gray-700 mb-1">What happened, and what was said</label>
-        <textarea value={form.body} onChange={set('body')} rows={6}
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <label className="block text-sm font-medium text-gray-700">What happened, and what was said</label>
+          {bodyDictation.supported && (
+            <DictationButton listening={bodyDictation.listening} error={bodyDictation.error} toggle={bodyDictation.toggle} />
+          )}
+        </div>
+        <textarea value={bodyDictation.displayValue} onChange={set('body')} rows={6}
           placeholder={'Time, place, and the exact words as close as you can. Example: 7:42 AM at my case. He said, "..." I said, "..."'}
           className="w-full px-3 py-2 border border-gray-300 rounded-lg mb-3" />
 

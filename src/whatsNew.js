@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.17',
+    date: 'December 24, 2026',
+    bullets: [
+      'New: talk instead of typing in Texts. Tap the Dictate button next to the message box and say your message out loud. Your words type themselves into the box as you talk. Tap the button again to stop.',
+      'The same Dictate button is in your day notes, next to "What happened, and what was said", so you can talk a note out while it is fresh instead of typing it.',
+      'The button is big enough for gloves, and while it is listening it turns red and says Listening, so you can see at a glance that it hears you.',
+      'Dictation runs through your browser and only shows where the browser supports it, like Chrome on Android. If you do not see the button, nothing is broken: your keyboard mic still works in every box, like it always has.',
+    ],
+  },
+  {
     id: '2026.12.16',
     date: 'December 24, 2026',
     bullets: [
