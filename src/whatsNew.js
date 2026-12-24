@@ -33,10 +33,10 @@ export const RELEASES = [
     id: '2026.12.10',
     date: 'December 23, 2026',
     bullets: [
-      'New: pick how your office time is figured. Your morning office estimate can run on the Standard 18/8 casing rates, or on your own average pace from your logged days.',
+      'New: pick how your office time is figured. Your morning office estimate can run on the Standard 18/8 casing rates, or on Your % to Standard, your own pace figured from your logged days.',
       'Switch it right on Today, under Projected depart, or in Settings under Office Time Basis. The Today screen always says which basis the number is built on, and shows what the other basis would say.',
-      'Your average pace needs at least 5 logged days on a route before it can take over. Until then the standard runs, and the app says your average is still learning.',
-      'Case faster than standard? The standard builds in cushion. New to a route, or casing slower than standard? Your own average keeps the morning number honest.',
+      'Your % to Standard needs at least 5 logged days on a route before it can take over. Until then the standard runs, and the app says your % to Standard is still learning.',
+      'Case faster than standard? The standard builds in cushion. New to a route, or casing slower than standard? Your % to Standard keeps the morning number honest.',
     ],
   },
   {

@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { format } from 'date-fns';
 import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug, CloudSun, Hand, Sun, Flag, MessageCircle, DollarSign } from 'lucide-react';
 import Card from '../shared/Card';
@@ -25,6 +25,7 @@ import {
 } from '../../services/messagingService';
 import { currentBuildStamp } from '../../utils/buildInfo';
 import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
+import { officePaceFromHistory } from '../../utils/departPrediction';
 import { payStepOptions, hourlyRateFor, isPayConfigured, paySummaryLabel, formatMoney } from '../../utils/payEstimate';
 import { WhatsNewModal } from '../shared/WhatsNew';
 import { useDisplayPref } from '../../utils/displayPrefs';
@@ -514,12 +515,19 @@ function PayEstimateSettings() {
 
 // Office-time basis (board decision, Dec 23, 2026): which basis the
 // morning office estimate runs on, the 18-and-8 standard or the
-// carrier's own average pace. Same setup-profile field the Today
-// screen toggle writes. The average needs 5 usable logged days on a
-// route before it can take over; until then the standard runs and
-// Today says the average is still learning.
+// carrier's % to Standard (their own pace as a percentage of the
+// standard; label renamed by Dana, Dec 23, 2026). Same setup-profile
+// field the Today screen toggle writes. The % needs 5 usable logged
+// days on a route before it can take over; until then the standard
+// runs and Today says the % is still learning. When the current
+// route's factor is ready, the chip carries the real percentage.
 function OfficeTimeBasisSettings() {
   const user = useAuthStore((state) => state.user);
+  const history = useRouteStore((state) => state.history);
+  const pace = useMemo(() => officePaceFromHistory(history || []), [history]);
+  const ownLabel = pace.ready && Number.isFinite(pace.factor) && pace.factor > 0
+    ? `Your % to Standard (${Math.round(pace.factor * 100)}%)`
+    : 'Your % to Standard';
   const [loaded, setLoaded] = useState(false);
   const [basis, setBasis] = useState('standard');
   const [busy, setBusy] = useState(false);
@@ -540,7 +548,7 @@ function OfficeTimeBasisSettings() {
       const landed = await saveSetupProfile({ ...base, officeTimeBasis: basis }, user.id);
       setMsg(landed === 'account'
         ? (basis === 'ownAverage'
-          ? 'Saved. Your office estimate runs on your average pace wherever a route has 5 or more logged days; the standard covers the rest.'
+          ? 'Saved. Your office estimate runs on your % to Standard wherever a route has 5 or more logged days; the standard covers the rest.'
           : 'Saved. Your office estimate runs on the Standard 18/8.')
         : 'That did not save to the account. Your choice is kept on this device; try again when you have signal.');
     } finally {
@@ -582,17 +590,18 @@ function OfficeTimeBasisSettings() {
           <p className="text-sm text-gray-700">
             Your projected depart starts from an office estimate. Run it
             on the <b>Standard 18/8</b> casing rates, the same for every
-            carrier, or on <b>your average pace</b>, figured from your
-            own logged days on the route. Fast casers get built-in
-            cushion from the standard; if you case slower than standard,
-            your own average keeps the number honest. Your average needs
+            carrier, or on <b>your % to Standard</b>, your own pace as a
+            percentage of the standard, figured from your logged days on
+            the route. Fast casers get built-in cushion from the
+            standard; if you case slower than standard, your % to
+            Standard keeps the number honest. Your % to Standard needs
             at least 5 logged days on a route before it can take over,
             and the standard runs until then. You can also switch right
             on the Today screen, under Projected depart.
           </p>
           <div className="flex flex-wrap gap-2">
             {chip('standard', 'Standard 18/8')}
-            {chip('ownAverage', 'Your average pace')}
+            {chip('ownAverage', ownLabel)}
           </div>
           <Button onClick={handleSave} disabled={busy} className="w-full">
             {busy ? 'Saving…' : 'Save'}

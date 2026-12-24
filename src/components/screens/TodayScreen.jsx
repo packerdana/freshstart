@@ -1647,6 +1647,12 @@ export default function TodayScreen() {
     if (dev.officeDeviationMinutes) devParts.push(`office ran ${Math.abs(dev.officeDeviationMinutes)} min ${dev.officeDeviationMinutes > 0 ? 'over' : 'under'} the estimate`);
     const ob = prediction.officeBasis || null;
     const officeMin = (m) => `about ${Math.round(m)} min`;
+    // The carrier's pace as a whole percent of the standard (Dana,
+    // Dec 23, 2026: the option is named for this number). Only shown
+    // where the factor is actually applied or ready; never invented.
+    const obPct = ob && Number.isFinite(ob.factor) && ob.factor > 0
+      ? Math.round(ob.factor * 100)
+      : null;
     return {
       headline: fmt(prediction.safeDepartTime || prediction.projectedDepartTime),
       split: prediction.leaveOfficeTime
@@ -1654,11 +1660,11 @@ export default function TodayScreen() {
         : `${loadText}.`,
       basis: ob
         ? (ob.used === 'ownAverage'
-          ? `Office basis: your average pace (${officeMin(prediction.officeTime || 0)} of office). Standard 18/8 would say ${officeMin(ob.standardMinutes)}.`
+          ? `Office basis: Your % to Standard${obPct != null ? ` (${obPct}%)` : ''} (${officeMin(prediction.officeTime || 0)} of office). Standard 18/8 would say ${officeMin(ob.standardMinutes)}.`
           : ob.learning
-            ? `Office basis: Standard 18/8 (${officeMin(ob.standardMinutes)} of office). Your average pace is still learning (${ob.daysUsed} of ${ob.minDays} days logged), so the standard is running.`
+            ? `Office basis: Standard 18/8 (${officeMin(ob.standardMinutes)} of office). Your % to Standard is still learning (${ob.daysUsed} of ${ob.minDays} days logged), so the standard is running.`
             : ob.ownAverageMinutes != null
-              ? `Office basis: Standard 18/8 (${officeMin(ob.standardMinutes)} of office). Your average pace would say ${officeMin(ob.ownAverageMinutes)}.`
+              ? `Office basis: Standard 18/8 (${officeMin(ob.standardMinutes)} of office). Your % to Standard${obPct != null ? ` (${obPct}%)` : ''} would say ${officeMin(ob.ownAverageMinutes)}.`
               : `Office basis: Standard 18/8 (${officeMin(ob.standardMinutes)} of office).`)
         : null,
       middle: safe.applied && safe.marginMinutes > 0 && prediction.pointDepartTime
@@ -1842,7 +1848,7 @@ export default function TodayScreen() {
               <div className="flex gap-2 mt-2">
                 {[
                   { value: 'standard', label: 'Standard 18/8' },
-                  { value: 'ownAverage', label: 'Your average pace' },
+                  { value: 'ownAverage', label: 'Your % to Standard' },
                 ].map((opt) => {
                   const on = officeBasis === opt.value;
                   return (
@@ -2576,8 +2582,9 @@ export default function TodayScreen() {
                     )}
                     {prediction?.officeBasis && (
                       <p className="text-xs text-gray-500 mt-1">
-                        Office basis: {prediction.officeBasis.used === 'ownAverage' ? 'your average pace' : 'Standard 18/8'}
-                        {prediction.officeBasis.learning ? ' (your average is still learning)' : ''}
+                        Office basis: {prediction.officeBasis.used === 'ownAverage' ? 'Your % to Standard' : 'Standard 18/8'}
+                        {prediction.officeBasis.used === 'ownAverage' && Number.isFinite(prediction.officeBasis.factor) && prediction.officeBasis.factor > 0 ? ` (${Math.round(prediction.officeBasis.factor * 100)}%)` : ''}
+                        {prediction.officeBasis.learning ? ' (your % to Standard is still learning)' : ''}
                       </p>
                     )}
                   </div>
