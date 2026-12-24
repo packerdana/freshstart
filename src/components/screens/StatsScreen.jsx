@@ -25,6 +25,7 @@ import { syncPmOfficeToHistory } from '../../services/pmOfficeSyncService';
 import { formatUtcAsChicago } from '../../utils/timezone';
 import { deriveOfficeTimeMinutes, findFirst721 } from '../../utils/deriveOfficeTime';
 import { buildExpandedDayHistoryRows, shouldUseFixedCoreRows } from '../../utils/dayHistoryDisplay';
+import { isSidewaysDay } from '../../utils/sideways';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate } from '../../utils/offRoute';
 import { Clock, TrendingUp, Calendar, Package, Timer, Target, Activity, Award, AlertTriangle, Shield, Trophy, History as HistoryIcon } from 'lucide-react';
@@ -1395,6 +1396,11 @@ export default function StatsScreen() {
                         <p className="text-sm font-semibold text-gray-900">
                           {format(parseLocalDate(d.date), 'EEEE, MMM d, yyyy')}
                         </p>
+                        {isSidewaysDay(hist) ? (
+                          <p className="inline-block text-xs font-bold text-amber-800 bg-amber-100 border border-amber-300 rounded px-1.5 py-0.5 mt-1">
+                            Day went sideways
+                          </p>
+                        ) : null}
                         <p className="text-sm text-gray-600 mt-0.5">Route time: {formatMinutesAsTime(Math.round(total))}</p>
                       </div>
                       <div className="text-right">

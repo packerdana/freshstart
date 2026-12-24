@@ -50,6 +50,8 @@
  * by hours.
  */
 
+import { isSidewaysDay } from './sideways.js';
+
 export const SAFE_DEPART_PERCENTILE = 0.8;
 export const MIN_RESIDUALS_FOR_SAFE_DEPART = 8;
 
@@ -94,6 +96,9 @@ function usableOfficeDayPairs(history) {
   const pairs = [];
   for (const day of history || []) {
     if (!day || day.excludeFromAverages || day.exclude_from_averages) continue;
+    // Sideways days teach nothing (utils/sideways.js): the whole day
+    // is out of the office pools too, the same as an excluded day.
+    if (isSidewaysDay(day)) continue;
     const actual = Number(day.officeTime ?? day.office_time ?? 0) || 0;
     const predicted = Number(day.predictedOfficeTime ?? day.predicted_office_time ?? 0) || 0;
     if (actual < 15 || actual > 180) continue;

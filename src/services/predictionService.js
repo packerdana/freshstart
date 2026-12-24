@@ -8,6 +8,7 @@ import { estimateReturnTime, predictWaypointTimesDetailed } from './waypointPred
 import { officeResidualsFromHistory, computeDepartTimes, morningDeviations, officePaceFromHistory, applyOfficeBasis, MIN_OFFICE_PACE_DAYS } from '../utils/departPrediction';
 import { typicalPmOfficeMinutes } from '../utils/paidCrossings';
 import { withHelpAdjustedStreet } from '../utils/assistance';
+import { isSidewaysDay } from '../utils/sideways';
 
 function getStreetTime(day) {
   if (day.streetTimeNormalized != null && day.streetTimeNormalized > 0) {
@@ -58,6 +59,10 @@ function filterValidHistory(history) {
 
     // Reject excluded days (marked exclude_from_averages or excludeFromAverages)
     if (day.exclude_from_averages || day.excludeFromAverages) return false;
+
+    // Reject sideways days (utils/sideways.js): the route ran out of
+    // order, so the day teaches the prediction model nothing.
+    if (isSidewaysDay(day)) return false;
 
     // Reject street time outliers (with exception for day-after-holiday / peak season)
     if (st < MIN_VALID_STREET_MINUTES) return false;

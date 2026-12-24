@@ -4,6 +4,7 @@ import { toLocalDateKey } from '../utils/dateKey';
 import { getDayType, getDayTypeLabel, isSameDecemberPool } from '../utils/holidays';
 import { offRouteByDate, offRouteOverlapMinutes, OFF_ROUTE_CODES } from '../utils/offRoute';
 import { isNoEstimateForgot } from '../utils/forgotLearning';
+import { isSidewaysDay } from '../utils/sideways';
 
 export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = null) {
   try {
@@ -13,32 +14,36 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
 
     const usingFilter = Array.isArray(dateFilter) && dateFilter.length > 0;
 
-    // Fetch route_history flags: excluded days AND assistance days are
-    // out of waypoint timing. Help days are help-adjusted in the street
-    // model (utils/assistance.js), but stops were skipped, so their
-    // segment times are not the route's times (Dana, Dec 17, 2026).
+    // Fetch route_history flags: excluded days, assistance days AND
+    // sideways days are out of waypoint timing. Help days are
+    // help-adjusted in the street model (utils/assistance.js), but
+    // stops were skipped, so their segment times are not the route's
+    // times (Dana, Dec 17, 2026). Sideways days (utils/sideways.js)
+    // ran out of order, so their segment times are not the route's
+    // times either; the marker rides the daily_log JSON.
     let excludedDates = new Set();
     try {
-      let historyQuery = supabase
-        .from('route_history')
-        .select('date, exclude_from_averages, auxiliary_assistance, assistance_minutes')
-        .eq('route_id', routeId);
+      const runFlagsQuery = (cols) => {
+        let q = supabase.from('route_history').select(cols).eq('route_id', routeId);
+        q = usingFilter ? q.in('date', dateFilter) : q.gte('date', cutoffDateStr);
+        return withTimeout(q, 5000, 'route_history exclusion lookup');
+      };
 
-      if (usingFilter) {
-        historyQuery = historyQuery.in('date', dateFilter);
-      } else {
-        historyQuery = historyQuery.gte('date', cutoffDateStr);
-      }
-
-      const { data: excludedRows, error: historyError } = await withTimeout(
-        historyQuery,
-        5000,
-        'route_history exclusion lookup'
+      let { data: excludedRows, error: historyError } = await runFlagsQuery(
+        'date, exclude_from_averages, auxiliary_assistance, assistance_minutes, daily_log'
       );
+
+      // Older DB without daily_log: retry without it rather than lose
+      // every exclusion (the sideways check just finds no markers).
+      if (historyError && String(historyError.message || historyError).includes('daily_log')) {
+        ({ data: excludedRows, error: historyError } = await runFlagsQuery(
+          'date, exclude_from_averages, auxiliary_assistance, assistance_minutes'
+        ));
+      }
 
       if (!historyError && excludedRows && excludedRows.length > 0) {
         excludedDates = new Set(excludedRows
-          .filter(r => r.exclude_from_averages || r.auxiliary_assistance || Number(r.assistance_minutes) > 0)
+          .filter(r => r.exclude_from_averages || r.auxiliary_assistance || Number(r.assistance_minutes) > 0 || isSidewaysDay(r))
           .map(r => r.date));
       }
     } catch (e) {

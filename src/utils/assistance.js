@@ -39,6 +39,8 @@
  *    includeAssistance: false.
  */
 
+import { isSidewaysDay } from './sideways.js';
+
 export const ASSISTANCE_FACTOR = 1.15;
 
 // Matches the broken-row floor used across the app (a "day" under 120
@@ -113,13 +115,18 @@ export function helpAdjustedStreetMinutes(days, opts = {}) {
   const list = days || [];
 
   const reference = list
-    .filter((d) => d && !isExcludedDay(d) && !isAssistanceDay(d))
+    .filter((d) => d && !isExcludedDay(d) && !isAssistanceDay(d) && !isSidewaysDay(d))
     .map((d) => getRaw(d))
     .filter((st) => st >= MIN_STREET_MINUTES && st <= MAX_ADJUSTED_STREET_MINUTES);
   const med = reference.length >= MIN_REFERENCE_DAYS ? median(reference) : null;
 
   return list.map((day) => {
     if (!day || isExcludedDay(day)) return null;
+    // Sideways days (utils/sideways.js): the route did not run in
+    // order, so the street total is not the route's normal day. Out
+    // of the model and the averages, like an excluded day; the day
+    // itself still counts for pay and history, which never read this.
+    if (isSidewaysDay(day)) return null;
     const raw = getRaw(day);
 
     if (!isAssistanceDay(day)) {

@@ -25,6 +25,9 @@ import useAuthStore from '../../stores/authStore';
 import { loadSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { paidHourCrossings, describePaidCrossings, typicalPmOfficeMinutes } from '../../utils/paidCrossings';
 import { forgotTag, segmentHasPlannedEstimate } from '../../utils/forgotLearning';
+import { isSidewaysDay, isSidewaysActive, withSideways, isSidewaysAnchor, isOutOfOrderMark } from '../../utils/sideways';
+import { upsertTodayVolumes } from '../../services/todayVolumesService';
+import { getTodayRouteHistory } from '../../services/routeHistoryService';
 import { fetchPaceBaselineForDate } from '../../services/waypointHistoryService';
 import { copyWaypointsToToday, verifyHistoricalDataExists } from '../../services/waypointRecoveryService';
 import { format } from 'date-fns';
@@ -134,6 +137,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
     getCurrentRouteConfig,
     history,
     todayInputs,
+    updateTodayInputs,
     loadWaypoints,
     addWaypoint,
     updateWaypoint,
@@ -144,6 +148,81 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   } = useRouteStore();
 
   const routeConfig = getCurrentRouteConfig();
+
+  // Sideways mode (board meeting Dec 23, 2026; Dana's placement call
+  // the same night: the control lives HERE, on the screen the carrier
+  // is looking at when a day goes sideways mid-route). The marker
+  // rides todayInputs.dailyLog (utils/sideways.js), so Today, End
+  // Tour, Day History and every learning pool read the same flag.
+  const sidewaysOn = isSidewaysActive(todayInputs);
+  const [sidewaysOfferShown, setSidewaysOfferShown] = useState(false);
+  const sidewaysOfferKey = currentRouteId
+    ? `rw-sideways-offer-dismissed:${currentRouteId}:${selectedDate}`
+    : null;
+  const sidewaysOfferDismissed = () => {
+    if (!sidewaysOfferKey) return true;
+    try { return localStorage.getItem(sidewaysOfferKey) === '1'; } catch { return false; }
+  };
+  const dismissSidewaysOffer = () => {
+    setSidewaysOfferShown(false);
+    if (!sidewaysOfferKey) return;
+    try { localStorage.setItem(sidewaysOfferKey, '1'); } catch {}
+  };
+
+  // One tap on, one tap off. Turning it on mid-day works the same as
+  // in the morning. The store update is instant; the write-through
+  // below makes the marker durable in route_history right away (the
+  // volumes autosave on Today would carry it eventually, but a day
+  // that goes sideways at noon should not depend on that). The
+  // payload merges over the saved row: values the carrier entered
+  // win, saved values fill the rest, so a toggle can never zero out
+  // the morning's volumes.
+  const handleSidewaysToggle = async (on) => {
+    if (!currentRouteId) return;
+    const nextLog = withSideways(todayInputs?.dailyLog, on, new Date().toISOString());
+    updateTodayInputs({ dailyLog: nextLog });
+    if (on) dismissSidewaysOffer();
+    try {
+      const inputs = useRouteStore.getState().todayInputs || {};
+      const rh = await getTodayRouteHistory(currentRouteId, selectedDate).catch(() => null);
+      const localHasVolumes = ['dps', 'flats', 'letters', 'parcels', 'sprs']
+        .some((k) => Number(inputs[k] || 0) > 0);
+      const src = localHasVolumes ? inputs : (rh || inputs);
+      await upsertTodayVolumes({
+        routeId: currentRouteId,
+        date: selectedDate,
+        dps: src.dps || 0,
+        flats: src.flats || 0,
+        letters: src.letters || 0,
+        parcels: src.parcels || 0,
+        sprs: src.sprs || 0,
+        safetyTalk: src.safetyTalk || 0,
+        hasBoxholder: src.hasBoxholder || false,
+        casedBoxholder: src.casedBoxholder || false,
+        casedBoxholderType: src.casedBoxholderType || '',
+        curtailedLetters: src.curtailedLetters || 0,
+        curtailedFlats: src.curtailedFlats || 0,
+        dailyLog: { ...(rh?.dailyLog || {}), ...nextLog },
+        dayFlags: Array.isArray(inputs.dayFlags) && inputs.dayFlags.length
+          ? inputs.dayFlags
+          : (rh?.dayFlags || []),
+      });
+    } catch (e) {
+      console.warn('[Waypoints] Sideways write-through failed:', e?.message || e);
+    }
+  };
+
+  // While sideways, the only markable stops are the two office
+  // anchors. The street bar's Stop done button walks those instead
+  // of the next route stop.
+  const sidewaysNextAnchor = useMemo(() => {
+    if (!sidewaysOn || viewMode !== 'today') return null;
+    const pending = (waypoints || [])
+      .filter((w) => w.status === 'pending' && isSidewaysAnchor(w))
+      .sort((a, b) => Number(a.sequence_number || 0) - Number(b.sequence_number || 0));
+    return pending.length ? pending[0] : null;
+  }, [sidewaysOn, viewMode, waypoints]);
+
 
   // First-open explanation, once per route, and only for a route with
   // nothing but the anchors. An established route is never nagged.
@@ -648,6 +727,8 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
 
   const handleForgotWaypoint = (waypoint, prediction) => {
     if (!waypoint || waypoint.status !== 'pending') return;
+    // Sideways: intermediate marking is suspended, anchors only.
+    if (sidewaysOn && !isSidewaysAnchor(waypoint)) return;
     setForgotWaypoint(waypoint);
     setForgotPrediction(prediction || null);
     setForgotManualTime('');
@@ -750,6 +831,17 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   };
 
   const handleMarkCompleted = async (waypointId) => {
+    // Sideways suspension: while the mode is on, only the two office
+    // anchors can be marked. Any other completion path (list tap,
+    // street bar, Next Stop card) stops here.
+    if (sidewaysOn) {
+      const target = (waypoints || []).find((w) => w.id === waypointId);
+      if (target && target.status === 'pending' && !isSidewaysAnchor(target)) return;
+    }
+    // Out-of-order offer: remember whether THIS mark broke the route
+    // order (checked against the pre-mark list); the offer is shown
+    // after the mark lands, never instead of it.
+    const outOfOrderMark = viewMode === 'today' && !sidewaysOn && isOutOfOrderMark(waypoints, waypointId);
     try {
       const updated = await markWaypointCompleted(waypointId);
 
@@ -822,6 +914,13 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
       setJustCompletedId(waypointId);
       await loadWaypoints();
 
+      // The mark is in. If it broke the route order and the carrier
+      // has not already waved the offer off today, offer sideways
+      // mode once (utils/sideways.js holds the trigger rule).
+      if (outOfOrderMark && !sidewaysOfferDismissed()) {
+        setSidewaysOfferShown(true);
+      }
+
       // Last waypoint of the day (board meeting Dec 23, 2026): the
       // back-to-office stop is the highest-sequence stop on the route.
       // Completing it means the carrier is back and the next job is
@@ -889,6 +988,10 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   // cannot wipe a real time.
   const handleToggleWaypoint = (waypoint) => {
     if (viewMode !== 'today' || undoBusyId) return;
+    // Sideways: tapping a waiting route stop does nothing (marking is
+    // suspended); the anchors still toggle, and a stop marked before
+    // the mode went on can still be undone.
+    if (sidewaysOn && waypoint.status !== 'completed' && !isSidewaysAnchor(waypoint)) return;
     if (waypoint.status === 'completed') {
       const when = waypoint.delivery_time ? format(new Date(waypoint.delivery_time), 'h:mm a') : null;
       const ok = confirm(
@@ -1060,6 +1163,70 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         </div>
       </div>
 
+      {/* Sideways mode control (Dana, Dec 23, 2026): the toggle lives
+          on this screen because this is where the carrier is when a
+          day goes sideways mid-route. The explainer sits right at the
+          control, not buried in help. */}
+      {viewMode === 'today' && currentRouteId && (
+        <Card className={sidewaysOn ? 'mb-4 border-2 border-amber-400 bg-amber-50' : 'mb-4 border-2 border-gray-300'}>
+          <p className="text-base font-bold text-gray-900">
+            {sidewaysOn ? 'Sideways mode is on' : 'Day gone sideways?'}
+          </p>
+          <p className="text-sm text-gray-700 mt-1">
+            Some days the route cannot run in order. The DPS truck brings half your mail and
+            the rest shows up later, mail comes in late, or a package day blows up your stop
+            order. Turn sideways mode on and stop marking stops. You only mark two stops all
+            day, Leave Post Office and Return to Post Office, the same moments as your out and
+            back scans. Breaks and lunch log the way they always do. The day still counts like
+            any worked day, but its stop times are not learned, because they are not your
+            route&apos;s real times.
+          </p>
+          <button
+            onClick={() => handleSidewaysToggle(!sidewaysOn)}
+            className={sidewaysOn
+              ? 'w-full mt-3 py-3 rounded-xl border-2 border-amber-500 bg-white text-amber-800 text-base font-bold text-center active:bg-amber-100'
+              : 'w-full mt-3 py-3 rounded-xl bg-amber-500 text-white text-base font-bold text-center active:bg-amber-600'}
+          >
+            {sidewaysOn ? 'Turn sideways mode off' : 'Turn on sideways mode'}
+          </button>
+          {sidewaysOn && (
+            <p className="text-xs text-gray-600 mt-2">
+              Mark Leave Post Office when you pull out and Return to Post Office when you get
+              back. Turning the mode off restarts normal marking if the day recovers. Today
+              still counts as a sideways day, so its stop times stay out of your averages.
+            </p>
+          )}
+        </Card>
+      )}
+
+      {/* Out-of-order offer: shown once when a mark breaks the route
+          order, never forced, and dismissing it silences it for the
+          rest of the day. */}
+      {viewMode === 'today' && sidewaysOfferShown && !sidewaysOn && (
+        <Card className="mb-4 border-2 border-amber-400 bg-amber-50">
+          <p className="text-base font-bold text-gray-900">This day is running out of order</p>
+          <p className="text-sm text-gray-700 mt-1">
+            Sideways mode stops the stop marking and just tracks your street time, so a day
+            like this cannot teach the app the wrong times. You can turn it back off if the
+            day recovers.
+          </p>
+          <div className="flex gap-2 mt-3">
+            <button
+              onClick={() => handleSidewaysToggle(true)}
+              className="flex-1 py-3 rounded-xl bg-amber-500 text-white text-base font-bold text-center active:bg-amber-600"
+            >
+              Turn on sideways mode
+            </button>
+            <button
+              onClick={dismissSidewaysOffer}
+              className="flex-1 py-3 rounded-xl border border-amber-400 bg-white text-amber-800 text-base font-semibold text-center active:bg-amber-100"
+            >
+              Not today
+            </button>
+          </div>
+        </Card>
+      )}
+
       {viewMode === 'today' && currentRouteId && !waypointsLoading && !introDismissed && isAnchorsOnly(waypoints) && (
         <Card className="mb-4 border-2 border-blue-200 bg-blue-50">
           <p className="text-base font-bold text-gray-900 mb-2">What waypoints are</p>
@@ -1131,7 +1298,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
           card in the list below, so there is exactly one set of timer
           buttons for the stop (the dd6dd68 guards would prevent a
           double record either way, but one visible set is clearer). */}
-      {viewMode === 'today' && nextPendingWaypoint && (
+      {viewMode === 'today' && !sidewaysOn && nextPendingWaypoint && (
         <Card className="mb-4 border-2 border-green-600 bg-green-50">
           <p className="text-xs font-bold uppercase tracking-wide text-green-700">Next stop</p>
           <h3 className="text-2xl font-bold text-gray-900 mt-1">
@@ -1175,7 +1342,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         </Card>
       )}
 
-      {viewMode === 'today' && showLiveHelp && (
+      {viewMode === 'today' && !sidewaysOn && showLiveHelp && (
         <Card className="mb-4 border border-blue-200 bg-blue-50">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-2">
@@ -1197,7 +1364,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         </Card>
       )}
 
-      {viewMode === 'today' && paceComparison && (
+      {viewMode === 'today' && !sidewaysOn && paceComparison && (
         <Card className="mb-4 bg-gradient-to-br from-emerald-50 to-green-50 border-2 border-emerald-200">
           <div className="flex items-center justify-between gap-3">
             <div className="flex-1">
@@ -1218,7 +1385,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         </Card>
       )}
 
-      {viewMode === 'today' && (waypointInfo?.lines?.length > 0 || anchorNote || paidCrossingLines.length > 0) && (
+      {viewMode === 'today' && !sidewaysOn && (waypointInfo?.lines?.length > 0 || anchorNote || paidCrossingLines.length > 0) && (
         <Card className="mb-4">
           {paidCrossingLines.length > 0 && (
             <div className="mb-2">
@@ -1235,7 +1402,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         </Card>
       )}
 
-      {viewMode === 'today' && endOfTourPrediction && (
+      {viewMode === 'today' && !sidewaysOn && endOfTourPrediction && (
         <EndOfTourPredictionCard
           prediction={endOfTourPrediction}
           routeStartTime={departureTimeStr || routeConfig?.startTime || '07:30'}
@@ -1484,10 +1651,14 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
               const showFinishDrift = false;
               const finishDriftMinutes = 0;
 
+              // Sideways: waiting route stops are paused, not markable.
+              const sidewaysPaused = sidewaysOn && viewMode === 'today'
+                && waypoint.status !== 'completed' && !isSidewaysAnchor(waypoint);
+
               // rw-next-stop-card goes on the current/next stop's card only:
               // Sunlight Mode scales that card up (see src/index.css).
               return (
-                <Card key={waypoint.id} className={`${waypoint.status === 'completed' ? 'bg-blue-200 border-2 border-blue-400' : ''}${waypoint.id === nextPendingWaypointId ? ' rw-next-stop-card' : ''}`}>
+                <Card key={waypoint.id} className={`${waypoint.status === 'completed' ? 'bg-blue-200 border-2 border-blue-400' : ''}${waypoint.id === nextPendingWaypointId ? ' rw-next-stop-card' : ''}${sidewaysPaused ? ' opacity-60' : ''}`}>
                   <div className="flex items-start justify-between gap-3 cursor-pointer" onClick={() => handleToggleWaypoint(waypoint)} title={viewMode === 'today' ? (waypoint.status === 'completed' ? 'Tap to mark not completed' : 'Tap to mark completed') : undefined}>
                     <div className="flex-1">
                       <div className="flex items-center gap-2 mb-1">
@@ -1582,6 +1753,11 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
                           {waypoint.notes && (
                             <p className="text-sm text-gray-400 mt-1">{waypoint.notes}</p>
                           )}
+                          {sidewaysPaused && (
+                            <p className="text-sm font-semibold text-amber-700 mt-1">
+                              Paused while sideways. Only Leave and Return get marked today.
+                            </p>
+                          )}
                           {viewMode === 'today' && waypoint.status === 'completed' && (
                             <p className="text-base font-bold text-blue-900 mt-2">
                               {undoBusyId === waypoint.id ? 'Undoing…' : 'Tap this stop again to undo'}
@@ -1592,7 +1768,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
                     </div>
                     {viewMode === 'today' && (
                       <div className="flex flex-col gap-2 min-w-[92px]" onClick={(e) => e.stopPropagation()}>
-                        {waypoint.status !== 'completed' && (
+                        {waypoint.status !== 'completed' && !sidewaysPaused && (
                           <button
                             onClick={() => handleForgotWaypoint(waypoint, prediction)}
                             className="px-3 py-2.5 rounded-lg border border-purple-300 bg-purple-50 text-purple-700 text-sm font-semibold text-center active:bg-purple-100"
@@ -1769,14 +1945,23 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
                 🚽 Bathroom
               </button>
             )}
+            {/* Sideways: this button walks the two anchors instead of
+                the next route stop (Leave Office, then Return to PO). */}
             <button
-              onClick={() => { if (nextPendingWaypointId) handleMarkCompleted(nextPendingWaypointId); }}
-              disabled={!nextPendingWaypointId}
-              className={!nextPendingWaypointId
+              onClick={() => {
+                const id = sidewaysOn ? sidewaysNextAnchor?.id : nextPendingWaypointId;
+                if (id) handleMarkCompleted(id);
+              }}
+              disabled={sidewaysOn ? !sidewaysNextAnchor : !nextPendingWaypointId}
+              className={(sidewaysOn ? !sidewaysNextAnchor : !nextPendingWaypointId)
                 ? 'flex-1 px-1 py-3.5 rounded-lg border border-gray-200 bg-gray-50 text-gray-400 text-sm font-bold text-center'
                 : 'flex-1 px-1 py-3.5 rounded-lg bg-green-600 text-white text-sm font-bold text-center active:bg-green-700'}
             >
-              ✓ Stop done
+              {sidewaysOn
+                ? (sidewaysNextAnchor
+                  ? `✓ ${Number(sidewaysNextAnchor.sequence_number) === 0 ? 'Leave Office' : 'Return to PO'}`
+                  : '✓ Sideways')
+                : '✓ Stop done'}
             </button>
           </div>
         </div>
