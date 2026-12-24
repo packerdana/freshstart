@@ -19,6 +19,7 @@ import TestHub from './components/screens/TestHub';
 import BottomNav from './components/layout/BottomNav';
 import Button from './components/shared/Button';
 import NewMessageBanner from './components/shared/NewMessageBanner';
+import RW_MARK_DATA_URI from './assets/rwMark';
 import useRouteStore from './stores/routeStore';
 import useAuthStore from './stores/authStore';
 import useMessageAlertStore from './stores/messageAlertStore';
@@ -365,7 +366,7 @@ function AppContent() {
       <header className="bg-blue-600 text-white py-4 px-6 shadow-md">
         <div className="flex items-center justify-between gap-3">
           <img
-            src="/routewise-rw-mark.webp"
+            src={RW_MARK_DATA_URI}
             alt=""
             className="h-10 w-10 shrink-0"
           />
