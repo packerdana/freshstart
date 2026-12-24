@@ -23,30 +23,37 @@
 import assert from 'node:assert/strict';
 
 import {
+  DEFAULT_GROUP_TITLE,
   DISPLAY_NAME_MAX,
+  GROUP_MIN_OTHERS,
   HELP_THREAD_TITLE,
   MESSAGE_BODY_MAX,
   UNKNOWN_PEER_NAME,
   applyBlock,
   applyUnblock,
   filterDirectory,
+  groupTitle,
+  groupUnreadCount,
   isDirectoryEligible,
   isParticipant,
   lastMessageByConversation,
   makeDirectKey,
   normalizeCarrierProfile,
   normalizeConversation,
+  normalizeGroupParticipant,
+  normalizeGroupTitle,
   normalizeMessage,
   normalizeStationZip,
   otherParticipant,
   sortThreads,
   threadTitle,
   unreadCount,
+  validateGroupSelection,
   validateMessageBody,
   validateReportReason,
   visibleMessages,
 } from '../src/utils/messaging.js';
-import { clearHelpThread } from '../src/services/messagingService.js';
+import { clearHelpThread, createGroupConversation, leaveGroupConversation, markGroupConversationRead } from '../src/services/messagingService.js';
 
 const ME = 'user-me';
 const MEI = 'user-mei';
@@ -198,6 +205,90 @@ assert.equal(validateReportReason('  spam  ').reason, 'spam');
 assert.equal(validateReportReason('x'.repeat(1000)).reason.length, 300);
 assert.equal(validateReportReason('').ok, true, 'a report may carry no written reason');
 
+/* ---------- Group texting (Dana ordered it Dec 23, 2026) ---------- */
+
+// The kind survives normalization as 'group' (it used to coerce
+// everything non-help to 'direct'), the optional name rides along,
+// and a group has no single peer.
+const group = normalizeConversation(
+  { id: 'g1', kind: 'group', participant_one: ME, participant_two: null, title: '  Weekend   Crew ', created_at: '2026-12-23T12:00:00Z', last_message_at: '2026-12-23T12:30:00Z' },
+  ME,
+);
+assert.equal(group.kind, 'group');
+assert.equal(group.groupName, 'Weekend Crew');
+assert.equal(group.peerId, null);
+assert.equal(otherParticipant(group, ME), null);
+assert.equal(threadTitle(group), 'Weekend Crew');
+assert.equal(groupTitle(group), 'Weekend Crew');
+
+// No name of its own: the members' names are the title.
+const unnamedGroup = normalizeConversation(
+  { id: 'g2', kind: 'group', participant_one: MEI, participant_two: null, title: null, created_at: '2026-12-23T12:00:00Z' },
+  ME,
+);
+unnamedGroup.memberNames = ['Mei Weng', 'Doug Wilson'];
+assert.equal(threadTitle(unnamedGroup), 'Mei Weng, Doug Wilson');
+// No name and no names yet: the plain fallback.
+assert.equal(threadTitle(normalizeConversation(
+  { id: 'g3', kind: 'group', participant_one: MEI, participant_two: null, created_at: '2026-12-23T12:00:00Z' },
+  ME,
+)), DEFAULT_GROUP_TITLE);
+assert.equal(normalizeGroupTitle('x'.repeat(100)).length, 60);
+
+// Roster rules: dedupe, drop blanks and myself, need at least
+// GROUP_MIN_OTHERS other carriers.
+assert.deepEqual(validateGroupSelection([MEI, DOUG], ME), { ok: true, memberIds: [MEI, DOUG], reason: null });
+assert.deepEqual(validateGroupSelection([MEI, MEI, '', null], ME).memberIds, [MEI]);
+assert.equal(validateGroupSelection([MEI, MEI, '', null], ME).ok, false);
+assert.equal(validateGroupSelection([MEI], ME).reason, 'too_few');
+assert.equal(validateGroupSelection([ME, MEI, DOUG], ME).ok, true, 'I am never my own group member');
+assert.deepEqual(validateGroupSelection([ME, MEI, DOUG], ME).memberIds, [MEI, DOUG]);
+assert.equal(validateGroupSelection([], ME).ok, false);
+assert.ok(GROUP_MIN_OTHERS >= 2);
+
+// Membership rows normalize from the table shape.
+assert.deepEqual(
+  normalizeGroupParticipant({ conversation_id: 'g1', user_id: MEI, joined_at: '2026-12-23T12:00:00Z', last_read_at: null, left_at: null }),
+  { conversationId: 'g1', userId: MEI, joinedAt: '2026-12-23T12:00:00Z', lastReadAt: null, leftAt: null },
+);
+assert.equal(normalizeGroupParticipant({ conversation_id: 'g1' }), null);
+assert.equal(normalizeGroupParticipant(null), null);
+
+// Group unread runs on MY read marker, not on message read_at:
+// a message counts until my lastReadAt passes it, whoever read it
+// on their own phone in the meantime.
+const GM = (id, sender, createdAt, conv = 'g1') => normalizeMessage({
+  id, conversation_id: conv, sender_id: sender, body: 'x', created_at: createdAt, read_at: null,
+});
+const GROUP_THREAD = [
+  GM('gm1', MEI, '2026-12-23T12:00:00Z'),
+  GM('gm2', DOUG, '2026-12-23T12:05:00Z'),
+  GM('gm3', ME, '2026-12-23T12:06:00Z'),
+  GM('gm4', MEI, '2026-12-23T12:10:00Z'),
+  GM('gm5', DOUG, '2026-12-23T12:11:00Z', 'g2'),
+];
+assert.equal(groupUnreadCount(GROUP_THREAD, 'g1', ME, null), 3, 'never opened: every other-carrier message counts, mine never does');
+assert.equal(groupUnreadCount(GROUP_THREAD, 'g1', ME, '2026-12-23T12:05:00Z'), 1, 'marker at gm2: only gm4 is newer');
+assert.equal(groupUnreadCount(GROUP_THREAD, 'g1', ME, '2026-12-23T12:10:00Z'), 0);
+assert.equal(groupUnreadCount(GROUP_THREAD, 'g2', ME, null), 1, 'other conversation counts separately');
+assert.equal(groupUnreadCount(GROUP_THREAD, 'g1', MEI, null), 2, 'for Mei: Doug\u2019s and Dana\u2019s messages, not her own');
+
+// Group service guard rails (same total-function contract as the
+// rest of the service: no caller / bad roster / no database all
+// refuse instead of claiming success).
+assert.equal(await createGroupConversation(null, [MEI, DOUG], 'Crew'), null, 'no caller, no group');
+assert.equal(await createGroupConversation({ id: ME }, [MEI], 'Crew'), null, 'one other carrier is a direct thread, not a group');
+assert.equal(
+  await createGroupConversation({ id: ME }, [MEI, DOUG], 'Crew'),
+  null,
+  'no database in this test env, so creation refuses instead of claiming success'
+);
+assert.equal(await markGroupConversationRead(null, 'g1'), false);
+assert.equal(await markGroupConversationRead({ id: ME }, ''), false);
+assert.equal(await markGroupConversationRead({ id: ME }, 'g1'), false, 'no database: refuses');
+assert.equal(await leaveGroupConversation(null, 'g1'), false);
+assert.equal(await leaveGroupConversation({ id: ME }, 'g1'), false, 'no database: refuses');
+
 /* ---------- Clear App Help thread (service guard rails) ---------- */
 
 assert.equal(await clearHelpThread(null, 'c1'), false, 'no caller, no clear');
@@ -209,4 +300,4 @@ assert.equal(
   'no database in this test env, so the clear refuses instead of claiming success'
 );
 
-console.log('messaging ok: profiles, directory, threads, messages, blocks, reports, clear-help guards');
+console.log('messaging ok: profiles, directory, threads, messages, blocks, reports, groups, clear-help guards');

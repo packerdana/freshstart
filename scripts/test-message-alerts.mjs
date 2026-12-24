@@ -112,6 +112,36 @@ assert.deepEqual(
   { count: 3, conversationId: null, text: 'You have 3 new messages.' }
 );
 
+/* Groups: the banner names the group and says "in", not "from" */
+{
+  const g = { id: 'g1', kind: 'group', title: 'Weekend Crew', unread: 1 };
+  assert.equal(bannerSenderName(g), 'Weekend Crew');
+  assert.equal(bannerSenderName({ id: 'g2', kind: 'group', title: '', unread: 1 }), 'Group text');
+  const arrivals = unreadArrivals([g], {}, null);
+  assert.deepEqual(arrivals, [{ conversationId: 'g1', name: 'Weekend Crew', count: 1, group: true }]);
+  assert.deepEqual(summarizeArrivals(arrivals), {
+    count: 1,
+    conversationId: 'g1',
+    text: 'New message in Weekend Crew.',
+  });
+  // A group member name list can end in an initial too.
+  assert.deepEqual(
+    summarizeArrivals([{ conversationId: 'g3', name: 'Mei W., Doug W.', count: 1, group: true }]),
+    { count: 1, conversationId: 'g3', text: 'New message in Mei W., Doug W.' }
+  );
+  // Several new in one group: the count text, tap still to the group.
+  assert.deepEqual(
+    summarizeArrivals([{ conversationId: 'g1', name: 'Weekend Crew', count: 4, group: true }]),
+    { count: 4, conversationId: 'g1', text: 'You have 4 new messages.' }
+  );
+  // Merging keeps the group flag (and the "in" wording).
+  const merged = mergeArrivals(
+    [{ conversationId: 'g1', name: 'Weekend Crew', count: 1, group: true }],
+    [{ conversationId: 'g1', name: 'Weekend Crew', count: 1, group: true }]
+  );
+  assert.deepEqual(merged, [{ conversationId: 'g1', name: 'Weekend Crew', count: 2, group: true }]);
+}
+
 /* Merge: same thread folds, counts add */
 assert.deepEqual(
   mergeArrivals(

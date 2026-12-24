@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { ArrowLeft, LifeBuoy, MessageCircle, Send, ShieldAlert, Ban, Flag, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, LifeBuoy, LogOut, MessageCircle, Send, ShieldAlert, Ban, Flag, Trash2, Users } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import useAuthStore from '../../stores/authStore';
@@ -7,25 +7,32 @@ import useMessageAlertStore from '../../stores/messageAlertStore';
 import {
   blockCarrier,
   clearHelpThread,
+  createGroupConversation,
   getMyCarrierProfile,
   getOrCreateDirectConversation,
   getOrCreateHelpConversation,
+  leaveGroupConversation,
   listInbox,
   listMessages,
   listStationDirectory,
   markConversationRead,
+  markGroupConversationRead,
   reportMessage,
   sendMessage,
   subscribeToConversation,
 } from '../../services/messagingService';
-import { isDirectoryEligible, threadTitle } from '../../utils/messaging';
+import { GROUP_MIN_OTHERS, isDirectoryEligible, threadTitle } from '../../utils/messaging';
 
 // Messages (board meeting Dec 23, 2026; Dana approved the build the
-// same day). Two things live here:
+// same day). Three things live here:
 // - App Help: your thread with the RouteWise Support inbox. Ask how to do
 //   something in the app, report a bug, suggest a feature.
 // - Station texting: carriers at your own station who opted in to
 //   the directory, one to one.
+// - Group texts (Dana ordered them Dec 23, 2026): one thread with
+//   two or more of those same directory carriers. Members only,
+//   per-member read state, and anyone can leave. Nobody can be
+//   added after a group starts.
 // Carrier to carrier only. Nothing here is visible to management,
 // and nothing here shows anyone's times or history.
 //
@@ -53,15 +60,24 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
   const [notice, setNotice] = useState('');
   const scrollRef = useRef(null);
   const isHelp = conversation.kind === 'help';
+  const isGroup = conversation.kind === 'group';
+  // Read state is per thread kind: direct and help threads mark
+  // messages read; a group marks MY membership row instead, so my
+  // reading never clears anyone else's unread count.
+  const markRead = useCallback(async () => {
+    if (isGroup) return markGroupConversationRead(user, conversation.id);
+    return markConversationRead(user, conversation.id);
+  }, [user, conversation.id, isGroup]);
+  const memberNameById = new Map((conversation.members || []).map((m) => [m.userId, m.displayName]));
 
   const refresh = useCallback(async () => {
     const list = await listMessages(user, conversation.id);
     setMessages(list);
     setLoaded(true);
-    await markConversationRead(user, conversation.id);
+    await markRead();
     // Keep the Texts tab badge honest without waiting for an insert.
     useMessageAlertStore.getState().requestRefresh();
-  }, [user, conversation.id]);
+  }, [user, conversation.id, markRead]);
 
   useEffect(() => {
     let cancelled = false;
@@ -72,12 +88,12 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
         if (cancelled) return;
         setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
         if (msg.senderId !== user.id) {
-          markConversationRead(user, conversation.id);
+          markRead();
         }
       });
     })();
     return () => { cancelled = true; unsubscribe(); };
-  }, [conversation.id, refresh, user]);
+  }, [conversation.id, refresh, user, markRead]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -115,6 +131,22 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
       onBack();
     } else {
       setNotice('Blocking did not save. Try again in a moment.');
+    }
+  };
+
+  const handleLeaveGroup = async () => {
+    const ok = window.confirm(
+      'Leave this group? Its messages will stop arriving and the thread ' +
+      'will leave your inbox. In this version nobody can add you back, ' +
+      'so leaving is final.'
+    );
+    if (!ok) return;
+    const done = await leaveGroupConversation(user, conversation.id);
+    if (done) {
+      onChanged?.();
+      onBack();
+    } else {
+      setNotice('Leaving did not save. Try again in a moment.');
     }
   };
 
@@ -160,6 +192,14 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
             <Ban className="w-4 h-4" /> Block
           </button>
         )}
+        {isGroup && (
+          <button
+            onClick={handleLeaveGroup}
+            className="ml-auto flex items-center gap-1 text-xs font-semibold text-red-700 p-2"
+          >
+            <LogOut className="w-4 h-4" /> Leave group
+          </button>
+        )}
         {isHelp && (
           <button
             onClick={handleClearThread}
@@ -174,6 +214,12 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
         <p className="text-xs text-gray-600 mb-2">
           Ask how to do something in the app, report a bug, or suggest a feature.
           RouteWise Support answers app help questions right here, and an answer can take up to 30 minutes. Feature ideas go up to Dana.
+        </p>
+      )}
+      {isGroup && (conversation.members || []).length > 0 && (
+        <p className="text-xs text-gray-600 mb-2">
+          Group with {(conversation.members || []).map((m) => m.displayName || 'A carrier').join(', ')}.
+          Only members can read this thread.
         </p>
       )}
       {notice && <p className="text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-lg p-2 mb-2">{notice}</p>}
@@ -194,6 +240,9 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
                   mine ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-900'
                 }`}
               >
+                {isGroup && !mine && memberNameById.get(m.senderId) && (
+                  <p className="text-[10px] font-bold text-gray-500">{memberNameById.get(m.senderId)}</p>
+                )}
                 <p>{m.body}</p>
                 <p className={`text-[10px] mt-1 ${mine ? 'text-blue-100' : 'text-gray-500'}`}>
                   {formatWhen(m.createdAt)}
@@ -234,6 +283,11 @@ export default function MessagesScreen({ onOpenSettings }) {
   const [directory, setDirectory] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [openThread, setOpenThread] = useState(null);
+  const [groupMode, setGroupMode] = useState(false);
+  const [groupSelected, setGroupSelected] = useState(() => new Set());
+  const [groupName, setGroupName] = useState('');
+  const [groupNotice, setGroupNotice] = useState('');
+  const [creatingGroup, setCreatingGroup] = useState(false);
   const openRequest = useMessageAlertStore((state) => state.openRequest);
   const setViewingConversationId = useMessageAlertStore((state) => state.setViewingConversationId);
 
@@ -283,6 +337,49 @@ export default function MessagesScreen({ onOpenSettings }) {
     if (conv) setOpenThread({ ...conv, peerName: peer.displayName });
   };
 
+  const toggleGroupPick = (peer) => {
+    setGroupSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(peer.userId)) next.delete(peer.userId);
+      else next.add(peer.userId);
+      return next;
+    });
+  };
+
+  const cancelGroupMode = () => {
+    setGroupMode(false);
+    setGroupSelected(new Set());
+    setGroupName('');
+    setGroupNotice('');
+  };
+
+  const startGroup = async () => {
+    if (creatingGroup || groupSelected.size < GROUP_MIN_OTHERS) return;
+    setCreatingGroup(true);
+    setGroupNotice('');
+    try {
+      const picked = directory.filter((p) => groupSelected.has(p.userId));
+      const conv = await createGroupConversation(user, picked.map((p) => p.userId), groupName);
+      if (conv) {
+        const members = [
+          { userId: user.id, displayName: profile?.displayName || '' },
+          ...picked.map((p) => ({ userId: p.userId, displayName: p.displayName })),
+        ];
+        cancelGroupMode();
+        setOpenThread({
+          ...conv,
+          groupName: conv.groupName || groupName.trim(),
+          memberNames: picked.map((p) => p.displayName),
+          members,
+        });
+      } else {
+        setGroupNotice('That group did not start. Try again in a moment.');
+      }
+    } finally {
+      setCreatingGroup(false);
+    }
+  };
+
   if (openThread) {
     return (
       <div className="p-4 pb-24 max-w-2xl mx-auto w-full">
@@ -297,7 +394,7 @@ export default function MessagesScreen({ onOpenSettings }) {
   }
 
   const helpThread = threads.find((t) => t.kind === 'help');
-  const directThreads = threads.filter((t) => t.kind === 'direct');
+  const chatThreads = threads.filter((t) => t.kind !== 'help');
   const eligible = profile && isDirectoryEligible(profile);
 
   return (
@@ -343,18 +440,23 @@ export default function MessagesScreen({ onOpenSettings }) {
         </button>
       </Card>
 
-      {directThreads.length > 0 && (
+      {chatThreads.length > 0 && (
         <Card>
           <h3 className="text-sm font-bold text-gray-900 mb-2">Your conversations</h3>
           <div className="divide-y divide-gray-100">
-            {directThreads.map((t) => (
+            {chatThreads.map((t) => (
               <button
                 key={t.id}
                 onClick={() => setOpenThread(t)}
                 className="w-full flex items-center gap-3 py-3 text-left"
               >
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-gray-900 truncate">{threadTitle(t)}</p>
+                  <p className="text-sm font-semibold text-gray-900 truncate">
+                    {threadTitle(t)}
+                    {t.kind === 'group' && (
+                      <span className="ml-2 align-middle text-[10px] font-bold uppercase tracking-wide text-green-700 bg-green-100 rounded px-1.5 py-0.5">Group</span>
+                    )}
+                  </p>
                   <p className="text-xs text-gray-600 truncate">{t.lastMessage ? t.lastMessage.body : 'No messages yet'}</p>
                 </div>
                 <span className="text-[11px] text-gray-500 flex-shrink-0">{formatWhen(t.lastMessage?.createdAt || t.lastMessageAt)}</span>
@@ -411,20 +513,65 @@ export default function MessagesScreen({ onOpenSettings }) {
         )}
 
         {loaded && eligible && directory.length > 0 && (
-          <div className="divide-y divide-gray-100">
-            {directory.map((p) => (
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <p className="text-xs text-gray-600">
+                {groupMode ? 'Tap carriers to add them to the group.' : 'Tap a carrier to text them one to one.'}
+              </p>
               <button
-                key={p.userId}
-                onClick={() => openDirect(p)}
-                className="w-full flex items-center gap-3 py-3 text-left"
+                onClick={() => (groupMode ? cancelGroupMode() : setGroupMode(true))}
+                className="text-xs font-semibold text-blue-700 p-2 -mr-2 flex-shrink-0"
               >
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-gray-900 truncate">{p.displayName}</p>
-                  <p className="text-xs text-gray-600">Station {p.stationZip}</p>
-                </div>
-                <span className="text-xs font-semibold text-blue-700 flex-shrink-0">Text</span>
+                {groupMode ? 'Cancel' : 'Start a group text'}
               </button>
-            ))}
+            </div>
+            <div className="divide-y divide-gray-100">
+              {directory.map((p) => {
+                const picked = groupMode && groupSelected.has(p.userId);
+                return (
+                  <button
+                    key={p.userId}
+                    onClick={() => (groupMode ? toggleGroupPick(p) : openDirect(p))}
+                    className={`w-full flex items-center gap-3 py-3 text-left ${picked ? 'bg-blue-50' : ''}`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-gray-900 truncate">{p.displayName}</p>
+                      <p className="text-xs text-gray-600">Station {p.stationZip}</p>
+                    </div>
+                    <span className="text-xs font-semibold text-blue-700 flex-shrink-0">
+                      {groupMode ? (picked ? 'Added' : 'Add') : 'Text'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {groupMode && (
+              <div className="pt-3 space-y-2">
+                <input
+                  type="text"
+                  value={groupName}
+                  onChange={(e) => setGroupName(e.target.value)}
+                  placeholder="Group name (optional)"
+                  maxLength={60}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-sm"
+                />
+                <p className="text-xs text-gray-600">
+                  {groupSelected.size < GROUP_MIN_OTHERS
+                    ? `Pick at least ${GROUP_MIN_OTHERS} carriers. A group cannot gain members after it starts, so pick everyone now.`
+                    : `${groupSelected.size} carriers picked. Nobody can be added after the group starts.`}
+                </p>
+                {groupNotice && (
+                  <p className="text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-lg p-2">{groupNotice}</p>
+                )}
+                <Button
+                  onClick={startGroup}
+                  disabled={creatingGroup || groupSelected.size < GROUP_MIN_OTHERS}
+                  className="w-full"
+                >
+                  Start group text
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </Card>

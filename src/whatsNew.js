@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.13',
+    date: 'December 23, 2026',
+    bullets: [
+      'New: group texts. In the Texts tab, tap "Start a group text" in your station list, pick two or more carriers, and talk to everyone in one thread.',
+      'Only carriers in your station directory can be in a group, and only members can read the thread. Carrier to carrier only, same as everything in Texts.',
+      'A group shows in your inbox by its name, or by the members\u2019 names when it has no name. New group messages count toward the Texts tab badge and the new message banner, same as a one-to-one text.',
+      'Pick everyone before you start: nobody can be added after a group starts. You can leave a group any time from inside the thread.',
+    ],
+  },
+  {
     id: '2026.12.12',
     date: 'December 23, 2026',
     bullets: [

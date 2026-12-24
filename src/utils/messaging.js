@@ -10,6 +10,12 @@
 // - The directory is OPT-IN. Default is not visible. A carrier shows
 //   up only at their own station, only after they turn it on.
 //
+// Group texting (Dana ordered it Dec 23, 2026, the same day) adds
+// kind 'group': several carriers in one thread, membership in
+// conversation_participants, and per-member read state (lastReadAt
+// on the membership row) instead of read_at on each message. The
+// database half is migration 20261223020000_add_group_texting.sql.
+//
 // This module is the pure, dependency-free half (normalizing, directory
 // filtering, block filtering, thread helpers) so it can be unit-tested
 // in Node. Storage lives in services/messagingService.js; the database
@@ -19,9 +25,14 @@
 export const MESSAGE_BODY_MAX = 2000;
 export const DISPLAY_NAME_MAX = 40;
 export const REPORT_REASON_MAX = 300;
+export const GROUP_TITLE_MAX = 60;
+// A group needs at least this many OTHER carriers besides the
+// creator; a group of two people total is just a direct thread.
+export const GROUP_MIN_OTHERS = 2;
 
 export const HELP_THREAD_TITLE = 'App Help';
 export const UNKNOWN_PEER_NAME = 'A carrier at your station';
+export const DEFAULT_GROUP_TITLE = 'Group text';
 
 /* ---------- Profiles ---------- */
 
@@ -113,7 +124,7 @@ export function makeDirectKey(a, b) {
 }
 
 export function otherParticipant(conversation, myUserId) {
-  if (!conversation || conversation.kind === 'help') return null;
+  if (!conversation || conversation.kind !== 'direct') return null;
   if (conversation.participantOne === myUserId) return conversation.participantTwo;
   if (conversation.participantTwo === myUserId) return conversation.participantOne;
   return null;
@@ -130,11 +141,15 @@ export function isParticipant(conversation, userId) {
  * direct threads; a peer who never set a name, or opted out after the
  * thread started, reads as UNKNOWN_PEER_NAME — the thread still works.
  */
+export function normalizeGroupTitle(v) {
+  return String(v ?? '').trim().replace(/\s+/g, ' ').slice(0, GROUP_TITLE_MAX);
+}
+
 export function normalizeConversation(raw, myUserId, profilesById) {
   if (!raw || typeof raw !== 'object') return null;
   const id = raw.id != null ? String(raw.id) : '';
   if (!id) return null;
-  const kind = raw.kind === 'help' ? 'help' : 'direct';
+  const kind = raw.kind === 'help' ? 'help' : raw.kind === 'group' ? 'group' : 'direct';
   const participantOne = raw.participantOne ?? raw.participant_one ?? null;
   const participantTwo = raw.participantTwo ?? raw.participant_two ?? null;
   const conv = {
@@ -146,6 +161,14 @@ export function normalizeConversation(raw, myUserId, profilesById) {
     lastMessageAt: raw.lastMessageAt ?? raw.last_message_at ?? raw.createdAt ?? raw.created_at ?? null,
     peerId: null,
     peerName: kind === 'help' ? HELP_THREAD_TITLE : UNKNOWN_PEER_NAME,
+    // Group threads: the optional name set at creation, and the
+    // OTHER members' display names (the service attaches them from
+    // conversation_participants + profiles; the title falls back to
+    // those names when the group has no name of its own).
+    groupName: kind === 'group' ? normalizeGroupTitle(raw.title ?? raw.groupName ?? raw.group_name ?? '') : '',
+    memberNames: Array.isArray(raw.memberNames)
+      ? raw.memberNames.map((n) => normalizeDisplayName(n)).filter(Boolean)
+      : [],
   };
   if (kind === 'direct' && myUserId) {
     conv.peerId = otherParticipant(conv, myUserId);
@@ -183,9 +206,20 @@ export function sortThreads(conversations) {
   });
 }
 
+// A group reads by its own name when it has one, else by the
+// members' names, else plainly as a group text.
+export function groupTitle(conversation) {
+  if (conversation?.groupName) return conversation.groupName;
+  const names = (conversation?.memberNames || []).filter(Boolean);
+  if (names.length) return names.join(', ');
+  return DEFAULT_GROUP_TITLE;
+}
+
 export function threadTitle(conversation) {
   if (!conversation) return '';
-  return conversation.kind === 'help' ? HELP_THREAD_TITLE : (conversation.peerName || UNKNOWN_PEER_NAME);
+  if (conversation.kind === 'help') return HELP_THREAD_TITLE;
+  if (conversation.kind === 'group') return groupTitle(conversation);
+  return conversation.peerName || UNKNOWN_PEER_NAME;
 }
 
 /* ---------- Messages ---------- */
@@ -254,6 +288,82 @@ export function lastMessageByConversation(messages) {
     }
   }
   return out;
+}
+
+/* ---------- Group membership (Dana ordered group texting Dec 23, 2026) ---------- */
+
+/**
+ * Normalize one conversation_participants row. lastReadAt is the
+ * member's own read marker (null = never opened the thread);
+ * leftAt set means the member left and the thread is gone for them.
+ */
+export function normalizeGroupParticipant(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const conversationId = raw.conversationId ?? raw.conversation_id ?? null;
+  const userId = raw.userId ?? raw.user_id ?? null;
+  if (!conversationId || !userId) return null;
+  return {
+    conversationId: String(conversationId),
+    userId: String(userId),
+    joinedAt: raw.joinedAt ?? raw.joined_at ?? null,
+    lastReadAt: raw.lastReadAt ?? raw.last_read_at ?? null,
+    leftAt: raw.leftAt ?? raw.left_at ?? null,
+  };
+}
+
+export function normalizeGroupParticipants(list) {
+  const out = [];
+  const seen = new Set();
+  for (const raw of list || []) {
+    const p = normalizeGroupParticipant(raw);
+    if (!p) continue;
+    const key = `${p.conversationId}:${p.userId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(p);
+  }
+  return out;
+}
+
+/**
+ * The roster a carrier picked for a new group, cleaned up: no
+ * blanks, no duplicates, never themselves (the creator is added
+ * separately). A group needs at least GROUP_MIN_OTHERS other
+ * carriers; fewer than that is a direct thread wearing a costume.
+ */
+export function validateGroupSelection(memberIds, myUserId) {
+  const seen = new Set();
+  const ids = [];
+  for (const raw of memberIds || []) {
+    const id = raw ? String(raw) : '';
+    if (!id || id === myUserId || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  if (ids.length < GROUP_MIN_OTHERS) {
+    return { ok: false, memberIds: ids, reason: 'too_few' };
+  }
+  return { ok: true, memberIds: ids, reason: null };
+}
+
+/**
+ * Group unread, per member: other carriers' messages in this
+ * conversation newer than MY lastReadAt. There is no read_at on a
+ * group message that could mean anything (three readers, three
+ * answers), so the membership row carries the marker instead.
+ * A null marker means I have never opened the thread, so every
+ * message from somebody else is unread. My own messages never
+ * count, the same rule as everywhere else.
+ */
+export function groupUnreadCount(messages, conversationId, myUserId, myLastReadAt) {
+  const readTs = Date.parse(myLastReadAt || '') || 0;
+  let n = 0;
+  for (const m of messages || []) {
+    if (m.conversationId !== conversationId || m.senderId === myUserId) continue;
+    const ts = Date.parse(m.createdAt || '') || 0;
+    if (ts > readTs) n++;
+  }
+  return n;
 }
 
 /* ---------- Blocks & reports ---------- */

@@ -26,6 +26,10 @@ export function totalUnread(threads) {
 export function bannerSenderName(thread) {
   if (!thread) return UNKNOWN_PEER_NAME;
   if (thread.kind === 'help') return SUPPORT_SENDER_NAME;
+  // A group arrival is announced by the group (its name, or its
+  // members' names, which is what the inbox titles it), and the
+  // banner text says "in", not "from" (see summarizeArrivals).
+  if (thread.kind === 'group') return thread.title || 'Group text';
   return thread.title && thread.title !== HELP_THREAD_TITLE
     ? thread.title
     : (thread.peerName || UNKNOWN_PEER_NAME);
@@ -51,7 +55,9 @@ export function unreadArrivals(threads, previousUnreadById, viewingConversationI
     const now = Math.max(0, Number(t?.unread) || 0);
     const was = Math.max(0, Number(prev[t.id]) || 0);
     if (now > was && !isSuppressed(t.id, viewingConversationId)) {
-      out.push({ conversationId: t.id, name: bannerSenderName(t), count: now - was });
+      const arrival = { conversationId: t.id, name: bannerSenderName(t), count: now - was };
+      if (t.kind === 'group') arrival.group = true;
+      out.push(arrival);
     }
   }
   return out;
@@ -70,8 +76,14 @@ export function mergeArrivals(existing, incoming) {
   for (const a of [...(existing || []), ...(incoming || [])]) {
     if (!a || !a.conversationId || !(a.count > 0)) continue;
     const cur = byId.get(a.conversationId);
-    if (cur) cur.count += a.count;
-    else byId.set(a.conversationId, { conversationId: a.conversationId, name: a.name, count: a.count });
+    if (cur) {
+      cur.count += a.count;
+      if (a.group) cur.group = true;
+    } else {
+      const folded = { conversationId: a.conversationId, name: a.name, count: a.count };
+      if (a.group) folded.group = true;
+      byId.set(a.conversationId, folded);
+    }
   }
   return [...byId.values()];
 }
@@ -89,11 +101,15 @@ export function summarizeArrivals(arrivals) {
   const total = list.reduce((n, a) => n + a.count, 0);
   if (list.length === 1 && total === 1) {
     const name = list[0].name;
+    // A name can end in an initial ("Doug W."): do not double the period.
+    const period = name.endsWith('.') ? '' : '.';
     return {
       count: 1,
       conversationId: list[0].conversationId,
-      // A name can end in an initial ("Doug W."): do not double the period.
-      text: `New message from ${name}${name.endsWith('.') ? '' : '.'}`,
+      // A group is named, not sent "from": "New message in Weekend Crew."
+      text: list[0].group
+        ? `New message in ${name}${period}`
+        : `New message from ${name}${period}`,
     };
   }
   return {

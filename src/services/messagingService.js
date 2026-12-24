@@ -1,15 +1,19 @@
 import {
-  HELP_THREAD_TITLE,
   filterDirectory,
+  groupUnreadCount,
   lastMessageByConversation,
   normalizeCarrierProfile,
   normalizeCarrierProfiles,
   normalizeConversation,
   normalizeConversations,
+  normalizeGroupParticipants,
+  normalizeGroupTitle,
   normalizeMessage,
   normalizeMessages,
   sortThreads,
+  threadTitle,
   unreadCount,
+  validateGroupSelection,
   validateMessageBody,
   validateReportReason,
   visibleMessages,
@@ -36,6 +40,16 @@ import { loadSetupProfile, saveSetupProfile } from '../utils/setupProfile.js';
  * here. The profile also mirrors into the setup profile
  * (routewise_setup name / officeZip / directoryVisible), the same
  * account home the rest of setup uses.
+ *
+ * Group texting (Dana ordered it Dec 23, 2026) rides on migration
+ * 20261223020000_add_group_texting.sql: kind 'group' conversations,
+ * membership in conversation_participants, and per-member read
+ * state (last_read_at on my membership row) instead of read_at on
+ * messages. Until that migration is applied every group read here
+ * fails soft (no groups in the inbox, creation refused) and
+ * one-to-one texting and App Help work exactly as before; the
+ * conversation selects below retry without the group `title`
+ * column so a missing column can never take the whole inbox down.
  *
  * Every function is total: on any failure (including a database that
  * has not been migrated yet) reads return empty/null and writes
@@ -264,29 +278,123 @@ async function fetchProfilesById(supabase, ids) {
   return out;
 }
 
+const CONVERSATION_COLUMNS = 'id, kind, participant_one, participant_two, title, created_at, last_message_at';
+const LEGACY_CONVERSATION_COLUMNS = 'id, kind, participant_one, participant_two, created_at, last_message_at';
+const PARTICIPANT_COLUMNS = 'conversation_id, user_id, joined_at, last_read_at, left_at';
+
+/**
+ * My rows in conversation_participants, by conversation id. Empty
+ * on any failure: before the group migration is applied the table
+ * does not exist, and the inbox must work without it.
+ */
+async function fetchMyParticipantRows(supabase, userId) {
+  const byConversation = new Map();
+  try {
+    const { data, error } = await supabase
+      .from('conversation_participants')
+      .select(PARTICIPANT_COLUMNS)
+      .eq('user_id', userId);
+    if (error || !data) return byConversation;
+    for (const p of normalizeGroupParticipants(data)) byConversation.set(p.conversationId, p);
+  } catch {}
+  return byConversation;
+}
+
+/** Every membership row for a set of group conversations. */
+async function fetchParticipantsForConversations(supabase, conversationIds) {
+  const byConversation = new Map();
+  const wanted = [...new Set((conversationIds || []).filter(Boolean))];
+  if (wanted.length === 0) return byConversation;
+  try {
+    const { data, error } = await supabase
+      .from('conversation_participants')
+      .select(PARTICIPANT_COLUMNS)
+      .in('conversation_id', wanted);
+    if (error || !data) return byConversation;
+    for (const p of normalizeGroupParticipants(data)) {
+      if (!byConversation.has(p.conversationId)) byConversation.set(p.conversationId, []);
+      byConversation.get(p.conversationId).push(p);
+    }
+  } catch {}
+  return byConversation;
+}
+
 /**
  * My inbox: my conversations (App Help first after sorting), each
  * with its peer's display name, last message preview, and my unread
- * count. Blocked senders' messages are excluded from previews and
- * unread counts by the same rule the thread view applies.
+ * count. Group threads carry their member names and my own read
+ * marker, and their unread count runs on that marker. Blocked
+ * senders' messages are excluded from previews and unread counts
+ * by the same rule the thread view applies.
  */
 export async function listInbox(user) {
   if (!user?.id) return { available: false, threads: [] };
   try {
     const supabase = await getSupabase();
     if (!supabase) return { available: false, threads: [] };
-    const { data: convRows, error } = await supabase
-      .from('conversations')
-      .select('id, kind, participant_one, participant_two, created_at, last_message_at')
-      .or(`participant_one.eq.${user.id},participant_two.eq.${user.id}`)
-      .order('last_message_at', { ascending: false });
-    if (error) return { available: false, threads: [] };
+
+    // Groups I actively belong to (a group I left is gone for me,
+    // even when I created it: membership, not participant_one, is
+    // what makes a group mine).
+    const myRows = await fetchMyParticipantRows(supabase, user.id);
+    const myGroupIds = [...myRows.values()].filter((p) => !p.leftAt).map((p) => p.conversationId);
+    const orFilter =
+      `participant_one.eq.${user.id},participant_two.eq.${user.id}` +
+      (myGroupIds.length > 0 ? `,id.in.(${myGroupIds.join(',')})` : '');
+    let convRows = null;
+    {
+      const { data, error } = await supabase
+        .from('conversations')
+        .select(CONVERSATION_COLUMNS)
+        .or(orFilter)
+        .order('last_message_at', { ascending: false });
+      if (!error) {
+        convRows = data;
+      } else {
+        // Pre-group-migration database: the title column is not
+        // there yet. Retry without it so messaging as a whole
+        // keeps working until the migration is applied.
+        const retry = await supabase
+          .from('conversations')
+          .select(LEGACY_CONVERSATION_COLUMNS)
+          .or(orFilter)
+          .order('last_message_at', { ascending: false });
+        if (retry.error) return { available: false, threads: [] };
+        convRows = retry.data;
+      }
+    }
+
+    const groupIds = (convRows || []).filter((r) => r.kind === 'group').map((r) => r.id);
+    const membersByConversation = await fetchParticipantsForConversations(supabase, groupIds);
 
     const blockedIds = await listMyBlockedIds(user);
     const peerIds = (convRows || []).map((r) =>
       r.participant_one === user.id ? r.participant_two : r.participant_one);
-    const profilesById = await fetchProfilesById(supabase, peerIds);
-    const conversations = normalizeConversations(convRows, user.id, profilesById);
+    const memberIds = [];
+    for (const rows of membersByConversation.values()) {
+      for (const p of rows) if (!p.leftAt) memberIds.push(p.userId);
+    }
+    const profilesById = await fetchProfilesById(supabase, [...peerIds, ...memberIds]);
+
+    let conversations = normalizeConversations(convRows, user.id, profilesById);
+    conversations = conversations.filter((c) => {
+      if (c.kind !== 'group') return true;
+      // A group is mine only through an active membership row.
+      const mine = myRows.get(c.id);
+      return !!mine && !mine.leftAt;
+    });
+    for (const c of conversations) {
+      if (c.kind !== 'group') continue;
+      const members = (membersByConversation.get(c.id) || []).filter((p) => !p.leftAt);
+      c.members = members.map((p) => ({
+        userId: p.userId,
+        displayName: profilesById.get(p.userId)?.displayName || '',
+      }));
+      c.memberNames = c.members
+        .filter((m) => m.userId !== user.id && m.displayName)
+        .map((m) => m.displayName);
+      c.myLastReadAt = myRows.get(c.id)?.lastReadAt || null;
+    }
 
     let messages = [];
     if (conversations.length > 0) {
@@ -301,9 +409,11 @@ export async function listInbox(user) {
     const lastBy = lastMessageByConversation(messages);
     const threads = sortThreads(conversations).map((c) => ({
       ...c,
-      title: c.kind === 'help' ? HELP_THREAD_TITLE : c.peerName,
+      title: threadTitle(c),
       lastMessage: lastBy.get(c.id) || null,
-      unread: unreadCount(messages, c.id, user.id),
+      unread: c.kind === 'group'
+        ? groupUnreadCount(messages, c.id, user.id, c.myLastReadAt)
+        : unreadCount(messages, c.id, user.id),
     }));
     return { available: true, threads };
   } catch {
@@ -377,6 +487,118 @@ export async function getOrCreateDirectConversation(user, peerId) {
     return normalizeConversation(data, user.id);
   } catch {
     return null;
+  }
+}
+
+/**
+ * Start a group thread with two or more carriers from my station
+ * directory. The roster lands in conversation_participants in one
+ * insert right after the conversation; the database policy only
+ * lets the creator add carriers who are in their directory (opted
+ * in, same station, named, not blocked either way), so a roster
+ * the directory would not show cannot be forced in from here
+ * either. My own membership row starts read-up-to-now; everyone
+ * else's starts empty, so the first messages count as unread for
+ * them. Returns the conversation, or null on any failure (before
+ * the group migration is applied the kind check refuses the
+ * insert, and this returns null like every other failure here).
+ */
+export async function createGroupConversation(user, memberIds, title) {
+  const check = validateGroupSelection(memberIds, user?.id);
+  if (!user?.id || !check.ok) return null;
+  const groupName = normalizeGroupTitle(title);
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return null;
+    const { data, error } = await supabase
+      .from('conversations')
+      .insert({
+        kind: 'group',
+        participant_one: user.id,
+        participant_two: null,
+        created_by: user.id,
+        title: groupName || null,
+      })
+      .select(CONVERSATION_COLUMNS)
+      .single();
+    if (error || !data) {
+      // Lost the title column race (migration not applied yet):
+      // retry without it. The kind check will still refuse on a
+      // pre-group database, which is the honest failure.
+      const retry = await supabase
+        .from('conversations')
+        .insert({
+          kind: 'group',
+          participant_one: user.id,
+          participant_two: null,
+          created_by: user.id,
+        })
+        .select(LEGACY_CONVERSATION_COLUMNS)
+        .single();
+      if (retry.error || !retry.data) return null;
+      return finishGroupCreate(supabase, user, retry.data, check.memberIds);
+    }
+    return finishGroupCreate(supabase, user, data, check.memberIds);
+  } catch {
+    return null;
+  }
+}
+
+async function finishGroupCreate(supabase, user, convRow, memberIds) {
+  const now = new Date().toISOString();
+  const rows = [user.id, ...memberIds].map((uid) => ({
+    conversation_id: convRow.id,
+    user_id: uid,
+    last_read_at: uid === user.id ? now : null,
+  }));
+  const { error } = await supabase.from('conversation_participants').insert(rows);
+  if (error) return null;
+  return normalizeConversation(convRow, user.id);
+}
+
+/**
+ * Mark a group thread read for me: move MY membership row's
+ * last_read_at to now. Group messages themselves are never
+ * touched (their read_at belongs to no one reader).
+ */
+export async function markGroupConversationRead(user, conversationId) {
+  if (!user?.id || !conversationId) return false;
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return false;
+    const { error } = await supabase
+      .from('conversation_participants')
+      .update({ last_read_at: new Date().toISOString() })
+      .eq('conversation_id', conversationId)
+      .eq('user_id', user.id)
+      .is('left_at', null);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Leave a group: set left_at on my membership row. The thread
+ * leaves my inbox, its messages stop being readable by me, and
+ * v1 has no way back in (nobody can add members after creation,
+ * not even the creator). Other members are not notified by the
+ * app; the member list simply loses my name.
+ */
+export async function leaveGroupConversation(user, conversationId) {
+  if (!user?.id || !conversationId) return false;
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return false;
+    const { error } = await supabase
+      .from('conversation_participants')
+      .update({ left_at: new Date().toISOString() })
+      .eq('conversation_id', conversationId)
+      .eq('user_id', user.id)
+      .is('left_at', null);
+    return !error;
+  } catch {
+    return false;
   }
 }
 
@@ -510,8 +732,9 @@ export async function reportMessage(user, message, reason) {
  * There is deliberately no conversation filter on the channel:
  * realtime passes through the same RLS as a select, so a carrier
  * only ever receives inserts for conversations they are a party to
- * (their direct threads and their own App Help thread, where
- * RouteWise Support's replies arrive as the other party). The
+ * (their direct threads, their group threads, and their own App
+ * Help thread, where RouteWise Support's replies arrive as the
+ * other party). The
  * caller still re-checks every event against a fresh inbox read
  * before announcing anything, so a stray event can never surface a
  * message the inbox would not show. Returns an unsubscribe
