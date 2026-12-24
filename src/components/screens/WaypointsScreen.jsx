@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Search, Plus, Download, Trash2, MapPin, Check, Clock, TrendingUp, TrendingDown, Calendar, Copy, AlertCircle, Flag } from 'lucide-react';
+import { Search, Plus, Download, Trash2, MapPin, Check, Clock, TrendingUp, TrendingDown, Calendar, Copy, AlertCircle, Flag, ChevronDown, ChevronRight } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import useRouteStore from '../../stores/routeStore';
@@ -26,6 +26,7 @@ import { loadSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { paidHourCrossings, describePaidCrossings, typicalPmOfficeMinutes } from '../../utils/paidCrossings';
 import { forgotTag, segmentHasPlannedEstimate } from '../../utils/forgotLearning';
 import { isSidewaysDay, isSidewaysActive, withSideways, isSidewaysAnchor, isOutOfOrderMark } from '../../utils/sideways';
+import { hasSidewaysExplainerGotIt, markSidewaysExplainerGotIt, hasCompletedSidewaysDay, sidewaysExplainerStartsCollapsed } from '../../utils/sidewaysExplainer';
 import { upsertTodayVolumes } from '../../services/todayVolumesService';
 import { getTodayRouteHistory } from '../../services/routeHistoryService';
 import { fetchPaceBaselineForDate } from '../../services/waypointHistoryService';
@@ -167,6 +168,47 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
     setSidewaysOfferShown(false);
     if (!sidewaysOfferKey) return;
     try { localStorage.setItem(sidewaysOfferKey, '1'); } catch {}
+  };
+
+  // Sideways explainer collapse (Dana, Dec 24, 2026): the full
+  // explainer text sits behind a tappable header bar because a carrier
+  // who has read and understood it does not need it taking up the
+  // Street screen every day. It starts expanded until the carrier
+  // taps the Got it button at the bottom of the explainer or
+  // completes a first sideways day, whichever comes first; from then
+  // on it starts collapsed, and one tap on the bar reopens it any
+  // time. The decision logic lives in utils/sidewaysExplainer.js: the
+  // Got it fact is a per-carrier localStorage key, and the
+  // completed-day signal is read from this route's history. A manual
+  // tap on the bar only changes this view; it is not remembered, so
+  // the starting state above is what greets the carrier next time.
+  const authUser = useAuthStore((state) => state.user);
+  const [explainerGotIt, setExplainerGotIt] = useState(false);
+  const [explainerOpenOverride, setExplainerOpenOverride] = useState(null);
+  useEffect(() => {
+    setExplainerGotIt(
+      hasSidewaysExplainerGotIt(
+        typeof window !== 'undefined' ? window.localStorage : null,
+        authUser?.id
+      )
+    );
+  }, [authUser?.id]);
+  const completedSidewaysDay = useMemo(
+    () => hasCompletedSidewaysDay(history),
+    [history]
+  );
+  const explainerStartsCollapsed = sidewaysExplainerStartsCollapsed({
+    gotIt: explainerGotIt,
+    completedSidewaysDay,
+  });
+  const explainerExpanded = explainerOpenOverride ?? !explainerStartsCollapsed;
+  const handleExplainerGotIt = () => {
+    markSidewaysExplainerGotIt(
+      typeof window !== 'undefined' ? window.localStorage : null,
+      authUser?.id
+    );
+    setExplainerGotIt(true);
+    setExplainerOpenOverride(false);
   };
 
   // One tap on, one tap off. Turning it on mid-day works the same as
@@ -1174,30 +1216,54 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
       {/* Sideways mode control (Dana, Dec 23, 2026): the toggle lives
           on this screen because this is where the carrier is when a
           day goes sideways mid-route. The explainer sits right at the
-          control, not buried in help. */}
+          control, not buried in help. Since Dec 24, 2026 the explainer
+          text collapses behind its header bar once the carrier has
+          read it or lived a sideways day (utils/sidewaysExplainer.js);
+          the toggle itself always stays visible. */}
       {viewMode === 'today' && currentRouteId && (
         <Card className={sidewaysOn ? 'mb-4 border-2 border-amber-400 bg-amber-50' : 'mb-4 border-2 border-gray-300'}>
-          <p className="text-base font-bold text-gray-900">
-            Day went sideways
-          </p>
-          <p className="text-sm text-gray-700 mt-1">
-            Some days are not normal days. Half your DPS shows up, or you have to go back to
-            the office to pick up packages, or something just happens and you have to run your
-            route out of order. Marking those stops would screw up your waypoint averages, so
-            flip this on instead.
-          </p>
-          <p className="text-sm text-gray-700 mt-2">
-            While it is on, every waypoint is dimmed out. There is nothing to mark on this
-            screen. Your street time still counts. Start Route (721) starts your street clock
-            like always, and when you get back to the office, <strong>starting your PM office
-            time (744) or hitting End Tour, both on the Office screen, stops your street clock
-            and records your street time for the day</strong>. Log breaks and lunch the way
-            you always do.
-          </p>
-          <p className="text-sm text-gray-700 mt-2">
-            The day counts like any other day, it just does not teach the app any stop times.
-            If the day straightens back out, turn it off and mark your stops like normal.
-          </p>
+          <button
+            type="button"
+            onClick={() => setExplainerOpenOverride(!explainerExpanded)}
+            aria-expanded={explainerExpanded}
+            className="w-full flex items-center justify-between gap-2 text-left"
+          >
+            <span className="text-base font-bold text-gray-900">
+              Day went sideways? What this does
+            </span>
+            {explainerExpanded
+              ? <ChevronDown className="w-5 h-5 text-gray-500 shrink-0" />
+              : <ChevronRight className="w-5 h-5 text-gray-500 shrink-0" />}
+          </button>
+          {explainerExpanded && (
+            <>
+              <p className="text-sm text-gray-700 mt-1">
+                Some days are not normal days. Half your DPS shows up, or you have to go back to
+                the office to pick up packages, or something just happens and you have to run your
+                route out of order. Marking those stops would screw up your waypoint averages, so
+                flip this on instead.
+              </p>
+              <p className="text-sm text-gray-700 mt-2">
+                While it is on, every waypoint is dimmed out. There is nothing to mark on this
+                screen. Your street time still counts. Start Route (721) starts your street clock
+                like always, and when you get back to the office, <strong>starting your PM office
+                time (744) or hitting End Tour, both on the Office screen, stops your street clock
+                and records your street time for the day</strong>. Log breaks and lunch the way
+                you always do.
+              </p>
+              <p className="text-sm text-gray-700 mt-2">
+                The day counts like any other day, it just does not teach the app any stop times.
+                If the day straightens back out, turn it off and mark your stops like normal.
+              </p>
+              <button
+                type="button"
+                onClick={handleExplainerGotIt}
+                className="w-full mt-3 py-3 rounded-xl border-2 border-gray-300 bg-white text-gray-800 text-base font-bold text-center active:bg-gray-100"
+              >
+                Got it
+              </button>
+            </>
+          )}
           <button
             onClick={() => handleSidewaysToggle(!sidewaysOn)}
             className={sidewaysOn

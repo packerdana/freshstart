@@ -49,7 +49,7 @@ assert.ok(street.includes('>Street</h2>'), 'stop list heading reads Street');
 // The sideways explainer's one approved screen reference moved with
 // the rename, every other word untouched.
 assert.ok(
-  street.includes('starting your PM office\n            time (744) or hitting End Tour, both on the Office screen, stops your street clock'),
+  street.includes('starting your PM office\n                time (744) or hitting End Tour, both on the Office screen, stops your street clock'),
   'sideways explainer names the Office screen'
 );
 assert.ok(!street.includes('both on the Today screen'), 'explainer no longer names the Today screen');

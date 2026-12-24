@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.19',
+    date: 'December 24, 2026',
+    bullets: [
+      'The sideways explainer on the Street screen folds up now. It sits behind a bar that says "Day went sideways? What this does", and the full explanation is inside, word for word, nothing cut.',
+      'It stays open until you tap Got it at the bottom of it, or until you finish your first sideways day. After that it starts folded, so it stops taking up your screen.',
+      'Tap the bar any time and it opens right back up. Nothing about sideways mode itself changed, just how much room the explanation takes.',
+    ],
+  },
+  {
     id: '2026.12.18',
     date: 'December 24, 2026',
     bullets: [
