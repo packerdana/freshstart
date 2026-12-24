@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { ArrowLeft, LifeBuoy, MessageCircle, Send, ShieldAlert, Ban, Flag, Users } from 'lucide-react';
+import { ArrowLeft, LifeBuoy, MessageCircle, Send, ShieldAlert, Ban, Flag, Trash2, Users } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import useAuthStore from '../../stores/authStore';
 import {
   blockCarrier,
+  clearHelpThread,
   getMyCarrierProfile,
   getOrCreateDirectConversation,
   getOrCreateHelpConversation,
@@ -114,6 +115,22 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
     }
   };
 
+  const handleClearThread = async () => {
+    const ok = window.confirm(
+      'Clear this App Help thread? Every message in it, yours and ' +
+      'RouteWise Support\u2019s, will be deleted. This cannot be undone.'
+    );
+    if (!ok) return;
+    const done = await clearHelpThread(user, conversation.id);
+    if (done) {
+      setMessages([]);
+      setNotice('Thread cleared. Ask a new question any time.');
+      onChanged?.();
+    } else {
+      setNotice('Clearing did not work. Try again in a moment.');
+    }
+  };
+
   const handleReport = async (message) => {
     const reason = window.prompt('Report this message? You can say why in a few words, or leave it blank.', '');
     if (reason === null) return;
@@ -138,6 +155,14 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
             className="ml-auto flex items-center gap-1 text-xs font-semibold text-red-700 p-2"
           >
             <Ban className="w-4 h-4" /> Block
+          </button>
+        )}
+        {isHelp && (
+          <button
+            onClick={handleClearThread}
+            className="ml-auto flex items-center gap-1 text-xs font-semibold text-red-700 p-2"
+          >
+            <Trash2 className="w-4 h-4" /> Clear thread
           </button>
         )}
       </div>

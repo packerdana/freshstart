@@ -47,6 +47,12 @@
 // figure already excludes the unpaid lunch (lunch is never part of
 // those three totals) and includes paid breaks, which is how the
 // app itself totals a day. No new time source is invented here.
+// One correction (Dana, Dec 23, 2026): on a day the carrier got
+// assistance, the recorded street total includes the helper's
+// minutes (it is the route's whole street day, the figure Day
+// History shows), so the logged assistance minutes come back off
+// the street figure before pay is figured. The carrier is never
+// paid for time somebody else worked.
 
 import { getWorkweekStart } from './uspsConstants.js';
 
@@ -263,16 +269,31 @@ export function estimateWeekPay(dayHoursList, rate) {
   return roundCents(gross);
 }
 
+// Street minutes that count as the carrier's own paid time: the
+// recorded street total minus any assistance received that day.
+// Plain logged minutes, 1:1, floored at 0 so a bad row can never
+// go negative. The 1.15x factor in utils/assistance.js is a
+// route-demand modeling adjustment and must never leak into pay.
+// No assistance (or none logged) returns the street figure
+// untouched.
+export function paidStreetMinutes(street, assistance) {
+  const s = Number(street) || 0;
+  const a = Number(assistance) || 0;
+  return a > 0 ? Math.max(0, s - a) : s;
+}
+
 // Paid minutes for one recorded day, from the app's own history
 // shape (route_history row as routeHistoryService maps it):
 // 722 AM office + 744 PM office + street, with the normalized
 // street figure preferred exactly the way the service's own week
-// total prefers it.
+// total prefers it, and the day's assistance minutes taken back
+// off the street figure (see paidStreetMinutes).
 export function dayPaidMinutes(entry) {
   if (!entry) return 0;
   const office = (Number(entry.officeTime) || 0) + (Number(entry.pmOfficeTime) || 0);
   const street = Number(entry.streetTimeNormalized) || Number(entry.streetTime) || 0;
-  return office + street;
+  const assistance = entry.assistanceMinutes ?? entry.assistance_minutes;
+  return office + paidStreetMinutes(street, assistance);
 }
 
 // Today's estimated pay for a setup profile, or null when pay is

@@ -64,10 +64,13 @@ export default function TodayScreen() {
   // Footage field whose drum wheel is open ('flats', 'letters',
   // 'curtailedFlats', 'curtailedLetters'), or null.
   const [wheelField, setWheelField] = useState(null);
-  // Footage field whose bucket counter is open (same four fields),
-  // or null. Bucket counting sits alongside the drum wheel: the
-  // carrier counts buckets, the panel converts to footage, and the
-  // commit rides the same handleInputChange a typed value uses.
+  // Flats footage field whose bucket counter is open ('flats' or
+  // 'curtailedFlats'), or null. Bucket counting sits alongside the
+  // drum wheel: the carrier counts buckets, the panel converts to
+  // footage, and the commit rides the same handleInputChange a
+  // typed value uses. Flats fields only: letters come in trays,
+  // not buckets, so the letters fields keep Roll and typing alone
+  // (Dana's catch, Dec 23, 2026).
   const [bucketField, setBucketField] = useState(null);
   // Office-time basis (board decision, Dec 23, 2026): 'standard'
   // (18-and-8 formula) or 'ownAverage' (the carrier's own pace).
@@ -1386,6 +1389,7 @@ export default function TodayScreen() {
         penaltyOvertime: 0,
         workOffRouteTime: todayOffRoute.minutes,
         auxiliaryAssistance: historyData.auxiliaryAssistance || false,
+        assistanceMinutes: historyData.assistanceMinutes || 0,
         mailNotDelivered: historyData.mailNotDelivered || false,
         notes: historyData.notes || null,
         weekTotal: 0,
@@ -1563,9 +1567,6 @@ export default function TodayScreen() {
     const delta = (todayInputs.letters || 0) - baselineAverages.letters;
     if (Math.abs(delta) >= 0.5) drivers.push(`Letters ${delta > 0 ? '+' : ''}${delta.toFixed(1)} ft vs your avg (${baselineAverages.letters.toFixed(1)}).`);
   }
-
-  if (todayInputs.dailyLog?.lateMail) drivers.unshift('Late mail / delayed distribution.');
-  if (todayInputs.dailyLog?.lateParcels) drivers.unshift('Late parcels / delayed Amazon.');
 
   const modelConfidence = prediction?.returnTimeEstimate?.confidence || prediction?.prediction?.confidence;
 
@@ -2073,14 +2074,6 @@ export default function TodayScreen() {
               >
                 Roll
               </button>
-              <button
-                type="button"
-                className="btn-secondary flex-1"
-                aria-label="Count buckets for a letters footage value"
-                onClick={() => setBucketField('letters')}
-              >
-                Buckets
-              </button>
             </div>
           </div>
           <div>
@@ -2128,14 +2121,6 @@ export default function TodayScreen() {
                 onClick={() => setWheelField('curtailedLetters')}
               >
                 Roll
-              </button>
-              <button
-                type="button"
-                className="btn-secondary flex-1"
-                aria-label="Count buckets for a curtailed letters footage value"
-                onClick={() => setBucketField('curtailedLetters')}
-              >
-                Buckets
               </button>
             </div>
           </div>
@@ -2668,122 +2653,6 @@ export default function TodayScreen() {
         )}
       </Card>
 
-      <Card>
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-bold text-gray-900">Daily Log (Quick)</h3>
-        </div>
-
-        <div className="space-y-4">
-          <label className="flex items-center gap-3 text-sm text-gray-700 cursor-pointer">
-            <input
-              type="checkbox"
-              className="w-5 h-5 shrink-0 text-blue-600"
-              checked={todayInputs.dailyLog?.lateMail || false}
-              onChange={(e) => updateTodayInputs({
-                dailyLog: {
-                  ...(todayInputs.dailyLog || {}),
-                  lateMail: e.target.checked,
-                }
-              })}
-            />
-            Late mail
-          </label>
-
-          <label className="flex items-center gap-3 text-sm text-gray-700 cursor-pointer">
-            <input
-              type="checkbox"
-              className="w-5 h-5 shrink-0 text-blue-600"
-              checked={todayInputs.dailyLog?.lateParcels || false}
-              onChange={(e) => updateTodayInputs({
-                dailyLog: {
-                  ...(todayInputs.dailyLog || {}),
-                  lateParcels: e.target.checked,
-                }
-              })}
-            />
-            Late parcels / late Amazon
-          </label>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Casing interruptions (min)"
-              type="number"
-              value={todayInputs.dailyLog?.casingInterruptionsMinutes || ''}
-              onChange={(e) => updateTodayInputs({
-                dailyLog: {
-                  ...(todayInputs.dailyLog || {}),
-                  casingInterruptionsMinutes: parseInt(e.target.value, 10) || 0,
-                }
-              })}
-              placeholder="0"
-              className="mb-0"
-            />
-            <Input
-              label="Waiting on parcels (min)"
-              type="number"
-              value={todayInputs.dailyLog?.waitingOnParcelsMinutes || ''}
-              onChange={(e) => updateTodayInputs({
-                dailyLog: {
-                  ...(todayInputs.dailyLog || {}),
-                  waitingOnParcelsMinutes: parseInt(e.target.value, 10) || 0,
-                }
-              })}
-              placeholder="0"
-              className="mb-0"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Accountables (min)"
-              type="number"
-              value={todayInputs.dailyLog?.accountablesMinutes || ''}
-              onChange={(e) => updateTodayInputs({
-                dailyLog: {
-                  ...(todayInputs.dailyLog || {}),
-                  accountablesMinutes: parseInt(e.target.value, 10) || 0,
-                }
-              })}
-              placeholder="0"
-              className="mb-0"
-            />
-            <Input
-              label="Other delays (min)"
-              type="number"
-              value={todayInputs.dailyLog?.otherDelayMinutes || ''}
-              onChange={(e) => updateTodayInputs({
-                dailyLog: {
-                  ...(todayInputs.dailyLog || {}),
-                  otherDelayMinutes: parseInt(e.target.value, 10) || 0,
-                }
-              })}
-              placeholder="0"
-              className="mb-0"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Notes (optional)</label>
-            <textarea
-              value={todayInputs.dailyLog?.notes || ''}
-              onChange={(e) => updateTodayInputs({
-                dailyLog: {
-                  ...(todayInputs.dailyLog || {}),
-                  notes: e.target.value,
-                }
-              })}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
-              rows="3"
-              placeholder="Anything unusual today?"
-            />
-          </div>
-
-          <p className="text-xs text-gray-500">
-            This is for your records and to help RouteWise learn why today ran long/short.
-          </p>
-        </div>
-      </Card>
-
       {showPmOfficePrompt && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
           <div className="bg-white rounded-lg max-w-lg w-full overflow-hidden">
@@ -2908,9 +2777,7 @@ export default function TodayScreen() {
           label={
             {
               flats: 'Flats (Ft)',
-              letters: 'Letters (Ft)',
               curtailedFlats: 'Curtailed Flats (Ft)',
-              curtailedLetters: 'Curtailed Letters (Ft)',
             }[bucketField]
           }
           currentValue={Number(todayInputs[bucketField] || 0)}

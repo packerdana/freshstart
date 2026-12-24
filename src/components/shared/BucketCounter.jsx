@@ -7,13 +7,15 @@ import {
 } from '../../utils/bucketCount.js';
 import { formatFeet } from '../../utils/volumeWheel.js';
 
-// Bucket counting for the Today footage fields (board meeting
-// decision 5, Dana, Dec 23, 2026). Tap a footage field's Buckets
-// button and this opens: count full, three-quarter, half, and
-// quarter buckets with big steppers, the footage total shows live,
-// and Done commits through the exact same handler a typed value
-// uses, so autosave behavior is identical and the stored number is
-// the same footage typing would have produced.
+// Bucket counting for the Today flats footage fields (board
+// meeting decision 5, Dana, Dec 23, 2026). Tap a flats field's
+// Buckets button and this opens: count full, three-quarter, half,
+// and quarter buckets with big steppers, the footage total shows
+// live, and Done commits through the exact same handler a typed
+// value uses, so autosave behavior is identical and the stored
+// number is the same footage typing would have produced. Flats
+// fields only: letters come in trays, not buckets, so the letters
+// fields never open this panel (Dana's catch, Dec 23, 2026).
 //
 // The panel opens seeded from the field's current value, split into
 // full buckets plus one partial. Opening and closing without

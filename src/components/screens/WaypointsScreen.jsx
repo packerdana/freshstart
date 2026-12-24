@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Search, Plus, Download, Trash2, MapPin, Check, Clock, TrendingUp, TrendingDown, Calendar, Copy, AlertCircle, Wrench, Flag } from 'lucide-react';
+import { Search, Plus, Download, Trash2, MapPin, Check, Clock, TrendingUp, TrendingDown, Calendar, Copy, AlertCircle, Flag } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import useRouteStore from '../../stores/routeStore';
@@ -14,7 +14,6 @@ function hhmmFromDate(date) {
 }
 import AddWaypointModal from '../shared/AddWaypointModal';
 import DatePicker from '../shared/DatePicker';
-import WaypointDebugModal from '../shared/WaypointDebugModal';
 import EndOfTourPredictionCard from '../shared/EndOfTourPredictionCard';
 import { exportWaypointsToJSON, markWaypointCompleted, markWaypointPending, getWaypointsForRoute } from '../../services/waypointsService';
 import { syncTemplateAfterDailyAdd, syncTemplateAfterDailyEdit, syncTemplateAfterDailyDelete } from '../../services/waypointTemplateService';
@@ -56,7 +55,6 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   const [historicalWaypoints, setHistoricalWaypoints] = useState([]);
   const [historicalLoading, setHistoricalLoading] = useState(false);
   const [dataVerification, setDataVerification] = useState(null);
-  const [isDebugModalOpen, setIsDebugModalOpen] = useState(false);
   const [waypointPredictions, setWaypointPredictions] = useState([]);
   const [waypointInfo, setWaypointInfo] = useState(null);
   const [anchorNote, setAnchorNote] = useState(null);
@@ -1060,16 +1058,6 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
               : `${format(new Date(selectedDate), 'MMM d, yyyy')}: ${displayWaypoints.length} stops`}
           </p>
         </div>
-        {viewMode === 'today' && currentRouteId && (
-          <button
-            onClick={() => setIsDebugModalOpen(true)}
-            className="flex items-center gap-1 px-3 py-1.5 text-sm text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
-            title="Check & Fix Waypoint Data"
-          >
-            <Wrench className="w-4 h-4" />
-            <span>Fix</span>
-          </button>
-        )}
       </div>
 
       {viewMode === 'today' && currentRouteId && !waypointsLoading && !introDismissed && isAnchorsOnly(waypoints) && (
@@ -1816,15 +1804,6 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
             return 2;
           }
         })()}
-      />
-
-      <WaypointDebugModal
-        isOpen={isDebugModalOpen}
-        onClose={() => {
-          setIsDebugModalOpen(false);
-          loadWaypoints();
-        }}
-        routeId={currentRouteId}
       />
 
       {showForgotModal && forgotWaypoint && (

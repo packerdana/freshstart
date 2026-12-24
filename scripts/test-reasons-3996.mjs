@@ -9,6 +9,11 @@ import { buildReasons3996, historyNormal } from '../src/utils/reasons3996.js';
  * first version never read: curtailed letters/flats, cased boxholder
  * and its size, day flags by name, assistance minutes, and the day's
  * weather context. These tests lock the wording contract.
+ *
+ * Dec 23, 2026: the Daily Log (Quick) card was removed from Today
+ * (no tester ever used it), and the helper no longer reads
+ * todayInputs.dailyLog. A populated dailyLog must be ignored, not
+ * crash and not produce reasons; that is pinned below.
  */
 
 // --- historyNormal ---------------------------------------------------
@@ -28,10 +33,6 @@ const full = buildReasons3996({
     curtailedLetters: 1.5, curtailedFlats: 0.5,
     hasBoxholder: true, casedBoxholder: true, casedBoxholderType: 'flats',
     safetyTalk: 12, dayFlags: ['f1'],
-    dailyLog: {
-      lateMail: true, waitingOnParcelsMinutes: 20,
-      accountablesMinutes: 10, casingInterruptionsMinutes: 5, notes: '',
-    },
   },
   prediction: { overtime: 30 },
   history,
@@ -60,7 +61,6 @@ const quiet = buildReasons3996({
     curtailedFlats: 2,
     hasBoxholder: true, casedBoxholder: false,
     dayFlags: ['f1', 'unknown-id'],
-    dailyLog: {},
   },
   prediction: null,
   history: [],
@@ -80,7 +80,7 @@ assert.deepEqual(quiet, [
 
 // --- Cased boxholder, letter size -------------------------------------
 const casedLetters = buildReasons3996({
-  todayInputs: { hasBoxholder: true, casedBoxholder: true, casedBoxholderType: 'letters', dailyLog: {} },
+  todayInputs: { hasBoxholder: true, casedBoxholder: true, casedBoxholderType: 'letters' },
   prediction: null, history: [], baseParcels: null,
 });
 assert.deepEqual(casedLetters, [
@@ -89,7 +89,7 @@ assert.deepEqual(casedLetters, [
 
 // --- Weather: heat and freezing rain ----------------------------------
 const heat = buildReasons3996({
-  todayInputs: { dailyLog: {} },
+  todayInputs: { },
   prediction: null, history: [], baseParcels: null,
   weatherToday: { tempMaxF: 99, snowfallIn: 0, precipIn: 0 },
 });
@@ -98,7 +98,7 @@ assert.deepEqual(heat, [
 ]);
 
 const ice = buildReasons3996({
-  todayInputs: { dailyLog: {} },
+  todayInputs: { },
   prediction: null, history: [], baseParcels: null,
   weatherToday: { tempMaxF: 32, precipIn: 0.4, snowfallIn: 0 },
 });
@@ -108,7 +108,7 @@ assert.deepEqual(ice, [
 
 // --- Assistance minutes and safety talk wording ------------------------
 const assist = buildReasons3996({
-  todayInputs: { dailyLog: {} },
+  todayInputs: { },
   prediction: null, history: [], baseParcels: null,
   assistanceToday: { auxiliaryAssistance: true, assistanceMinutes: 45 },
 });
@@ -117,17 +117,36 @@ assert.deepEqual(assist, [
 ]);
 
 const talk = buildReasons3996({
-  todayInputs: { safetyTalk: 15, dailyLog: {} },
+  todayInputs: { safetyTalk: 15 },
   prediction: null, history: [], baseParcels: null,
 });
 assert.deepEqual(talk, ['Stand-up talk / safety talk: 15 minutes.']);
 
 // --- Nothing logged: the fallback pair, unchanged ----------------------
 const empty = buildReasons3996({
-  todayInputs: { dailyLog: {} },
+  todayInputs: { },
   prediction: null, history: [], baseParcels: null,
 });
 assert.deepEqual(empty, [
+  'Workload conditions require additional time to complete the route safely and accurately.',
+  'Unanticipated conditions encountered during the workday.',
+]);
+
+// --- Daily Log values are ignored now (card removed Dec 23, 2026) -----
+// A todayInputs still carrying a populated dailyLog (an old saved day,
+// a restored state) must produce no Daily Log reasons and no crash:
+// the helper degrades to the same fallback pair as an empty day.
+const staleLog = buildReasons3996({
+  todayInputs: {
+    dailyLog: {
+      lateMail: true, lateParcels: true, waitingOnParcelsMinutes: 25,
+      accountablesMinutes: 15, casingInterruptionsMinutes: 10,
+      otherDelayMinutes: 30, notes: 'Truck broke down',
+    },
+  },
+  prediction: null, history: [], baseParcels: null,
+});
+assert.deepEqual(staleLog, [
   'Workload conditions require additional time to complete the route safely and accurately.',
   'Unanticipated conditions encountered during the workday.',
 ]);

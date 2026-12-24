@@ -13,6 +13,12 @@
 //    filtering of a thread view, unread counts (own messages and
 //    read messages never count), last-message previews.
 //  - Blocks: apply/unblock set helpers.
+//  - Clear App Help thread: the service function's guard rails
+//    (missing caller / missing thread / no database all refuse).
+//    The help-only, own-thread rule itself lives in the delete
+//    policy of migration 20261223010000_clear_help_thread.sql
+//    plus the service's read-back check, which need a live
+//    database and are not reachable from here.
 
 import assert from 'node:assert/strict';
 
@@ -40,6 +46,7 @@ import {
   validateReportReason,
   visibleMessages,
 } from '../src/utils/messaging.js';
+import { clearHelpThread } from '../src/services/messagingService.js';
 
 const ME = 'user-me';
 const MEI = 'user-mei';
@@ -191,4 +198,15 @@ assert.equal(validateReportReason('  spam  ').reason, 'spam');
 assert.equal(validateReportReason('x'.repeat(1000)).reason.length, 300);
 assert.equal(validateReportReason('').ok, true, 'a report may carry no written reason');
 
-console.log('messaging ok: profiles, directory, threads, messages, blocks, reports');
+/* ---------- Clear App Help thread (service guard rails) ---------- */
+
+assert.equal(await clearHelpThread(null, 'c1'), false, 'no caller, no clear');
+assert.equal(await clearHelpThread({ id: ME }, ''), false, 'no thread id, no clear');
+assert.equal(await clearHelpThread({ id: ME }, null), false, 'no thread id, no clear');
+assert.equal(
+  await clearHelpThread({ id: ME }, 'c1'),
+  false,
+  'no database in this test env, so the clear refuses instead of claiming success'
+);
+
+console.log('messaging ok: profiles, directory, threads, messages, blocks, reports, clear-help guards');

@@ -22,6 +22,11 @@
 //  - Day minutes come from the app's recorded totals (722 + 744 +
 //    street, normalized street preferred), and the week is the
 //    Saturday-to-Friday service week.
+//  - Assistance received is not paid time (Dana, Dec 23, 2026):
+//    the recorded street total on a help day includes the helper's
+//    minutes, so the plain logged assistance minutes come off the
+//    street figure before pay is figured, 1:1, never the 1.15x
+//    route-demand factor from utils/assistance.js.
 
 import assert from 'node:assert/strict';
 
@@ -37,6 +42,7 @@ import {
   splitDayHours,
   estimateDayPay,
   estimateWeekPay,
+  paidStreetMinutes,
   dayPaidMinutes,
   estimateDayForProfile,
   estimateWeekSoFar,
@@ -191,6 +197,32 @@ assert.equal(dayPaidMinutes({ officeTime: 100, pmOfficeTime: 20, streetTime: 400
   'normalized street wins, like the service week total');
 assert.equal(dayPaidMinutes({}), 0);
 assert.equal(dayPaidMinutes(null), 0);
+
+// --- Assistance received is not paid time (Dana, Dec 23, 2026) ---
+// Dana's real Monday, Dec 21, 2026 (route_history row, verified):
+// office 60, PM office 1, street 658, assistance 60. The 658 is
+// the route's whole street day, his own 598 plus the helper's 60,
+// so pay counts 659 minutes, not 719. Plain minutes, 1:1.
+assert.equal(paidStreetMinutes(658, 60), 598, 'help day: street net of assistance');
+assert.equal(paidStreetMinutes(658, 0), 658, 'no assistance: street untouched');
+assert.equal(paidStreetMinutes(658), 658, 'assistance not logged: street untouched');
+assert.equal(paidStreetMinutes(30, 60), 0, 'assistance past the street total floors at 0');
+const danaMonday = { date: '2026-12-21', officeTime: 60, pmOfficeTime: 1, streetTime: 658, assistanceMinutes: 60 };
+assert.equal(dayPaidMinutes(danaMonday), 659, 'Dana Monday: 60 + 1 + (658 - 60)');
+assert.equal(dayPaidMinutes({ ...danaMonday, assistanceMinutes: 0 }), 719,
+  'the same day with assistance 0 still counts the full 719');
+assert.equal(dayPaidMinutes({ officeTime: 60, pmOfficeTime: 1, streetTime: 658, assistance_minutes: 60 }), 659,
+  'assistance_minutes (raw row spelling) is read too');
+// Dec 21, 2026 is inside the December exclusion period, so the
+// split is 8 straight and everything past 8 up to 12 at 1.5x.
+assert.equal(estimateDayForProfile(full, dayPaidMinutes(danaMonday), '2026-12-21').gross, 499.12,
+  'Dana Monday at Step P, December split: 320.08 + 179 minutes at 1.5x');
+assert.equal(estimateDayForProfile(full, 719, '2026-12-21').gross, 559.14,
+  'the un-subtracted 719 minutes would pay for the helper hour too');
+// The week total runs history days through the same rule.
+const mondayWeek = estimateWeekSoFar(full, '2026-12-23', 0, [danaMonday]);
+assert.equal(mondayWeek.weekGross, 499.12, 'week total: Monday counted net of assistance');
+assert.equal(mondayWeek.daysCounted, 1, 'week total: only Monday recorded so far');
 
 // --- Week so far: Saturday Dec 19 to Friday Dec 25, 2026 ---
 // Today is Wednesday Dec 23 (480 minutes). Saturday and Monday are

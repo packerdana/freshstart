@@ -437,6 +437,45 @@ export async function markConversationRead(user, conversationId) {
   }
 }
 
+/**
+ * Clear my App Help thread: delete every message in it, mine and
+ * RouteWise Support's alike (Design recommendation, Dana approved
+ * Dec 23, 2026: a carrier who pastes something personal into their
+ * help thread can remove it without deleting their account). The
+ * conversation row stays, empty and ready for the next question.
+ *
+ * Help threads only, and only my own: the conversation is read
+ * back and checked (kind 'help', participant_one is me) before
+ * anything is deleted, and the database delete policy from
+ * migration 20261223010000_clear_help_thread.sql enforces the
+ * same rule server-side. Direct threads can never be cleared
+ * through here. Returns true only when the delete went through;
+ * until that migration is applied the delete is refused and this
+ * returns false, so the screen can say so instead of pretending.
+ */
+export async function clearHelpThread(user, conversationId) {
+  if (!user?.id || !conversationId) return false;
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return false;
+    const { data: conv, error: convError } = await supabase
+      .from('conversations')
+      .select('id, kind, participant_one')
+      .eq('id', conversationId)
+      .maybeSingle();
+    if (convError || !conv || conv.kind !== 'help' || conv.participant_one !== user.id) {
+      return false;
+    }
+    const { error } = await supabase
+      .from('messages')
+      .delete()
+      .eq('conversation_id', conversationId);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
 /** Report one message. The report is mine alone to read back. */
 export async function reportMessage(user, message, reason) {
   if (!user?.id || !message?.id || !message?.conversationId) return false;

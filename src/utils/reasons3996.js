@@ -9,10 +9,17 @@
 // Fields wired in: volumes vs the route's own history and base parcels,
 // DPS, flats/letters footage, boxholder (cased + size, or door-to-door
 // third bundle), curtailed letters/flats, day flags by name, safety
-// talk, daily log flags and delay minutes, assistance minutes, and the
-// day's weather context (snow/ice, extreme heat). There are no app
-// fields for vehicle trouble, road construction, access problems, hold
-// counts, or restrictions, so those reasons stay the carrier's pencil.
+// talk, assistance minutes, and the day's weather context (snow/ice,
+// extreme heat). There are no app fields for vehicle trouble, road
+// construction, access problems, hold counts, or restrictions, so
+// those reasons stay the carrier's pencil.
+//
+// The Daily Log (Quick) card was removed from Today on Dec 23, 2026
+// (no tester ever used it), so the reasons it used to feed (late mail,
+// late parcels, waiting/accountables/casing-interruption/other delay
+// minutes, free-text notes) are gone from this helper too. Saved
+// daily_log values in history are untouched; this helper simply no
+// longer reads todayInputs.dailyLog.
 
 function clampCount(n) {
   const v = typeof n === 'string' ? parseInt(n, 10) : n;
@@ -124,8 +131,6 @@ export function buildReasons3996({
   const safetyTalkMin = clampCount(todayInputs?.safetyTalk);
   const curtailedLetters = toFeet(todayInputs?.curtailedLetters);
   const curtailedFlats = toFeet(todayInputs?.curtailedFlats);
-
-  const log = todayInputs?.dailyLog || {};
 
   // Parcels against the route's own base: the strongest parcel reason
   // on the list, because the base makes the overage undeniable.
@@ -239,19 +244,6 @@ export function buildReasons3996({
     reasons.push(`Stand-up talk / safety talk: ${safetyTalkMin} minutes.`);
   }
 
-  // Daily log flags and delay minutes.
-  if (log.lateMail) reasons.push('Late mail / delayed distribution this morning.');
-  if (log.lateParcels) reasons.push('Late parcels this morning.');
-
-  const waiting = clampCount(log.waitingOnParcelsMinutes);
-  if (waiting > 0) reasons.push(`Waiting on parcels this morning: ${waiting} minutes.`);
-
-  const acct = clampCount(log.accountablesMinutes);
-  if (acct > 0) reasons.push(`Accountables and clerk delays: ${acct} minutes.`);
-
-  const interruptions = clampCount(log.casingInterruptionsMinutes);
-  if (interruptions > 0) reasons.push(`Casing interruptions: ${interruptions} minutes.`);
-
   // Assistance the carrier logged for today.
   const assistMin = clampCount(assistanceToday?.assistanceMinutes);
   if (assistanceToday?.auxiliaryAssistance && assistMin > 0) {
@@ -277,12 +269,6 @@ export function buildReasons3996({
   if (Number.isFinite(weatherToday?.tempMaxF) && weatherToday.tempMaxF >= 95) {
     reasons.push(`Extreme heat, high about ${Math.round(weatherToday.tempMaxF)} degrees, working under heat safety rules.`);
   }
-
-  const other = clampCount(log.otherDelayMinutes);
-  if (other > 0) reasons.push(`Other delays: ${other} minutes.`);
-
-  const notes = String(log.notes || '').trim();
-  if (notes) reasons.push(`Other: ${notes}`);
 
   // Prediction-based nudge (if we have it)
   if (prediction?.overtime > 0) {

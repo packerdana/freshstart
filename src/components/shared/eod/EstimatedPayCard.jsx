@@ -3,7 +3,7 @@ import Card from '../Card';
 import useAuthStore from '../../../stores/authStore';
 import { loadSetupProfile } from '../../../utils/setupProfile';
 import {
-  isPayConfigured, estimateDayForProfile, estimateWeekSoFar, formatMoney,
+  isPayConfigured, estimateDayForProfile, estimateWeekSoFar, formatMoney, paidStreetMinutes,
 } from '../../../utils/payEstimate';
 
 /** Estimated pay (Dana, Dec 23, 2026). Standalone card: delete this
@@ -19,9 +19,13 @@ export default function EstimatedPayCard({ reportData }) {
 
   // The day's paid minutes are the app's own recorded totals, the
   // same three numbers the report's operation table shows:
-  // 722 AM office + 721 street + 744 PM office.
+  // 722 AM office + 721 street + 744 PM office. The street figure
+  // is net of any assistance received today: the recorded street
+  // total includes the helper's minutes, and pay counts only the
+  // carrier's own time (the same rule dayPaidMinutes applies to
+  // history days, so today and the week total cannot drift apart).
   const todayMinutes = (Number(reportData.officeTime722) || 0)
-    + (Number(reportData.actualStreetTime) || 0)
+    + paidStreetMinutes(reportData.actualStreetTime, reportData.assistanceMinutes)
     + (Number(reportData.officeTime744) || 0);
   const today = estimateDayForProfile(profile, todayMinutes, reportData.date);
   if (!today || today.gross <= 0) return null;
