@@ -31,6 +31,12 @@
  *    days on THIS route only: NS-day work, other routes, leave and
  *    training are not in this log, so payroll can differ. The card
  *    says so.
+ *  - Two-sided split (Dec 25, 2026): the workweek summary also
+ *    carries routePaidMinutes (own route) beside offRouteMinutes
+ *    (helping, recorded 732/736). Both are paid, both are in the
+ *    total, and the two always sum to it; the cards show them as
+ *    separate lines so a carrier can see help given apart from
+ *    their own route, the mirror of assistance received.
  *
  * Nothing here ranks carriers or scores anyone against a standard.
  * It is one route's own days, counted plainly.
@@ -219,6 +225,13 @@ function summarizeWorkweek(usable, start, offRouteMap = {}) {
     daysLogged: days.length,
     days: days.map((d) => ({ key: d.key, paidMinutes: d.paidMinutes, routePaidMinutes: d.routePaidMinutes, offRouteMinutes: d.offRouteMinutes, assistance: d.assistance })),
     regularMinutes: regular, overtimeMinutes: overtime, penaltyMinutes: penalty,
+    // The two-sided split (Dana, Dec 25, 2026): own-route paid time
+    // and helping time (recorded 732/736), shown as two lines under
+    // the total. routePaidMinutes + offRouteMinutes === totalMinutes
+    // by construction: the lunch rule already ran inside each day's
+    // own-route paid minutes, so the whole deduction sits on the
+    // own-route line and the helping line is the recorded time as-is.
+    routePaidMinutes: days.reduce((sum, d) => sum + d.routePaidMinutes, 0),
     offRouteMinutes: days.reduce((sum, d) => sum + d.offRouteMinutes, 0),
     totalMinutes: total,
     minutesPast56: Math.max(0, total - WEEKLY_PENALTY_MINUTES),

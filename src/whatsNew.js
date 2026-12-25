@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.24',
+    date: 'December 25, 2026',
+    bullets: [
+      'Your day now shows help both ways. In the End of Day Review, the help you received and the help you gave sit side by side: a new line reads Helping other routes, with the time, and the route you helped when you entered it at the start of the relay.',
+      'Your week does the same. On the Stats page, This workweek so far and Hours by week now split the paid total into two lines, On your route and Helping other routes. Both parts are paid, and together they add up to the same total as before. The total itself did not change.',
+      'Your History shows it too. Open a day and each helping or collections stretch lists its times and the route you helped. If no route was entered, the stretch reads another route, and the time still counts.',
+      'Time spent on your own route, even run out of order, still counts as your route\u2019s time, the way it always has. Only recorded relay assistance and collections count as helping other routes.',
+    ],
+  },
+  {
     id: '2026.12.23',
     date: 'December 25, 2026',
     bullets: [

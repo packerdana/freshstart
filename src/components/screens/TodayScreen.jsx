@@ -31,7 +31,7 @@ import { getOperationCodeRowsForDate } from '../../services/streetTimeHistorySer
 import { withSplitDay, buildTimeline, totalOfficeMinutes, isSplitDay } from '../../utils/splitDay';
 import { deriveOfficeTimeMinutes } from '../../utils/deriveOfficeTime';
 import { offRouteService } from '../../services/offRouteService';
-import { offRouteByDate } from '../../utils/offRoute';
+import { offRouteByDate, helpingRoutesOf } from '../../utils/offRoute';
 import { DEFAULT_ROUTE_CONFIG } from '../../utils/constants';
 import { getLocalDateString, formatTimeAMPM, parseLocalDate } from '../../utils/time';
 import { supabase } from '../../lib/supabase';
@@ -1620,8 +1620,13 @@ export default function TodayScreen() {
 
       // Recorded 732/736 for today + scoreboard history (read-only).
       // Accuracy takes it out; street_time already excludes it.
-      const offRouteMap = offRouteByDate(await offRouteService.fetchOffRouteRows(currentRouteId));
+      const offRouteRows = await offRouteService.fetchOffRouteRows(currentRouteId);
+      const offRouteMap = offRouteByDate(offRouteRows);
       const todayOffRoute = offRouteMap[historyData.date] || { minutes: 0, intervals: [] };
+      // Routes helped today, as typed at the relay starts (Dec 25,
+      // 2026): the End of Day Review names them on its Helping other
+      // routes line, next to the help this route received.
+      const todayHelpingRoutes = helpingRoutesOf((offRouteRows || []).filter((r) => r?.date === historyData.date));
 
       // Today's timeline for the End of Day Review: every timer
       // block the day actually ran, in order. Read-only display; a
@@ -1663,6 +1668,7 @@ export default function TodayScreen() {
         overtime: historyData.overtime || 0,
         penaltyOvertime: 0,
         workOffRouteTime: todayOffRoute.minutes,
+        helpingRoutes: todayHelpingRoutes,
         auxiliaryAssistance: historyData.auxiliaryAssistance || false,
         assistanceMinutes: historyData.assistanceMinutes || 0,
         mailNotDelivered: historyData.mailNotDelivered || false,
