@@ -5,12 +5,13 @@
  *
  * Definitions, stated the same way in the UI:
  *  - A day's paid time = 722 AM office + 721 street (raw, not the
- *    assistance-normalized street time — this is time actually
- *    worked) + 744 PM office, minus the 30-minute lunch. That is the
- *    same lunch assumption Stats already used, and it makes "over 8"
- *    mean over 8 paid hours, which is what a 3996 is about. A
- *    no-lunch day will read 30 minutes low; the log does not record
- *    no-lunch reliably, so the card says the assumption out loud.
+ *    assistance-normalized street time, this is time actually
+ *    worked) + 744 PM office, minus lunch under the one lunch rule
+ *    the whole app uses (utils/dayMarks.js, unified Dec 25, 2026):
+ *    no lunch comes out of a day at or under six hours, the route's
+ *    own lunch comes out of a longer day, and a day marked No lunch
+ *    taken keeps its full time. That makes "over 8" mean over 8
+ *    paid hours, which is what a 3996 is about.
  *  - Usable days only: not excluded, office and street actually
  *    logged and plausible, no future rows, and today only once it
  *    is a plausible completed day (a day in progress is not a short day).
@@ -35,6 +36,11 @@
  * It is one route's own days, counted plainly.
  */
 
+import { lunchDeduction, isNoLunch } from './dayMarks.js';
+
+// Default lunch length when a caller does not pass the route's own
+// (routes.lunch_duration). Kept exported: paidCrossings still reads
+// it for the live-day clock, which is a different mechanism.
 export const LUNCH_MINUTES = 30;
 export const PAID_DAY_MINUTES = 8 * 60;
 export const PENALTY_DAY_MINUTES = 10 * 60;
@@ -64,8 +70,16 @@ function num(v) {
   return Number(v) || 0;
 }
 
-/** Paid minutes for one logged day, or null when the day is unusable. */
-export function paidMinutesOfDay(day) {
+/**
+ * Paid minutes for one logged day, or null when the day is unusable.
+ * Lunch comes out through the one rule (utils/dayMarks.js): the
+ * floor test uses the day's gross (722 + raw 721 + 744), at or under
+ * six hours nothing comes out, over six hours the route's lunch
+ * comes out once, and the day's No lunch taken mark cancels it. The
+ * day's operation codes are never read here, so a BRK_LUNCH timer
+ * row cannot take lunch out a second time.
+ */
+export function paidMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES) {
   if (!day || day.excludeFromAverages || day.exclude_from_averages) return null;
   const am722 = num(day.officeTime ?? day.office_time);
   // Raw street on purpose: streetTimeNormalized adjusts for
@@ -76,7 +90,8 @@ export function paidMinutesOfDay(day) {
   if (am722 <= 0 || am722 > 240) return null;
   if (street721 < 120 || street721 > 840) return null;
   if (pm744 < 0 || pm744 > 180) return null;
-  const paid = am722 + street721 + pm744 - LUNCH_MINUTES;
+  const gross = am722 + street721 + pm744;
+  const paid = gross - lunchDeduction({ grossMinutes: gross, lunchMinutes, noLunch: isNoLunch(day) });
   if (paid <= 0 || paid > 16 * 60) return null;
   return paid;
 }
@@ -105,12 +120,12 @@ export function bestPerformanceDay(days) {
 }
 
 /** Usable completed days, newest first. */
-export function usableDays(history, today = new Date()) {
+export function usableDays(history, today = new Date(), lunchMinutes = LUNCH_MINUTES) {
   const todayKey = dateKeyOf(today);
   return (history || [])
     .map((day) => {
       const date = parseDateKey(day?.date);
-      const paid = paidMinutesOfDay(day);
+      const paid = paidMinutesOfDay(day, lunchMinutes);
       if (!date || paid == null) return null;
       // Future rows are out. Today counts only if it is already a
       // plausible completed day (the filters above): a day in
@@ -127,8 +142,8 @@ export function usableDays(history, today = new Date()) {
  * Returns rows for weekdays that have at least one usable day,
  * Monday-first (the carrier's week as lived, Sunday last if present).
  */
-export function overEightByWeekday(history, today = new Date(), sample = WEEKDAY_SAMPLE) {
-  const days = usableDays(history, today);
+export function overEightByWeekday(history, today = new Date(), sample = WEEKDAY_SAMPLE, lunchMinutes = LUNCH_MINUTES) {
+  const days = usableDays(history, today, lunchMinutes);
   const assistanceLeftOut = days.filter((d) => d.assistance).length;
   const own = days.filter((d) => !d.assistance);
 
@@ -214,13 +229,13 @@ function summarizeWorkweek(usable, start, offRouteMap = {}) {
 }
 
 /** Sat-Fri service week containing `today`, logged days only. */
-export function workweekHours(history, today = new Date(), offRouteMap = {}) {
-  return summarizeWorkweek(usableDays(history, today), serviceWeekStart(today), offRouteMap);
+export function workweekHours(history, today = new Date(), offRouteMap = {}, lunchMinutes = LUNCH_MINUTES) {
+  return summarizeWorkweek(usableDays(history, today, lunchMinutes), serviceWeekStart(today), offRouteMap);
 }
 
 /** Current Sat-Fri week first, then earlier service weeks. */
-export function recentWorkweeks(history, today = new Date(), count = 10, offRouteMap = {}) {
-  const usable = usableDays(history, today);
+export function recentWorkweeks(history, today = new Date(), count = 10, offRouteMap = {}, lunchMinutes = LUNCH_MINUTES) {
+  const usable = usableDays(history, today, lunchMinutes);
   const current = serviceWeekStart(today);
   return Array.from({ length: Math.max(1, count) }, (_, i) => {
     const start = new Date(current); start.setDate(start.getDate() - i * 7);

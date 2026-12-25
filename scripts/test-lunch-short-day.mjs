@@ -6,6 +6,7 @@ import {
   markExcludesFromAverages, shortDayMarkLabel,
 } from '../src/utils/dayMarks.js';
 import { mergeHistoryDays } from '../src/utils/historySummary.js';
+import { paidMinutesOfDay, workweekHours } from '../src/utils/routeStats.js';
 
 // The rule (Dana, Dec 25, 2026; ELM 432.33): over 6 hours gross, the
 // route's lunch comes out of the day total. At or under 6 hours, a
@@ -127,3 +128,41 @@ const hist = readFileSync(new URL('../src/components/screens/StreetTimeHistorySc
 assert.ok(hist.includes('handleShortDayMark'), 'History day detail edits the marks');
 assert.ok(hist.includes('handleToggleNoLunch'), 'History day detail edits No lunch taken');
 console.log('lunch short-day wiring ok');
+
+// Paid-hours cards (routeStats) follow the same rule (Dec 25, 2026,
+// What's New 2026.12.23): paidMinutesOfDay runs the day's gross
+// through lunchDeduction at the route's lunch, with the mark read off
+// the day's daily_log. Before this, the cards took a flat 30 out of
+// every day, floor or no floor, mark or no mark.
+// Long day: the route's lunch comes out once, and it is the route's
+// lunch, not a hardcoded 30.
+assert.equal(paidMinutesOfDay({ officeTime: 66, streetTime: 480, pmOfficeTime: 14 }, 30), 530);
+assert.equal(paidMinutesOfDay({ officeTime: 66, streetTime: 480, pmOfficeTime: 14 }, 45), 515);
+// No lunch argument: the default 30 still applies (older callers).
+assert.equal(paidMinutesOfDay({ officeTime: 66, streetTime: 480, pmOfficeTime: 14 }), 530);
+// At and under the six-hour floor: nothing comes out, even though
+// the day is a usable paid day (street over the 120-minute floor).
+assert.equal(paidMinutesOfDay({ officeTime: 60, streetTime: 290, pmOfficeTime: 10 }, 30), 360, 'gross exactly 360');
+assert.equal(paidMinutesOfDay({ officeTime: 60, streetTime: 280, pmOfficeTime: 10 }, 30), 350, 'gross under 360');
+// The No lunch taken mark cancels the deduction on a long day,
+// under either daily_log spelling the day record can carry.
+assert.equal(paidMinutesOfDay({ officeTime: 66, streetTime: 480, pmOfficeTime: 14, dailyLog: { noLunch: true } }, 30), 560);
+assert.equal(paidMinutesOfDay({ officeTime: 66, streetTime: 480, pmOfficeTime: 14, daily_log: { noLunch: true } }, 30), 560);
+// A day whose codes carry a BRK_LUNCH row still deducts exactly
+// once: paidMinutesOfDay never reads codes, the deduction is the
+// single lunchDeduction on the gross (530, not 500).
+assert.equal(paidMinutesOfDay({ officeTime: 66, streetTime: 480, pmOfficeTime: 14, codes: { '721': 480, BRK_LUNCH: 30 } }, 30), 530);
+// The unusable-day gates are unchanged.
+assert.equal(paidMinutesOfDay({ officeTime: 66, streetTime: 480, pmOfficeTime: 14, excludeFromAverages: true }, 30), null);
+assert.equal(paidMinutesOfDay({ officeTime: 0, streetTime: 480, pmOfficeTime: 14 }, 30), null);
+// Plumbing: the lunch length reaches the workweek card. Mon Dec 14,
+// 2026 (service week Sat Dec 12 - Fri Dec 18) at gross 350 pays 350
+// under the floor, where the old flat rule paid 320.
+{
+  const w = workweekHours(
+    [{ date: '2026-12-14', officeTime: 60, streetTime: 280, pmOfficeTime: 10 }],
+    new Date(2026, 11, 17, 12), {}, 30);
+  assert.equal(w.totalMinutes, 350);
+  assert.equal(w.days[0].paidMinutes, 350);
+}
+console.log('paid-hours lunch rule ok');
