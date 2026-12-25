@@ -12,6 +12,7 @@ import { useDayDeletion } from '../../hooks/useDayDeletion';
 import { formatMinutesAsTime } from '../../utils/time';
 import { VOLUME_FIELDS, formatVolume, hasRecordedVolumes } from '../../utils/historySummary';
 import { helpAdjustedStreetMinutes } from '../../utils/assistance';
+import { helpingSegmentLabel } from '../../utils/offRoute';
 import { format, parseISO, differenceInDays } from 'date-fns';
 import { DayNotesBlock, NotesTimelineView } from '../shared/DayNotes';
 import { listDayNotes } from '../../services/dayNotesService';
@@ -740,6 +741,15 @@ export default function StreetTimeHistoryScreen() {
                                       <div className="text-xs text-gray-600">
                                         {format(parseISO(code.start_time), 'h:mm a')} → {code.end_time ? format(parseISO(code.end_time), 'h:mm a') : 'Active'}
                                       </div>
+                                      {/* Helping, named (Dana, Dec 25, 2026): a 736/732
+                                          segment says which route it helped when that
+                                          was recorded at the start; a relay with no
+                                          route entered reads "another route." */}
+                                      {helpingSegmentLabel(code) && (
+                                        <div className="text-xs font-semibold text-gray-700 mt-0.5">
+                                          {helpingSegmentLabel(code)}
+                                        </div>
+                                      )}
                                     </div>
                                   </div>
                                 ))}

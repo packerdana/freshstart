@@ -1,5 +1,6 @@
 import { CheckCircle, Package, Clock, Calendar, AlertCircle, FileText, TrendingUp, Target } from 'lucide-react';
 import { formatMinutesAsTime } from '../../utils/time';
+import { helpingSuffix } from '../../utils/offRoute';
 import { calculatePercentToStandard } from '../../utils/percentToStandard';
 import Card from './Card';
 import Button from './Button';
@@ -28,6 +29,7 @@ export default function EndOfDayReport({ reportData, onClose }) {
     overtime,
     penaltyOvertime,
     workOffRouteTime,
+    helpingRoutes,
     auxiliaryAssistance,
     mailNotDelivered,
     notes,
@@ -467,7 +469,7 @@ export default function EndOfDayReport({ reportData, onClose }) {
               </Card>
             )}
 
-            {(auxiliaryAssistance || mailNotDelivered) && (
+            {(auxiliaryAssistance || mailNotDelivered || workOffRouteTime > 0) && (
               <Card className="border-amber-200 bg-amber-50">
                 <div className="flex items-center gap-2 mb-3">
                   <AlertCircle className="w-5 h-5 text-amber-700" />
@@ -478,6 +480,16 @@ export default function EndOfDayReport({ reportData, onClose }) {
                     <div className="flex items-center gap-2 text-sm text-amber-800">
                       <div className="w-2 h-2 bg-amber-600 rounded-full"></div>
                       <span>Received auxiliary assistance</span>
+                    </div>
+                  )}
+                  {/* Help given, beside help received (Dana, Dec 25,
+                      2026): the day's recorded 736/732 time, with the
+                      route named when it was entered at the relay
+                      start. Both directions on the record, both paid. */}
+                  {workOffRouteTime > 0 && (
+                    <div className="flex items-center gap-2 text-sm text-amber-800">
+                      <div className="w-2 h-2 bg-amber-600 rounded-full"></div>
+                      <span>Helping other routes: {formatMinutesAsTime(workOffRouteTime)}{helpingSuffix(helpingRoutes)}</span>
                     </div>
                   )}
                   {mailNotDelivered && (

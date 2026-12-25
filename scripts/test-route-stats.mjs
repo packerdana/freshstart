@@ -129,4 +129,41 @@ const day = (date, paid, extra = {}) => ({
   assert.equal(workweekHours(history, new Date(2026,11,18,12), {'2026-12-18':47}).totalMinutes, 1067);
 }
 
+// Two-sided split (Dana, Dec 25, 2026): own-route paid minutes and
+// helping minutes (recorded 732/736) are separate lines that always
+// sum to the same total the cards already showed. A day can carry
+// BOTH assistance received and help given; neither side eats the
+// other, and the lunch deduction lives entirely on the own-route
+// line (it ran inside paidMinutesOfDay before helping was added).
+{
+  const history = [
+    day('2026-12-12', 540), // Sat: own route only
+    day('2026-12-14', 660, { auxiliaryAssistance: true, assistanceMinutes: 60 }), // Mon: help received AND given
+    day('2026-12-15', 470), // Tue: own route only
+  ];
+  const offRoute = { '2026-12-12': { minutes: 60 }, '2026-12-14': { minutes: 45 } };
+  const w = workweekHours(history, today, offRoute);
+  assert.equal(w.routePaidMinutes, 540 + 660 + 470, 'own-route line is the paid days as already computed');
+  assert.equal(w.offRouteMinutes, 105, 'helping line is the recorded 732/736 only');
+  assert.equal(w.routePaidMinutes + w.offRouteMinutes, w.totalMinutes, 'the two lines sum to the total');
+  assert.equal(w.totalMinutes, 1670 + 105, 'total unchanged from before the split existed');
+  const mon = w.days.find((d) => d.key === '2026-12-14');
+  assert.equal(mon.assistance, true, 'assistance received still reads on the day');
+  assert.equal(mon.routePaidMinutes, 660, 'help given does not come out of the own-route line');
+  assert.equal(mon.offRouteMinutes, 45);
+  assert.equal(mon.paidMinutes, 705, 'both directions count in the day paid total');
+
+  // A week with no helping: the helping line is zero and the
+  // own-route line is the whole total, byte-identical to before.
+  const plain = workweekHours(history, today);
+  assert.equal(plain.offRouteMinutes, 0);
+  assert.equal(plain.routePaidMinutes, plain.totalMinutes);
+
+  // Hours by week carries the same split per week.
+  const weeks = recentWorkweeks(history, today, 2, offRoute);
+  assert.equal(weeks[0].routePaidMinutes + weeks[0].offRouteMinutes, weeks[0].totalMinutes);
+  assert.equal(weeks[0].routePaidMinutes, 1670);
+  assert.equal(weeks[1].routePaidMinutes, weeks[1].totalMinutes, 'an earlier week with no helping is all own-route');
+}
+
 console.log('route-stats tests passed');

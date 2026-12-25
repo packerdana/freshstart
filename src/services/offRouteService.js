@@ -310,7 +310,7 @@ export const offRouteService = {
     if (!routeId) return [];
     try {
       let q = supabase.from('operation_codes')
-        .select('date, code, start_time, end_time, duration_minutes')
+        .select('date, code, start_time, end_time, duration_minutes, metadata')
         .eq('route_id', routeId).in('code', OFF_ROUTE_CODES);
       if (dates?.length) q = q.in('date', dates);
       else {

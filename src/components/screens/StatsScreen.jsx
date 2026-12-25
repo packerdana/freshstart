@@ -880,14 +880,29 @@ export default function StatsScreen() {
                 ? ` · ${formatDurationMinutes(weekHours.minutesPast56)} past 56 for the week`
                 : ` · ${formatDurationMinutes(Math.max(0, weekHours.minutesTo60))} short of 60`}
             </p>
+            {/* Two-sided split (Dana, Dec 25, 2026): the paid total
+                above is own-route time plus helping time, both paid.
+                The two lines always add up to that total. */}
+            <div className="mt-3 space-y-1">
+              <p className="flex items-center justify-between text-sm text-gray-700 bg-gray-50 rounded-lg px-3 py-2">
+                <span>On your route</span>
+                <span className="font-bold text-gray-900">{formatDurationMinutes(weekHours.routePaidMinutes)}</span>
+              </p>
+              <p className="flex items-center justify-between text-sm text-gray-700 bg-gray-50 rounded-lg px-3 py-2">
+                <span>Helping other routes</span>
+                <span className="font-bold text-gray-900">{formatDurationMinutes(weekHours.offRouteMinutes)}</span>
+              </p>
+            </div>
           </>
         ) : (
           <p className="text-sm text-gray-700">No completed days logged on this route yet this week.</p>
         )}
         <p className="text-xs text-gray-500 mt-3">
-          From this route's logged timers (722 + 721 + 744 minus lunch on days over six hours), plus recorded helping/collections time. NS-day work, other routes,
-          leave and training are not in this log, so payroll can differ. Pay-period totals need one
-          known pay period start date, so no period total is guessed here.
+          The paid total splits two ways, and both parts are paid: time on your own route (722 + 721 + 744
+          minus lunch on days over six hours) and time helping other routes (recorded relay assistance and
+          collections). Together they are the total above. NS-day work, leave and training are not in this
+          log, so payroll can differ. Pay-period totals need one known pay period start date, so no period
+          total is guessed here.
         </p>
       </Card>
 
@@ -905,19 +920,20 @@ export default function StatsScreen() {
                 <p className="text-xs text-gray-600 mt-0.5">
                   {formatDurationMinutes(w.regularMinutes)} regular
                   {w.penaltyMinutes > 0 ? ` · ${formatDurationMinutes(w.penaltyMinutes)} past 10 a day` : ''}
-                  {w.offRouteMinutes > 0 ? ` · includes ${formatDurationMinutes(w.offRouteMinutes)} helping/collections` : ''}
+                  {w.offRouteMinutes > 0 ? ` · On your route ${formatDurationMinutes(w.routePaidMinutes)} · Helping other routes ${formatDurationMinutes(w.offRouteMinutes)}` : ''}
                 </p>
               )}
             </div>
           ))}
         </div>
         <p className="text-xs text-gray-500 mt-3">
-          Paid hours are this route's completed logged days: 722 + 721 + 744 minus lunch on days
-          over six hours, plus recorded helping another route and collections, because you worked
-          that time. Helping time is never counted as this route's street time. Overtime here is
-          past 8 paid hours in a day. Excluded or incomplete days, NS-day work, other routes, leave
-          and training are not in this log, so payroll can differ. A day marked No lunch taken
-          keeps its full time.
+          Paid hours split two ways, and both parts are paid: time on your own route (722 + 721 + 744
+          minus lunch on days over six hours) and time helping other routes (recorded relay assistance
+          and collections), because you worked that time. On a week with helping time, the split is
+          shown under that week's total, and the two parts add up to it. Helping time is never counted
+          as this route's street time. Overtime here is past 8 paid hours in a day. Excluded or
+          incomplete days, NS-day work, leave and training are not in this log, so payroll can differ.
+          A day marked No lunch taken keeps its full time.
         </p>
       </Card>
 
