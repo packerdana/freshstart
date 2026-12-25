@@ -9,7 +9,7 @@ import useBreakStore from '../../stores/breakStore';
 // pmOfficeService removed (744 PM Office Time card removed)
 import { routeProtectionService } from '../../services/routeProtectionService';
 import { formatMinutesAsTime, parseLocalDate, formatTimeAMPM, getLocalDateString } from '../../utils/time';
-import { overEightByWeekday, workweekHours, recentWorkweeks } from '../../utils/routeStats';
+import { overEightByWeekday, workweekHours, recentWorkweeks, bestPerformanceDay } from '../../utils/routeStats';
 import { helpAdjustedStreetMinutes, meanOfUsable } from '../../utils/assistance';
 import { calculateRecordDays, formatRecordValue, formatRecordDate } from '../../services/recordStatsService';
 // Office Performance (% to Standard) removed (was confusing/inaccurate)
@@ -368,8 +368,10 @@ export default function StatsScreen() {
     );
     // Street averages are help-adjusted, same cleaning as the model
     // (Dana, Dec 17, 2026): assistance back at 1.15x, excluded and
-    // blank-minutes help out. Overtime and best day below stay RAW --
-    // those are time actually worked.
+    // blank-minutes help out. Overtime below stays RAW -- time
+    // actually worked. Best day is raw street too, but skips
+    // assistance days entirely (Dana, Dec 25, 2026): a help day's low
+    // street time is the helper's work, not the carrier's own best.
     const adjustedStreet = helpAdjustedStreetMinutes(safeHistory);
     const avgStreetTime = meanOfUsable(adjustedStreet);
 
@@ -395,11 +397,7 @@ export default function StatsScreen() {
 
     const avgOvertime = totalOvertime / totalDays;
 
-    const bestDay = safeHistory.reduce((best, day) => {
-      const streetTime = day.streetTime || day.street_time || 999999;
-      const bestTime = best.streetTime || best.street_time || 999999;
-      return streetTime < bestTime ? day : best;
-    }, safeHistory[0]);
+    const bestDay = bestPerformanceDay(safeHistory);
 
     const avgLast7Street = meanOfUsable(safeHistory
       .map((day, i) => ({ day, street: adjustedStreet[i] }))

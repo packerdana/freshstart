@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.21',
+    date: 'December 25, 2026',
+    bullets: [
+      'Fixed: Best Performance on the Stats page no longer counts days where you had assistance. A day with help is not your own fastest day, so those days are skipped now, and Best Performance shows your quickest street day on your own.',
+      'Nothing else on the Stats page changed. Your averages, your overtime, and your day history all read the same as before.',
+      'If every day in your history had help, the Best Performance card does not show at all, rather than pointing at a day that was not yours alone.',
+    ],
+  },
+  {
     id: '2026.12.20',
     date: 'December 24, 2026',
     bullets: [
