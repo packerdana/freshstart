@@ -1,0 +1,124 @@
+/**
+ * dayMarks: lunch in day totals, the No lunch taken mark, and the
+ * short-day leave marks (Dana, Dec 25, 2026).
+ *
+ * Carriers read a day total as paid time: lunch already out, because
+ * lunch is the unpaid half hour. The old History total summed the
+ * day's operation codes raw, so it read about 30 minutes longer than
+ * the day the carrier thinks they worked. The rule Dana set:
+ *
+ *  - A day totaling 6 hours (360 minutes) or less NEVER has lunch
+ *    subtracted. ELM 432.33 (quoted in the JCAM): "no employee may be
+ *    required to work more than 6 continuous hours without a meal or
+ *    rest period of at least 1/2 hour." A day that short never reaches
+ *    the point where a lunch comes due.
+ *  - A day over 6 hours has the route's lunch (routes.lunch_duration)
+ *    taken out of its displayed total, once, at the total step only.
+ *    The 721 street minutes themselves are never changed, and neither
+ *    are predictions or pay: this is about what the total SAYS.
+ *  - A carrier who did not take a lunch marks the day No lunch taken
+ *    and nothing comes out. The mark rides the day's daily_log JSON
+ *    (route_history.daily_log), the same as the sideways and split
+ *    markers: key `noLunch`, true or absent.
+ *
+ * The short-day card rides the same log. When a day's net total (after
+ * the lunch rule above) is under 8 hours, the End of Day Review shows
+ * a card saying the day was not an eight hour day, with one-tap marks
+ * for why: annual leave, sick leave, LWOP, or left early. The mark is
+ * daily_log.shortDayReason. Annual, sick, and LWOP also set
+ * exclude_from_averages with the same word as the exclusion_reason, so
+ * a leave day stops dragging the averages around; left early does
+ * not, it is still a worked day. Marks and notes are the carrier's
+ * private record, on their account only, never sent anywhere.
+ *
+ * There is deliberately NO leave-balance tracking here. Dana
+ * considered and rejected it the same day: balances accrue every pay
+ * period, so a running total kept by the app would drift wrong.
+ */
+
+export const LUNCH_FLOOR_MINUTES = 6 * 60;
+export const PAID_DAY_MINUTES = 8 * 60;
+
+const logOf = (day) => day?.dailyLog ?? day?.daily_log ?? null;
+
+const num = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+/** True when the carrier marked this day No lunch taken. */
+export function isNoLunch(day) {
+  return logOf(day)?.noLunch === true;
+}
+
+/** A new dailyLog with the No lunch taken mark set or cleared. */
+export function withNoLunch(dailyLog, on) {
+  return { ...(dailyLog || {}), noLunch: on === true };
+}
+
+/**
+ * Minutes of lunch to take out of a day's displayed total. Zero when
+ * the day never reached a lunch (gross at or under the 6-hour floor),
+ * zero when the carrier marked No lunch taken, zero when the route
+ * has no lunch length set. Otherwise the route's lunch, exactly once:
+ * a BRK_LUNCH timer row in the day's codes changes nothing here, the
+ * codes are never summed into this, so lunch cannot come out twice.
+ * The floor test uses the GROSS total, before any subtraction.
+ */
+export function lunchDeduction({ grossMinutes, lunchMinutes, noLunch } = {}) {
+  if (noLunch) return 0;
+  const gross = num(grossMinutes);
+  const lunch = num(lunchMinutes);
+  if (gross <= LUNCH_FLOOR_MINUTES) return 0;
+  if (lunch <= 0) return 0;
+  return lunch;
+}
+
+/** The day total the way a carrier reads it: gross minus lunch due. */
+export function netDayMinutes({ grossMinutes, lunchMinutes, noLunch } = {}) {
+  const gross = num(grossMinutes);
+  return gross - lunchDeduction({ grossMinutes: gross, lunchMinutes, noLunch });
+}
+
+/** A worked day under a straight eight, net of lunch. */
+export function isShortDay(netMinutes) {
+  const net = num(netMinutes);
+  return net > 0 && net < PAID_DAY_MINUTES;
+}
+
+export const SHORT_DAY_MARKS = [
+  { id: 'annual_leave', label: 'Annual leave', excludes: true },
+  { id: 'sick', label: 'Sick leave', excludes: true },
+  { id: 'lwop', label: 'LWOP', excludes: true },
+  { id: 'left_early', label: 'Left early', excludes: false },
+];
+
+const MARK_BY_ID = new Map(SHORT_DAY_MARKS.map((m) => [m.id, m]));
+
+/** The day's short-day mark id, or null when unmarked (or junk). */
+export function shortDayReasonOf(day) {
+  const raw = logOf(day)?.shortDayReason;
+  return MARK_BY_ID.has(raw) ? raw : null;
+}
+
+/**
+ * A new dailyLog with the short-day mark set (or cleared by null).
+ * Clearing writes an explicit null rather than dropping the key:
+ * daily_log updates merge patches key by key, and a missing key would
+ * leave the old mark in place. Readers validate against the mark
+ * list, so null reads as unmarked.
+ */
+export function withShortDayReason(dailyLog, mark) {
+  const base = { ...(dailyLog || {}) };
+  return { ...base, shortDayReason: MARK_BY_ID.has(mark) ? mark : null };
+}
+
+/** True when marking this reason also takes the day out of averages. */
+export function markExcludesFromAverages(mark) {
+  return MARK_BY_ID.get(mark)?.excludes === true;
+}
+
+/** Display label for a mark id, or null when the id is not a mark. */
+export function shortDayMarkLabel(mark) {
+  return MARK_BY_ID.get(mark)?.label || null;
+}

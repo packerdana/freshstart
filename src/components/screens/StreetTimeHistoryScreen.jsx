@@ -6,7 +6,8 @@ import ExclusionReasonModal from '../shared/ExclusionReasonModal';
 import useRouteStore from '../../stores/routeStore';
 import { supabase } from '../../lib/supabase';
 import { getStreetTimeSummaryByDate, getOperationCodesForDate, formatDuration } from '../../services/streetTimeHistoryService';
-import { setExcludeFromAverages } from '../../services/dataQualityService';
+import { setExcludeFromAverages, patchDayDailyLog, applyShortDayMark } from '../../services/dataQualityService';
+import { SHORT_DAY_MARKS, shortDayMarkLabel, withNoLunch } from '../../utils/dayMarks';
 import { useDayDeletion } from '../../hooks/useDayDeletion';
 import { formatMinutesAsTime } from '../../utils/time';
 import { VOLUME_FIELDS, formatVolume, hasRecordedVolumes } from '../../utils/historySummary';
@@ -196,11 +197,57 @@ export default function StreetTimeHistoryScreen() {
     const reasonLabels = {
       maintenance: 'Maintenance / Box prep',
       unusual_conditions: 'Unusual conditions',
-      sick: 'Sick / Not feeling well',
+      sick: 'Sick leave',
+      annual_leave: 'Annual leave',
+      lwop: 'LWOP (leave without pay)',
       different_mail_volume: 'Different mail volume',
       other: 'Other',
     };
     return reasonLabels[reason] || reason;
+  };
+
+  // Day details (Dana, Dec 25, 2026): the No lunch taken mark and the
+  // short-day leave marks, editable here after the fact, same services
+  // the End of Day card writes through.
+  const [dayMarkSaving, setDayMarkSaving] = useState(false);
+
+  const handleToggleNoLunch = async (item) => {
+    if (!currentRouteId || dayMarkSaving) return;
+    try {
+      setDayMarkSaving(true);
+      await patchDayDailyLog({
+        routeId: currentRouteId,
+        date: item.date,
+        patch: withNoLunch(item.daily_log, !item.no_lunch),
+      });
+      await loadHistorySummary();
+    } catch (err) {
+      console.error('Failed to set No lunch taken:', err);
+      alert(err?.message || 'Failed to update day');
+    } finally {
+      setDayMarkSaving(false);
+    }
+  };
+
+  const handleShortDayMark = async (item, markId) => {
+    if (!currentRouteId || dayMarkSaving) return;
+    try {
+      setDayMarkSaving(true);
+      await applyShortDayMark({
+        routeId: currentRouteId,
+        date: item.date,
+        mark: item.short_day_reason === markId ? null : markId,
+      });
+      await loadHistorySummary();
+      if (typeof loadRouteHistory === 'function') {
+        await loadRouteHistory(currentRouteId);
+      }
+    } catch (err) {
+      console.error('Failed to set day mark:', err);
+      alert(err?.message || 'Failed to update day');
+    } finally {
+      setDayMarkSaving(false);
+    }
   };
 
   const handleToggleExclude = async (date, exclude, reason = null) => {
@@ -563,6 +610,16 @@ export default function StreetTimeHistoryScreen() {
     Excluded{item.exclusion_reason ? `: ${formatExclusionReason(item.exclusion_reason)}` : ' from averages'}
   </p>
 ) }
+{item.no_lunch && (
+  <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-gray-700 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded">
+    No lunch taken
+  </p>
+)}
+{item.short_day_reason && (
+  <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+    {shortDayMarkLabel(item.short_day_reason)}
+  </p>
+)}
 {(routeNotesByDate.get(item.date) || []).length > 0 && (
   <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-gray-700 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded">
     <NotebookPen className="w-3 h-3" />
@@ -754,6 +811,49 @@ export default function StreetTimeHistoryScreen() {
                     ) : (
                       <p className="text-sm text-gray-500 text-center py-4">No operation code details available</p>
                     )}
+                    {/* Day details (Dana, Dec 25, 2026): lunch and the
+                        short-day marks, editable after the fact. The
+                        total above already has lunch out on days over
+                        six hours unless the day is marked No lunch
+                        taken; leave marks also set the exclusion. */}
+                    <div className="mb-3 p-3 rounded-lg border border-gray-200 bg-gray-50">
+                      <p className="text-sm font-bold text-gray-900">Day details</p>
+                      <p className="text-xs text-gray-600 mt-0.5">
+                        {item.no_lunch
+                          ? 'Marked No lunch taken, so this day counts in full.'
+                          : item.lunch_minutes > 0
+                            ? `Lunch is out of this day's total (${item.lunch_minutes} min).`
+                            : 'No lunch came out of this day.'}
+                      </p>
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        <button
+                          onClick={(e) => { e.stopPropagation(); handleToggleNoLunch(item); }}
+                          disabled={dayMarkSaving}
+                          className={`px-3 py-2 rounded-lg border text-sm font-semibold transition-colors disabled:opacity-50 ${
+                            item.no_lunch
+                              ? 'bg-blue-600 border-blue-600 text-white'
+                              : 'bg-white border-gray-300 text-gray-800 hover:border-blue-400'}`}
+                        >
+                          No lunch taken
+                        </button>
+                        {SHORT_DAY_MARKS.map((m) => (
+                          <button
+                            key={m.id}
+                            onClick={(e) => { e.stopPropagation(); handleShortDayMark(item, m.id); }}
+                            disabled={dayMarkSaving}
+                            className={`px-3 py-2 rounded-lg border text-sm font-semibold transition-colors disabled:opacity-50 ${
+                              item.short_day_reason === m.id
+                                ? 'bg-blue-600 border-blue-600 text-white'
+                                : 'bg-white border-gray-300 text-gray-800 hover:border-blue-400'}`}
+                          >
+                            {m.label}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-xs text-gray-500 mt-2">
+                        Annual leave, sick leave, and LWOP also keep the day out of your averages. Tap a mark again to clear it.
+                      </p>
+                    </div>
                     <DayNotesBlock
                       date={item.date}
                       notes={routeNotesByDate.get(item.date) || []}
