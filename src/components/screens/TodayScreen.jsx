@@ -26,21 +26,76 @@ import { getDayType } from '../../utils/holidays';
 import { pmOfficeService } from '../../services/pmOfficeService';
 import { syncPmOfficeToHistory } from '../../services/pmOfficeSyncService';
 import { streetTimeService } from '../../services/streetTimeService';
+import { amOfficeService } from '../../services/amOfficeService';
+import { getOperationCodeRowsForDate } from '../../services/streetTimeHistoryService';
+import { withSplitDay, buildTimeline, totalOfficeMinutes, isSplitDay } from '../../utils/splitDay';
+import { deriveOfficeTimeMinutes } from '../../utils/deriveOfficeTime';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate } from '../../utils/offRoute';
 import { DEFAULT_ROUTE_CONFIG } from '../../utils/constants';
 import { getLocalDateString, formatTimeAMPM, parseLocalDate } from '../../utils/time';
 import { supabase } from '../../lib/supabase';
 import PredictionExplanation from '../shared/PredictionExplanation';
+import VolumeWheel from '../shared/VolumeWheel';
+import BucketCounter from '../shared/BucketCounter';
+import { listStuckFlags } from '../../services/stuckFlagService';
+import { stuckFlagsByDate } from '../../utils/stuckFlags';
 import { DayNoteModal } from '../shared/DayNotes';
 import { decemberNumbersLine } from '../../services/perRouteModelService';
+import { listDayFlags, createDayFlag } from '../../services/dayFlagsService';
+import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
+import { activeDayFlags, canAddDayFlag, isUsuallyOn, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX } from '../../utils/dayFlags';
 
 export default function TodayScreen() {
   const { todayInputs, updateTodayInputs, history, getCurrentRouteConfig, currentRouteId, addHistoryEntry, waypoints, routeStarted, setRouteStarted, routes, switchToRoute, preRouteLoadingMinutes, streetPreloadSeconds, setStreetPreloadSeconds } = useRouteStore();
   const today = getLocalDateString();
   const waypointPausedSeconds = useBreakStore((state) => state.waypointPausedSeconds);
+  // Break/lunch state as recorded, for the 30-Second End-of-Day Review
+  // inside the End Tour dialog (display only; nothing here feeds a save).
+  const break1Taken = useBreakStore((state) => state.break1Taken);
+  const break2Taken = useBreakStore((state) => state.break2Taken);
+  const lunchTaken = useBreakStore((state) => state.lunchTaken);
+  const break1StartTime = useBreakStore((state) => state.break1StartTime);
+  const break1EndTime = useBreakStore((state) => state.break1EndTime);
+  const break2StartTime = useBreakStore((state) => state.break2StartTime);
+  const break2EndTime = useBreakStore((state) => state.break2EndTime);
+  const lunchStartTime = useBreakStore((state) => state.lunchStartTime);
+  const lunchEndTime = useBreakStore((state) => state.lunchEndTime);
+  const breakEvents = useBreakStore((state) => state.breakEvents);
+  // Today's stuck flags for the same review, loaded when the End Tour
+  // dialog opens (same merged server + device-mirror read History uses).
+  const [todayStuckFlags, setTodayStuckFlags] = useState([]);
+  // Footage field whose drum wheel is open ('flats', 'letters',
+  // 'curtailedFlats', 'curtailedLetters'), or null.
+  const [wheelField, setWheelField] = useState(null);
+  // Flats footage field whose bucket counter is open ('flats' or
+  // 'curtailedFlats'), or null. Bucket counting sits alongside the
+  // drum wheel: the carrier counts buckets, the panel converts to
+  // footage, and the commit rides the same handleInputChange a
+  // typed value uses. Flats fields only: letters come in trays,
+  // not buckets, so the letters fields keep Roll and typing alone
+  // (Dana's catch, Dec 23, 2026).
+  const [bucketField, setBucketField] = useState(null);
+  // Office-time basis (board decision, Dec 23, 2026): 'standard'
+  // (18-and-8 formula) or 'ownAverage' (the carrier's own pace).
+  // Lives on the setup profile next to the pay answers; the toggle
+  // under Projected depart and the Settings card write the same
+  // field. Local state drives the prediction effect so a tap
+  // recomputes the morning numbers immediately.
+  const authUser = useAuthStore((state) => state.user);
+  const [officeBasis, setOfficeBasis] = useState('standard');
+  useEffect(() => {
+    setOfficeBasis(officeTimeBasisOf(loadSetupProfile(authUser)));
+  }, [authUser]);
+  const handleOfficeBasisChange = (next) => {
+    setOfficeBasis(next);
+    if (!authUser?.id) return;
+    const base = loadSetupProfile(authUser) || blankSetupProfile();
+    saveSetupProfile({ ...base, officeTimeBasis: next }, authUser.id).catch(() => {});
+  };
   const [date, setDate] = useState(new Date());
   const [showCompletionDialog, setShowCompletionDialog] = useState(false);
+  const [highlight744, setHighlight744] = useState(false);
 
   // Expected time sanity: if the predicted return time appears to be "yesterday" (common after midnight),
   // roll it forward by +24h in the UI. Banner offers a one-tap reset to the raw route prediction.
@@ -61,6 +116,16 @@ export default function TodayScreen() {
   const [showWorkOffRouteModal, setShowWorkOffRouteModal] = useState(false);
   const [pmOfficeSession, setPmOfficeSession] = useState(null);
   const [pmOfficeTime, setPmOfficeTime] = useState(0);
+  // Back to Office split day (Dana, Dec 24, 2026): the mid-day 722
+  // segment, the 722/744 choice prompt, and whether the running 744
+  // came from Back to Office (only that 744 grows a Back Out button;
+  // the flag survives a refresh in sessionStorage).
+  const [amOfficeSession, setAmOfficeSession] = useState(null);
+  const [amOfficeTime, setAmOfficeTime] = useState(0);
+  const [showBackToOfficeChoice, setShowBackToOfficeChoice] = useState(false);
+  const [backToOffice744, setBackToOffice744] = useState(() => {
+    try { return sessionStorage.getItem('rw-back-to-office-744') === '1'; } catch { return false; }
+  });
   const [streetTimeSession, setStreetTimeSession] = useState(null);
   const [streetTime, setStreetTime] = useState(0);
   const [completedStreetTimeMinutes, setCompletedStreetTimeMinutes] = useState(null);
@@ -75,6 +140,30 @@ export default function TodayScreen() {
   // Private day note (Dana, Dec 18, 2026): button only on Today. No note
   // text or count ever renders here — notes live in History.
   const [showDayNote, setShowDayNote] = useState(false);
+
+  // Day flags for the current route (Dana, Dec 22, 2026): the carrier's
+  // own named day markers (Newspaper, ADVO), checked off under the
+  // boxholder rows. Definitions load per route; today's checks live in
+  // todayInputs.dayFlags and ride the volumes autosave like the
+  // boxholder marks do.
+  const [routeDayFlags, setRouteDayFlags] = useState([]);
+  const [showAddFlag, setShowAddFlag] = useState(false);
+  const [newFlagName, setNewFlagName] = useState('');
+  const [newFlagWeekday, setNewFlagWeekday] = useState('');
+  const [flagBusy, setFlagBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!currentRouteId) {
+      setRouteDayFlags([]);
+      return;
+    }
+    (async () => {
+      const flags = await listDayFlags(currentRouteId);
+      if (!cancelled) setRouteDayFlags(flags);
+    })();
+    return () => { cancelled = true; };
+  }, [currentRouteId]);
   
   // NEW: Forgot route feature
   const [showForgotRouteDialog, setShowForgotRouteDialog] = useState(false);
@@ -92,6 +181,72 @@ export default function TodayScreen() {
     const timer = setInterval(() => setDate(new Date()), 60000);
     return () => clearInterval(timer);
   }, []);
+
+  // The Waypoints street bar's "Log parcels" button sends the carrier
+  // here: it leaves a sessionStorage flag (same handoff pattern as
+  // rw-open-waypoint-setup for Settings), and we scroll the existing
+  // Parcels field in Morning Inputs into view and focus it. No new
+  // parcel entry is created; this is that same field.
+  useEffect(() => {
+    let wanted = null;
+    try {
+      wanted = sessionStorage.getItem('rw-focus-parcels');
+    } catch {}
+    if (!wanted) return;
+    try { sessionStorage.removeItem('rw-focus-parcels'); } catch {}
+    const timer = setTimeout(() => {
+      const el = document.getElementById('today-parcels-input');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus({ preventScroll: true });
+        try { el.select(); } catch {}
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Completing the LAST waypoint over on Waypoints sends the carrier
+  // here (board meeting Dec 23, 2026): the day is done on the street
+  // and 744 is next, so scroll the Start 744 PM Office area into view
+  // and flash a ring on it. Same sessionStorage handoff pattern as
+  // rw-focus-parcels above. If the button is not on screen (route not
+  // started, or 744 already running), nothing happens.
+  useEffect(() => {
+    let wanted = null;
+    try {
+      wanted = sessionStorage.getItem('rw-focus-744');
+    } catch {}
+    if (!wanted) return;
+    try { sessionStorage.removeItem('rw-focus-744'); } catch {}
+    const timer = setTimeout(() => {
+      const el = document.getElementById('today-start-744');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setHighlight744(true);
+        setTimeout(() => setHighlight744(false), 2600);
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Load today's stuck flags for the End-of-Day Review each time the
+  // End Tour dialog opens, the same way History reads them
+  // (listStuckFlags merged + stuckFlagsByDate). Read-only: a failed
+  // load just leaves the review's flag list empty.
+  useEffect(() => {
+    if (!showCompletionDialog) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const byDate = stuckFlagsByDate(await listStuckFlags(currentRouteId));
+        if (!cancelled) setTodayStuckFlags(byDate.get(today) || []);
+      } catch (error) {
+        console.warn('Failed to load stuck flags for End-of-Day Review:', error);
+        if (!cancelled) setTodayStuckFlags([]);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [showCompletionDialog, currentRouteId]);
 
   // Hydrate critical inputs from Supabase in case mobile storage gets wiped mid-day.
   useEffect(() => {
@@ -123,6 +278,7 @@ export default function TodayScreen() {
         if (rh.sprs != null) next.sprs = rh.sprs;
         if (rh.safetyTalk != null) next.safetyTalk = rh.safetyTalk;
         if (rh.hasBoxholder != null) next.hasBoxholder = rh.hasBoxholder;
+        if (Array.isArray(rh.dayFlags)) next.dayFlags = rh.dayFlags;
         if (rh.casedBoxholder != null) next.casedBoxholder = rh.casedBoxholder;
         if (rh.casedBoxholderType != null) next.casedBoxholderType = rh.casedBoxholderType;
         if (rh.curtailedLetters != null) next.curtailedLetters = rh.curtailedLetters;
@@ -130,7 +286,6 @@ export default function TodayScreen() {
         if (rh.dailyLog != null) next.dailyLog = rh.dailyLog;
 
         if (Object.keys(next).length) {
-          console.log('[TodayScreen] Hydrated volumes from route_history for', today);
           updateTodayInputs(next);
         }
       } catch (e) {
@@ -148,6 +303,7 @@ export default function TodayScreen() {
   useEffect(() => {
     loadActiveSession();
     loadStreetTimeSession();
+    loadAmOfficeSession();
     loadOffRouteSession();
     loadWeekTotal();
 
@@ -155,6 +311,7 @@ export default function TodayScreen() {
     // re-check active timers so off-route sessions don't "disappear".
     const onFocus = () => {
       loadStreetTimeSession();
+      loadAmOfficeSession();
       loadOffRouteSession();
     };
 
@@ -166,6 +323,7 @@ export default function TodayScreen() {
       }
       if (document.visibilityState === 'visible') {
         loadStreetTimeSession();
+        loadAmOfficeSession();
         loadOffRouteSession();
       }
     };
@@ -194,6 +352,17 @@ export default function TodayScreen() {
 
     return () => clearInterval(interval);
   }, [pmOfficeSession]);
+
+  useEffect(() => {
+    if (!amOfficeSession) return;
+
+    const interval = setInterval(() => {
+      const duration = amOfficeService.calculateCurrentDuration(amOfficeSession);
+      setAmOfficeTime(duration);
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [amOfficeSession]);
 
   // ✅ FIXED: Calculate total street time (accumulated + current segment)
   useEffect(() => {
@@ -263,25 +432,33 @@ export default function TodayScreen() {
     }
   };
 
+  const loadAmOfficeSession = async () => {
+    try {
+      const session = await amOfficeService.getActiveSession();
+      setAmOfficeSession(session);
+      if (session) {
+        const duration = amOfficeService.calculateCurrentDuration(session);
+        setAmOfficeTime(duration);
+        setRouteStarted(true);
+      }
+    } catch (error) {
+      console.error('Error loading active AM Office session:', error);
+    }
+  };
+
   // ✅ COMPLETE loadStreetTimeSession function with debugging
   const loadStreetTimeSession = async () => {
     try {
-      console.log('📊 [loadStreetTimeSession] Getting active session...');
       const session = await streetTimeService.getActiveSession();
       setStreetTimeSession(session);
-      console.log('📊 [loadStreetTimeSession] Active session:', session ? 'Found' : 'None');
       
-      console.log('📊 [loadStreetTimeSession] Getting total street time for today...');
       const totalMinutes = await offRouteService.getTotalStreetTimeToday(currentRouteId);
       const preload = Math.max(0, Number(useRouteStore.getState().streetPreloadSeconds || 0) || 0);
       const totalSeconds = Math.floor(totalMinutes * 60) + preload; // include pre-route load seconds
-      console.log('📊 [loadStreetTimeSession] Total:', totalMinutes, 'min =', totalSeconds, 'sec');
       
       if (session) {
         const currentSegmentDuration = streetTimeService.calculateCurrentDuration(session);
         const accumulated = Math.floor(Math.max(0, totalSeconds - currentSegmentDuration)); // ✅ Force to whole seconds
-        console.log('📊 [loadStreetTimeSession] Current segment duration:', currentSegmentDuration, 'sec');
-        console.log('📊 [loadStreetTimeSession] Accumulated:', accumulated, 'sec');
         setAccumulatedStreetSeconds(accumulated);
         setRouteStarted(true);
       } else {
@@ -353,6 +530,10 @@ export default function TodayScreen() {
         hasBoxholder: todayInputs.hasBoxholder || false,
         casedBoxholder: todayInputs.casedBoxholder || false,
         casedBoxholderType: todayInputs.casedBoxholderType || '',
+        // Day flags: today's checks plus this route's definitions, so
+        // the per-route model can fit and apply learned flag costs.
+        dayFlags: todayInputs.dayFlags || [],
+        flagDefs: activeDayFlags(routeDayFlags).map((f) => ({ id: f.id, name: f.name })),
         routeStops: routeConfig?.stops || 0,
       };
 
@@ -437,9 +618,36 @@ export default function TodayScreen() {
         }
       }
 
+      // Split day (Dana, Dec 24, 2026): once Back to Office has
+      // split today, hand the prediction the day's real shape —
+      // when the first street run ended (he came back in), the
+      // morning office minutes already worked, and the mid-day
+      // 722 minutes so far — so the projected leave, depart, and
+      // clock-out move later by the street run instead of sitting
+      // at the morning guess. Any failure degrades to the normal
+      // morning projection; the prediction still runs.
+      let splitDayInfo = null;
+      if (currentRouteId && isSplitDay(todayInputs)) {
+        try {
+          const first721 = await streetTimeService.getFirstSessionToday(currentRouteId);
+          const backToOfficeTime = first721?.end_time
+            ? new Date(first721.end_time)
+            : (todayInputs.dailyLog?.splitDayAt ? new Date(todayInputs.dailyLog.splitDayAt) : null);
+          if (backToOfficeTime && Number.isFinite(backToOfficeTime.getTime())) {
+            splitDayInfo = {
+              backToOfficeTime,
+              morningOfficeMinutes: todayInputs.actualOfficeTime || 0,
+              middayOfficeMinutes: await amOfficeService.getTodayMiddayMinutes(currentRouteId),
+            };
+          }
+        } catch (e) {
+          console.warn('[TodayScreen] Split-day projection inputs unavailable:', e?.message || e);
+        }
+      }
+
       try {
         const pauseMinutes = Math.round((waypointPausedSeconds || 0) / 60);
-        const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus, weatherCtx);
+        const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus, weatherCtx, { officeTimeBasis: officeBasis, splitDay: splitDayInfo });
         setPrediction(pred);
 
         // Morning-number snapshot (Dana, Dec 17 2026). The live
@@ -480,7 +688,7 @@ export default function TodayScreen() {
     }
 
     loadPrediction();
-  }, [todayInputs, history, waypoints, currentRouteId, getCurrentRouteConfig]);
+  }, [todayInputs, history, waypoints, currentRouteId, getCurrentRouteConfig, routeDayFlags, officeBasis]);
 
   // Autosave critical volumes to Supabase so mobile state loss can't wipe them.
   const [volumesSaveError, setVolumesSaveError] = useState(null);
@@ -507,6 +715,7 @@ export default function TodayScreen() {
       curtailedLetters: nextInputs.curtailedLetters || 0,
       curtailedFlats: nextInputs.curtailedFlats || 0,
       dailyLog: nextInputs.dailyLog || null,
+      dayFlags: nextInputs.dayFlags || [],
     };
 
     pendingVolumesPayloadRef.current = payload;
@@ -560,6 +769,43 @@ export default function TodayScreen() {
     }
   };
 
+  // Day flag check-off: same motion as the boxholder — update today's
+  // inputs and let the volumes autosave carry the marks to the day's
+  // history row.
+  const handleToggleDayFlag = (flagId, checked) => {
+    const current = Array.isArray(todayInputs.dayFlags) ? todayInputs.dayFlags : [];
+    const nextFlags = checked
+      ? [...new Set([...current, flagId])]
+      : current.filter((id) => id !== flagId);
+    const nextInputs = { ...todayInputs, dayFlags: nextFlags };
+    updateTodayInputs({ dayFlags: nextFlags });
+    scheduleVolumesAutosave(nextInputs);
+  };
+
+  // "+ Add your own": the carrier is standing at the case looking at
+  // the extra load, so creation happens right here. A new flag is
+  // created already checked for today — today is why they made it.
+  const handleAddDayFlag = async () => {
+    const name = newFlagName.trim();
+    if (!name || !currentRouteId || flagBusy) return;
+    setFlagBusy(true);
+    try {
+      const flag = await createDayFlag(currentRouteId, {
+        name,
+        usualWeekday: newFlagWeekday === '' ? null : parseInt(newFlagWeekday, 10),
+      });
+      if (flag) {
+        setRouteDayFlags((prev) => [...prev, flag]);
+        handleToggleDayFlag(flag.id, true);
+        setNewFlagName('');
+        setNewFlagWeekday('');
+        setShowAddFlag(false);
+      }
+    } finally {
+      setFlagBusy(false);
+    }
+  };
+
   const handleInputChange = (field, value) => {
     const decimalFields = ['flats', 'letters', 'curtailedFlats', 'curtailedLetters'];
     const isDecimalField = decimalFields.includes(field);
@@ -584,8 +830,19 @@ export default function TodayScreen() {
       const preRouteLoadingMinutes = useRouteStore.getState().preRouteLoadingMinutes || 0;
 
       if (preRouteLoadingMinutes > 0) {
-        console.log(`Including ${preRouteLoadingMinutes} minutes of pre-route loading time in totals (without shifting leave time)`);
       }
+
+      // Street minutes already banked today, from earlier segments
+      // of a split day (Back to Office). Read BEFORE the new segment
+      // starts: the on-screen total is accumulated + current segment,
+      // so the accumulation must carry every finished segment or the
+      // display (and the End Tour total built from it) counts only
+      // this run until the next reload (Dec 24, 2026 fix; this is
+      // the same total loadStreetTimeSession rebuilds on refresh).
+      let priorStreetMinutes = 0;
+      try {
+        priorStreetMinutes = await offRouteService.getTotalStreetTimeToday(currentRouteId);
+      } catch {}
 
       // Start 721 street time at the actual leave moment (button press)
       const session = await streetTimeService.startSession(currentRouteId, 0);
@@ -593,16 +850,31 @@ export default function TodayScreen() {
 
       // If user tracked load truck before leaving, include it in totals without backdating leave time.
       const preloadSeconds = Math.max(0, Math.round(preRouteLoadingMinutes * 60));
-      setStreetPreloadSeconds(preloadSeconds);
-      setAccumulatedStreetSeconds(preloadSeconds);
-      setStreetTime(preloadSeconds);
-      
+      // A split day's second start must not wipe the morning's
+      // load-truck preload either; it rides the day total all day.
+      const carriedPreloadSeconds = Math.max(preloadSeconds, Number(streetPreloadSeconds || 0) || 0);
+      setStreetPreloadSeconds(carriedPreloadSeconds);
+      const accumulatedSeconds = Math.max(0, Math.floor(priorStreetMinutes * 60)) + carriedPreloadSeconds;
+      setAccumulatedStreetSeconds(accumulatedSeconds);
+      setStreetTime(accumulatedSeconds);
+
       setCompletedStreetTimeMinutes(null);
       setStreetStartTime(null);
       setRouteStarted(true);
       setCompletedStreetTimeMinutes(null);
       setStreetStartTime(null);
       setRouteStarted(true);
+
+      // Only the FIRST street start of the day ends the morning 722.
+      // A split day's later starts must not recapture office time
+      // from the route start time; that would bury the morning plus
+      // the mid-day casing under one giant "office" number.
+      if (todayInputs.streetTimerStartTime) {
+        if (preRouteLoadingMinutes > 0) {
+          useRouteStore.getState().setPreRouteLoadingMinutes(0);
+        }
+        return;
+      }
 
       // Capture the actual "leave office" moment (721 start) as the end of 722 (AM office) for today.
       const leaveDate = new Date(session.start_time);
@@ -640,20 +912,14 @@ export default function TodayScreen() {
       });
 
       if (preRouteLoadingMinutes > 0) {
-        console.log(`✓ 722 office minutes adjusted for load truck: ${officeMinutes} - ${preRouteLoadingMinutes} = ${adjustedOfficeMinutes}`);
       }
 
       if (preRouteLoadingMinutes > 0) {
         useRouteStore.getState().setPreRouteLoadingMinutes(0);
-        console.log('✓ Pre-route loading time cleared from state');
       }
       // Keep streetPreloadSeconds for the rest of the day so it never disappears from the 721 timer.
       // It will be reset on route completion/cancel and at the next daily reset.
 
-      console.log('Route started with data:', todayInputs);
-      console.log('Street time tracking started:', session);
-      console.log('✓ 721 start captured as Actual Leave Time:', actualLeaveHHMM);
-      console.log('✓ Actual 722 office minutes captured:', officeMinutes);
     } catch (error) {
       console.error('Error starting route:', error);
       alert(error.message || 'Failed to start street time tracking');
@@ -670,11 +936,18 @@ export default function TodayScreen() {
       if (streetTimeSession && !streetTimeSession.end_time) {
         await streetTimeService.endSession(streetTimeSession.id);
       }
+      // Same for a mid-day 722 segment left running.
+      if (amOfficeSession && !amOfficeSession.end_time) {
+        await amOfficeService.endSession(amOfficeSession.id);
+        setAmOfficeSession(null);
+        setAmOfficeTime(0);
+      }
     } catch (e) {
       console.warn('Could not stop 721 timer on cancel:', e);
       // Continue clearing local UI state anyway.
     }
 
+    setBackToOffice744Flag(false);
     setRouteStarted(false);
     setStreetPreloadSeconds(0);
     setStreetTimeSession(null);
@@ -709,23 +982,155 @@ export default function TodayScreen() {
         durationMinutes = totalStreetMinutesFromEnded(endedSession, accumulatedStreetSeconds);
         setCompletedStreetTimeMinutes(durationMinutes);
         setStreetStartTime(streetTimeSession.start_time);
-        console.log(`✓ Street time preserved (summed segments): ${durationMinutes} minutes (started at ${streetTimeSession.start_time})`);
         setStreetTime(0);
         setStreetTimeSession(null);
         streetTimeEnded = true;
-        console.log('Street time ended:', durationMinutes, 'minutes');
       }
 
       if (!streetTimeEnded) {
-        console.log('Starting PM Office without ending street time');
       }
 
       const session = await pmOfficeService.startSession(notes || null);
       setPmOfficeSession(session);
-      console.log('PM Office session started:', session);
     } catch (error) {
       console.error('Error starting PM Office:', error);
       alert(error.message || 'Failed to start PM Office timer');
+    }
+  };
+
+  // --- Back to Office split day (Dana, Dec 24, 2026) -----------------
+  // The 744-from-Back-to-Office flag: only a 744 started through
+  // this flow grows a Back Out button. It lives in sessionStorage so
+  // a refresh mid-segment keeps the distinction; the plain end-of-day
+  // Start 744 clears it.
+  const setBackToOffice744Flag = (on) => {
+    setBackToOffice744(on);
+    try {
+      if (on) sessionStorage.setItem('rw-back-to-office-744', '1');
+      else sessionStorage.removeItem('rw-back-to-office-744');
+    } catch {}
+  };
+
+  const handleStartPmOfficeNormal = async () => {
+    setBackToOffice744Flag(false);
+    await handleStartPmOffice();
+  };
+
+  /**
+   * Back to Office: bank the running street segment, persist the
+   * morning 722 as a real segment (before any mid-day 722 exists, so
+   * the history synthesis cannot lose it), mark the day split, then
+   * ask the carrier what the trip back in is for.
+   */
+  const handleBackToOffice = async () => {
+    try {
+      if (!streetTimeSession || streetTimeSession.end_time) return;
+
+      const endedSession = await streetTimeService.endSession(streetTimeSession.id);
+      const durationMinutes = totalStreetMinutesFromEnded(endedSession, accumulatedStreetSeconds);
+      setCompletedStreetTimeMinutes(durationMinutes);
+      setStreetStartTime(streetTimeSession.start_time);
+      setStreetTime(0);
+      setStreetTimeSession(null);
+
+      try {
+        const first721 = await streetTimeService.getFirstSessionToday(currentRouteId);
+        if (first721?.start_time) {
+          const routeConfig = getCurrentRouteConfig();
+          const startTimeStr = todayInputs.startTimeOverride || routeConfig?.startTime || '07:30';
+          let morningMinutes = Number(todayInputs.actualOfficeTime || 0) || 0;
+          if (morningMinutes <= 0) {
+            morningMinutes = deriveOfficeTimeMinutes(startTimeStr, first721.start_time);
+          }
+          if (morningMinutes > 0) {
+            const startIso = new Date(`${today}T${startTimeStr}:00`).toISOString();
+            await amOfficeService.ensureMorningSegment(currentRouteId, {
+              startIso,
+              endIso: first721.start_time,
+              minutes: morningMinutes,
+            });
+
+            // If the morning capture was lost (phone storage wiped
+            // mid-day, the case the hydrate effect defends against),
+            // restore it from the same database facts. Without this,
+            // the Back Out street start would look like a first start
+            // and recapture office time all the way from route start
+            // to the second departure.
+            if (!todayInputs.streetTimerStartTime) {
+              updateTodayInputs({
+                streetTimerStartTime: first721.start_time,
+                leaveOfficeTime: new Date(first721.start_time).toLocaleTimeString('en-US', {
+                  hour12: false,
+                  hour: '2-digit',
+                  minute: '2-digit',
+                }),
+                actualOfficeTime: morningMinutes,
+              });
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('[TodayScreen] Could not persist morning 722 segment:', e?.message || e);
+      }
+
+      // Mark the day split right away, the same write-through the
+      // volumes autosave uses, so the marker is durable in
+      // route_history even if the day never reaches End Tour cleanly.
+      const nextLog = withSplitDay(todayInputs.dailyLog, new Date().toISOString());
+      updateTodayInputs({ dailyLog: nextLog });
+      scheduleVolumesAutosave({ ...todayInputs, dailyLog: nextLog });
+
+      setShowBackToOfficeChoice(true);
+    } catch (error) {
+      console.error('Error going back to office:', error);
+      alert(error.message || 'Failed to pause street time');
+    }
+  };
+
+  const handleBackToOffice722 = async () => {
+    try {
+      const session = await amOfficeService.startSession(currentRouteId);
+      setAmOfficeSession(session);
+      setShowBackToOfficeChoice(false);
+    } catch (error) {
+      console.error('Error starting AM Office segment:', error);
+      alert(error.message || 'Failed to start AM Office timer');
+    }
+  };
+
+  const handleBackToOffice744 = async () => {
+    setBackToOffice744Flag(true);
+    setShowBackToOfficeChoice(false);
+    await handleStartPmOffice();
+  };
+
+  /**
+   * Back Out to Street: close whichever office segment the Back to
+   * Office flow opened, then start the next 721 segment. A 722
+   * segment ENDS (its minutes are banked as office time). A 744 from
+   * this flow PAUSES instead of ending: the same session resumes
+   * when the carrier is back in for the night, and pmOfficeService
+   * already keeps paused time out of its duration. Also serves as
+   * the choice prompt's "never mind" path, where no office segment
+   * is running yet and only the street start happens.
+   */
+  const handleBackOutToStreet = async () => {
+    try {
+      if (amOfficeSession) {
+        await amOfficeService.endSession(amOfficeSession.id);
+        setAmOfficeSession(null);
+        setAmOfficeTime(0);
+      }
+      if (pmOfficeSession && backToOffice744) {
+        await pmOfficeService.pauseSession(pmOfficeSession.id);
+        setBackToOffice744Flag(false);
+        await loadActiveSession();
+      }
+      setShowBackToOfficeChoice(false);
+      await handleStartRoute();
+    } catch (error) {
+      console.error('Error going back out to street:', error);
+      alert(error.message || 'Failed to restart street time');
     }
   };
 
@@ -762,7 +1167,7 @@ export default function TodayScreen() {
       setPmOfficeTime(0);
       setNotes('');
       setShowNotes(false);
-      console.log('PM Office ended');
+      setBackToOffice744Flag(false);
     } catch (error) {
       console.error('Error ending PM Office:', error);
       alert(error.message || 'Failed to end PM Office timer');
@@ -775,7 +1180,6 @@ export default function TodayScreen() {
     try {
       await pmOfficeService.pauseSession(pmOfficeSession.id);
       loadActiveSession();
-      console.log('PM Office paused');
     } catch (error) {
       console.error('Error pausing PM Office:', error);
       alert(error.message || 'Failed to pause PM Office timer');
@@ -788,7 +1192,6 @@ export default function TodayScreen() {
     try {
       await pmOfficeService.resumeSession(pmOfficeSession.id);
       loadActiveSession();
-      console.log('PM Office resumed');
     } catch (error) {
       console.error('Error resuming PM Office:', error);
       alert(error.message || 'Failed to resume PM Office timer');
@@ -824,9 +1227,7 @@ export default function TodayScreen() {
       // ✅ NEW: Auto-end any active off-route timers first
       const activeOffRoute = await offRouteService.getActiveOffRouteSession();
       if (activeOffRoute) {
-        console.log('⚠️ Found active off-route session during route completion - ending it automatically...');
         await offRouteService.endOffRouteActivity({ resumeStreet: false }); // completing: never invent a 721 tail
-        console.log('✓ Off-route timer auto-ended');
       
       // Reload sessions to update UI
       await loadStreetTimeSession();
@@ -835,15 +1236,12 @@ export default function TodayScreen() {
       let actualStreetMinutes = 0;
       
       if (streetTimeSession && !streetTimeSession.end_time) {
-        console.log('Ending street timer before opening dialog...');
         const endedSession = await streetTimeService.endSession(streetTimeSession.id);
         actualStreetMinutes = totalStreetMinutesFromEnded(endedSession, accumulatedStreetSeconds);
         setAccumulatedStreetSeconds(0);
 
         setCompletedStreetTimeMinutes(actualStreetMinutes);
         setStreetStartTime(streetTimeSession.start_time);
-
-        console.log(`✓ Street timer ended (summed segments): ${actualStreetMinutes} minutes`);
 
         setStreetTimeSession(null);
         setStreetTime(0);
@@ -865,7 +1263,6 @@ export default function TodayScreen() {
           const preload = Math.max(0, Number(useRouteStore.getState().streetPreloadSeconds || 0) || 0);
           actualStreetMinutes = Math.round(dbMinutes + preload / 60);
           setCompletedStreetTimeMinutes(actualStreetMinutes);
-          console.log(`\u2713 Street time recovered from ended 721 segments: ${actualStreetMinutes} minutes`);
         }
       }
       
@@ -905,7 +1302,6 @@ export default function TodayScreen() {
       }
       
       if (runningLong && predictedStreetMinutes > 0) {
-        console.log(`Route running long: ${actualStreetMinutes} min (predicted: ${predictedStreetMinutes} min)`);
         setShowForgotRouteDialog(true);
       } else {
         setShowCompletionDialog(true);
@@ -917,8 +1313,6 @@ export default function TodayScreen() {
   };
 
   const handleCompleteRoute = async (completionData) => {
-    console.log('handleCompleteRoute - currentRouteId:', currentRouteId);
-    console.log('handleCompleteRoute - prediction:', prediction);
 
     if (!currentRouteId) {
       console.error('No currentRouteId found in store');
@@ -957,13 +1351,11 @@ export default function TodayScreen() {
 
       if (streetTimeSession && !streetTimeSession.end_time) {
         try {
-          console.log('Auto-ending active street time session during route completion...');
           const endedSession = await streetTimeService.endSession(streetTimeSession.id);
           streetTimeMinutes = totalStreetMinutesFromEnded(endedSession, accumulatedStreetSeconds);
 
           setCompletedStreetTimeMinutes(streetTimeMinutes);
           setStreetStartTime(streetTimeSession.start_time);
-          console.log(`✓ Street time preserved during completion (summed segments): ${streetTimeMinutes} minutes (started at ${streetTimeSession.start_time})`);
 
           setStreetTimeSession(null);
           setStreetTime(0);
@@ -972,6 +1364,25 @@ export default function TodayScreen() {
           console.error('Error stopping street time during route completion:', error);
           alert('Warning: Failed to automatically stop street time. Please verify your street time entry.');
         }
+      }
+
+      // End a mid-day 722 segment if one is still running (the
+      // carrier End Toured from the office on a split day), then
+      // read today's mid-day segments back for the office total.
+      let amSegments = [];
+      if (amOfficeSession && !amOfficeSession.end_time) {
+        try {
+          await amOfficeService.endSession(amOfficeSession.id);
+          setAmOfficeSession(null);
+          setAmOfficeTime(0);
+        } catch (error) {
+          console.error('Error stopping AM Office during route completion:', error);
+        }
+      }
+      try {
+        amSegments = await amOfficeService.getTodaySegments(currentRouteId);
+      } catch (e) {
+        console.warn('[TodayScreen] Could not read mid-day 722 segments at End Tour:', e?.message || e);
       }
 
       if (pmOfficeSession && !pmOfficeSession.ended_at) {
@@ -1054,13 +1465,10 @@ export default function TodayScreen() {
       // Allow up to 8 hours just in case of oddball days (late trucks, etc.).
       if ((!todayInputs.actualOfficeTime || todayInputs.actualOfficeTime <= 0) && calculatedOfficeTime >= 0 && calculatedOfficeTime <= 480) {
         actualOfficeTime = calculatedOfficeTime;
-        console.log(`✓ Actual 722 office time calculated from time-of-day: ${calculatedOfficeTime} minutes (${startTimeStr} → ${leaveTimeStr})`);
       }
       
       const actualStreetTime = completionData.streetTime || streetTimeMinutes || 0;
-      const actualTotalMinutes = actualOfficeTime + actualStreetTime + pmOfficeTimeMinutes;
       const tourLengthMinutes = (currentRoute?.tourLength || 8.5) * 60;
-      const actualOvertime = Math.max(0, actualTotalMinutes - tourLengthMinutes);
 
       const actualLeaveTime = streetTimeSession?.start_time
         ? new Date(streetTimeSession.start_time).toLocaleTimeString('en-US', {
@@ -1094,9 +1502,15 @@ export default function TodayScreen() {
         return Math.round(mins);
       })();
 
-      const officeMinutesFinal = (Number(actualOfficeTime || 0) > 0)
-        ? actualOfficeTime
-        : (recoveredOfficeMinutes ?? 0);
+      // The day's office minutes: the morning 722 plus any mid-day
+      // 722 casing segments from a split day (zero on a normal day,
+      // so this is the old value whenever Back to Office never ran).
+      const officeMinutesFinal = totalOfficeMinutes(
+        (Number(actualOfficeTime || 0) > 0) ? actualOfficeTime : (recoveredOfficeMinutes ?? 0),
+        amSegments,
+      );
+      const actualTotalMinutes = officeMinutesFinal + actualStreetTime + pmOfficeTimeMinutes;
+      const actualOvertime = Math.max(0, actualTotalMinutes - tourLengthMinutes);
 
       const historyData = {
         date: today,
@@ -1128,13 +1542,19 @@ export default function TodayScreen() {
         notes: completionData.notes || null,
         safetyTalk: todayInputs.safetyTalk || 0,
         hasBoxholder: todayInputs.hasBoxholder || false,
+        dayFlags: todayInputs.dayFlags || [],
         casingWithdrawalMinutes: todayInputs.casingWithdrawalMinutes || null,
         dailyLog: todayInputs.dailyLog || null,
       };
       
       try {
         if (prediction && typeof prediction === 'object') {
-          const predOfficeTime = prediction.officeTime;
+          // Store the FORMULA office time as predicted_office_time,
+          // never the basis-applied number: history residuals and
+          // the own-average pace factor are both computed against
+          // the 18/8 formula, so storing an adjusted value would
+          // make them chase their own tail (Dec 23, 2026).
+          const predOfficeTime = prediction.officeTimeFormula ?? prediction.officeTime;
           const predStreetTime = prediction.streetTime;
           const predReturnTime = prediction.returnTimeEstimate?.predictedReturnTime;
 
@@ -1194,9 +1614,7 @@ export default function TodayScreen() {
         }
       }
 
-      console.log('Saving route history:', historyData);
       const savedHistory = await saveRouteHistory(currentRouteId, historyData);
-      console.log('Route history saved:', savedHistory);
 
       addHistoryEntry(savedHistory);
 
@@ -1204,6 +1622,18 @@ export default function TodayScreen() {
       // Accuracy takes it out; street_time already excludes it.
       const offRouteMap = offRouteByDate(await offRouteService.fetchOffRouteRows(currentRouteId));
       const todayOffRoute = offRouteMap[historyData.date] || { minutes: 0, intervals: [] };
+
+      // Today's timeline for the End of Day Review: every timer
+      // block the day actually ran, in order. Read-only display; a
+      // failed read just leaves the review without the card. Break
+      // rows stay out: the review already covers breaks elsewhere.
+      let dayTimeline = [];
+      try {
+        const rows = await getOperationCodeRowsForDate(currentRouteId, historyData.date);
+        dayTimeline = buildTimeline((rows || []).filter((r) => !String(r?.code || '').startsWith('BRK_')));
+      } catch (e) {
+        console.warn('[TodayScreen] Could not load day timeline for EOD review:', e?.message || e);
+      }
 
       const reportData = {
         date: historyData.date,
@@ -1234,9 +1664,11 @@ export default function TodayScreen() {
         penaltyOvertime: 0,
         workOffRouteTime: todayOffRoute.minutes,
         auxiliaryAssistance: historyData.auxiliaryAssistance || false,
+        assistanceMinutes: historyData.assistanceMinutes || 0,
         mailNotDelivered: historyData.mailNotDelivered || false,
         notes: historyData.notes || null,
         weekTotal: 0,
+        timeline: dayTimeline,
         // End of Day insight cards (Dec 17 2026), each removable
         // on its own. Morning pieces prefer the frozen snapshot;
         // the live prediction at completion is the fallback.
@@ -1261,6 +1693,7 @@ export default function TodayScreen() {
       setEodReportData(reportData);
       setShowEodReport(true);
       setShowCompletionDialog(false);
+      setBackToOffice744Flag(false);
       setRouteStarted(false);
       setStreetPreloadSeconds(0);
       setCompletedStreetTimeMinutes(null);
@@ -1275,9 +1708,7 @@ export default function TodayScreen() {
           minute: '2-digit'
         })
       });
-      console.log('✓ Cleared 721 timer start time from state');
 
-      console.log('Route completed successfully');
     } catch (error) {
       console.error('Error completing route:', error);
       alert(`Failed to save route data: ${error.message || 'Unknown error'}.`);
@@ -1286,7 +1717,6 @@ export default function TodayScreen() {
 
   const handleForgotRouteCorrect = async (correctionData) => {
     try {
-      console.log('Applying route correction:', correctionData);
       setCompletedStreetTimeMinutes(correctionData.correctedStreetMinutes);
       setShowForgotRouteDialog(false);
       setShowCompletionDialog(true);
@@ -1303,6 +1733,47 @@ export default function TodayScreen() {
 
   const handleForgotRouteCancel = () => {
     setShowForgotRouteDialog(false);
+  };
+
+  // --- 30-Second End-of-Day Review (display only) ---
+  // Everything below is read from the same state the End Tour save
+  // already uses; nothing is computed for the save and no total here
+  // feeds handleCompleteRoute. Break/lunch minutes come from the
+  // recorded breakEvents (the single event each break/lunch writes,
+  // timer or check-off), falling back to the recorded start/end span
+  // on the slot when an event has no seconds.
+  const recordedEventMinutes = (matches) => {
+    const secs = (breakEvents || [])
+      .filter(matches)
+      .reduce((sum, ev) => sum + (Number(ev?.seconds) || 0), 0);
+    return secs > 0 ? Math.round(secs / 60) : null;
+  };
+  const recordedSpanMinutes = (start, end) =>
+    start && end && end > start ? Math.round((end - start) / 60000) : null;
+  const slotMatches = (slot) => (ev) =>
+    ev?.kind === slot || (ev?.kind === 'break' && ev?.allocation === slot);
+  const endOfDayReview = {
+    parcels: todayInputs.parcels || 0,
+    // The same total handed to the End Tour dialog as
+    // calculatedStreetTime (recovered/ended 721 segments included).
+    streetMinutes: completedStreetTimeMinutes,
+    breaks: [
+      {
+        label: 'Break #1',
+        taken: !!break1Taken,
+        minutes: recordedEventMinutes(slotMatches('break1')) ?? recordedSpanMinutes(break1StartTime, break1EndTime),
+      },
+      {
+        label: 'Break #2',
+        taken: !!break2Taken,
+        minutes: recordedEventMinutes(slotMatches('break2')) ?? recordedSpanMinutes(break2StartTime, break2EndTime),
+      },
+    ],
+    lunch: {
+      taken: !!lunchTaken,
+      minutes: recordedEventMinutes((ev) => ev?.kind === 'lunch') ?? recordedSpanMinutes(lunchStartTime, lunchEndTime),
+    },
+    stuckFlags: todayStuckFlags,
   };
 
   const handleBannerSnooze = () => {
@@ -1373,9 +1844,6 @@ export default function TodayScreen() {
     const delta = (todayInputs.letters || 0) - baselineAverages.letters;
     if (Math.abs(delta) >= 0.5) drivers.push(`Letters ${delta > 0 ? '+' : ''}${delta.toFixed(1)} ft vs your avg (${baselineAverages.letters.toFixed(1)}).`);
   }
-
-  if (todayInputs.dailyLog?.lateMail) drivers.unshift('Late mail / delayed distribution.');
-  if (todayInputs.dailyLog?.lateParcels) drivers.unshift('Late parcels / delayed Amazon.');
 
   const modelConfidence = prediction?.returnTimeEstimate?.confidence || prediction?.prediction?.confidence;
 
@@ -1454,11 +1922,28 @@ export default function TodayScreen() {
     const devParts = [];
     if (dev.loadDeviationMinutes) devParts.push(`load ran ${Math.abs(dev.loadDeviationMinutes)} min ${dev.loadDeviationMinutes > 0 ? 'over' : 'under'} typical`);
     if (dev.officeDeviationMinutes) devParts.push(`office ran ${Math.abs(dev.officeDeviationMinutes)} min ${dev.officeDeviationMinutes > 0 ? 'over' : 'under'} the estimate`);
+    const ob = prediction.officeBasis || null;
+    const officeMin = (m) => `about ${Math.round(m)} min`;
+    // The carrier's pace as a whole percent of the standard (Dana,
+    // Dec 23, 2026: the option is named for this number). Only shown
+    // where the factor is actually applied or ready; never invented.
+    const obPct = ob && Number.isFinite(ob.factor) && ob.factor > 0
+      ? Math.round(ob.factor * 100)
+      : null;
     return {
       headline: fmt(prediction.safeDepartTime || prediction.projectedDepartTime),
       split: prediction.leaveOfficeTime
         ? `Office done about ${fmt(prediction.leaveOfficeTime)} + ${loadText}.`
         : `${loadText}.`,
+      basis: ob
+        ? (ob.used === 'ownAverage'
+          ? `Office basis: Your % to Standard${obPct != null ? ` (${obPct}%)` : ''} (${officeMin(prediction.officeTime || 0)} of office). Standard 18/8 would say ${officeMin(ob.standardMinutes)}.`
+          : ob.learning
+            ? `Office basis: Standard 18/8 (${officeMin(ob.standardMinutes)} of office). Your % to Standard is still learning (${ob.daysUsed} of ${ob.minDays} days logged), so the standard is running.`
+            : ob.ownAverageMinutes != null
+              ? `Office basis: Standard 18/8 (${officeMin(ob.standardMinutes)} of office). Your % to Standard${obPct != null ? ` (${obPct}%)` : ''} would say ${officeMin(ob.ownAverageMinutes)}.`
+              : `Office basis: Standard 18/8 (${officeMin(ob.standardMinutes)} of office).`)
+        : null,
       middle: safe.applied && safe.marginMinutes > 0 && prediction.pointDepartTime
         ? `Middle estimate ${fmt(prediction.pointDepartTime)} — the time above adds a ${safe.marginMinutes} min safety margin, so you beat it on about 4 of 5 mornings like this.`
         : null,
@@ -1487,7 +1972,6 @@ export default function TodayScreen() {
               </div>
               <button
                 onClick={async () => {
-                  console.log('[TodayScreen] Manual volume autosave retry...');
                   const payload = pendingVolumesPayloadRef.current;
                   if (!payload) {
                     setVolumesSaveError('No volumes to save (data lost)');
@@ -1496,7 +1980,6 @@ export default function TodayScreen() {
                   try {
                     await upsertTodayVolumes(payload);
                     setVolumesSaveError(null);
-                    console.log('[TodayScreen] ✓ Manual retry succeeded');
                   } catch (e) {
                     setVolumesSaveError(e?.message || String(e));
                     console.error('[TodayScreen] Manual retry failed:', e);
@@ -1513,7 +1996,7 @@ export default function TodayScreen() {
       <div>
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-3xl font-bold tracking-tight text-gray-900">Today</h1>
+            <h1 className="text-3xl font-bold tracking-tight text-gray-900">Office</h1>
             <p className="text-sm text-gray-500 mt-1">{format(date, 'EEEE, MMMM d, yyyy')}</p>
           </div>
           <div className="text-right">
@@ -1636,6 +2119,28 @@ export default function TodayScreen() {
               {departDisplay.middle && (
                 <p className="text-xs text-gray-500 mt-1">{departDisplay.middle}</p>
               )}
+              {departDisplay.basis && (
+                <p className="text-xs text-gray-700 mt-1">{departDisplay.basis}</p>
+              )}
+              <div className="flex gap-2 mt-2">
+                {[
+                  { value: 'standard', label: 'Standard 18/8' },
+                  { value: 'ownAverage', label: 'Your % to Standard' },
+                ].map((opt) => {
+                  const on = officeBasis === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => handleOfficeBasisChange(opt.value)}
+                      className={`px-3 py-1.5 rounded-full border text-xs font-medium transition-colors ${on ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-gray-300 text-gray-700 hover:border-blue-400'}`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -1669,7 +2174,6 @@ export default function TodayScreen() {
               </ul>
             </div>
           </div>
-
 
           <p className="text-[11px] text-gray-500 mt-3">
             Built by carriers for carriers. Personal planning tool—follow local instructions.
@@ -1807,39 +2311,104 @@ export default function TodayScreen() {
             onChange={(e) => handleInputChange('dps', e.target.value)}
             placeholder="0"
           />
+          <div>
+            <Input
+              label="Flats (Ft)"
+              type="number"
+              step="0.1"
+              value={todayInputs.flats || ''}
+              onChange={(e) => handleInputChange('flats', e.target.value)}
+              placeholder="0.0"
+            />
+            <div className="flex gap-2 -mt-2 mb-4">
+              <button
+                type="button"
+                className="btn-secondary flex-1"
+                aria-label="Roll to a flats footage value"
+                onClick={() => setWheelField('flats')}
+              >
+                Roll
+              </button>
+              <button
+                type="button"
+                className="btn-secondary flex-1"
+                aria-label="Count buckets for a flats footage value"
+                onClick={() => setBucketField('flats')}
+              >
+                Buckets
+              </button>
+            </div>
+          </div>
+          <div>
+            <Input
+              label="Letters (Ft)"
+              type="number"
+              step="0.1"
+              value={todayInputs.letters || ''}
+              onChange={(e) => handleInputChange('letters', e.target.value)}
+              placeholder="0.0"
+            />
+            <div className="flex gap-2 -mt-2 mb-4">
+              <button
+                type="button"
+                className="btn-secondary flex-1"
+                aria-label="Roll to a letters footage value"
+                onClick={() => setWheelField('letters')}
+              >
+                Roll
+              </button>
+            </div>
+          </div>
+          <div>
+            <Input
+              label="Curtailed Flats (Ft)"
+              type="number"
+              step="0.1"
+              value={todayInputs.curtailedFlats || ''}
+              onChange={(e) => handleInputChange('curtailedFlats', e.target.value)}
+              placeholder="0.0"
+            />
+            <div className="flex gap-2 -mt-2 mb-4">
+              <button
+                type="button"
+                className="btn-secondary flex-1"
+                aria-label="Roll to a curtailed flats footage value"
+                onClick={() => setWheelField('curtailedFlats')}
+              >
+                Roll
+              </button>
+              <button
+                type="button"
+                className="btn-secondary flex-1"
+                aria-label="Count buckets for a curtailed flats footage value"
+                onClick={() => setBucketField('curtailedFlats')}
+              >
+                Buckets
+              </button>
+            </div>
+          </div>
+          <div>
+            <Input
+              label="Curtailed Letters (Ft)"
+              type="number"
+              step="0.1"
+              value={todayInputs.curtailedLetters || ''}
+              onChange={(e) => handleInputChange('curtailedLetters', e.target.value)}
+              placeholder="0.0"
+            />
+            <div className="flex gap-2 -mt-2 mb-4">
+              <button
+                type="button"
+                className="btn-secondary flex-1"
+                aria-label="Roll to a curtailed letters footage value"
+                onClick={() => setWheelField('curtailedLetters')}
+              >
+                Roll
+              </button>
+            </div>
+          </div>
           <Input
-            label="Flats (Ft)"
-            type="number"
-            step="0.1"
-            value={todayInputs.flats || ''}
-            onChange={(e) => handleInputChange('flats', e.target.value)}
-            placeholder="0.0"
-          />
-          <Input
-            label="Letters (Ft)"
-            type="number"
-            step="0.1"
-            value={todayInputs.letters || ''}
-            onChange={(e) => handleInputChange('letters', e.target.value)}
-            placeholder="0.0"
-          />
-          <Input
-            label="Curtailed Flats (Ft)"
-            type="number"
-            step="0.1"
-            value={todayInputs.curtailedFlats || ''}
-            onChange={(e) => handleInputChange('curtailedFlats', e.target.value)}
-            placeholder="0.0"
-          />
-          <Input
-            label="Curtailed Letters (Ft)"
-            type="number"
-            step="0.1"
-            value={todayInputs.curtailedLetters || ''}
-            onChange={(e) => handleInputChange('curtailedLetters', e.target.value)}
-            placeholder="0.0"
-          />
-          <Input
+            id="today-parcels-input"
             label="Parcels"
             type="number"
             value={todayInputs.parcels || ''}
@@ -1890,7 +2459,7 @@ export default function TodayScreen() {
               }}
               className="w-5 h-5 shrink-0 text-blue-600"
             />
-            <span className="text-sm text-gray-700">Boxholder/EDDM</span>
+            <span className="text-sm text-gray-700">Boxholder/ECRWSS</span>
           </label>
           <p className="text-xs text-gray-500 pl-6">
             Average street time uses last X Boxholder days (with fallback to overall average if needed).
@@ -1950,6 +2519,84 @@ export default function TodayScreen() {
               ) : null}
             </div>
           ) : null}
+
+          {/* Day flags (Dana, Dec 22, 2026): the carrier's own named
+              day markers, in the same checkbox family as the boxholder
+              rows above — same size, same autosave, one tap. A flag is
+              a marker on the day, never added volume. */}
+          {activeDayFlags(routeDayFlags).map((flag) => (
+            <label key={flag.id} className="flex items-center gap-3 cursor-pointer py-1">
+              <input
+                type="checkbox"
+                checked={(todayInputs.dayFlags || []).includes(flag.id)}
+                onChange={(e) => handleToggleDayFlag(flag.id, e.target.checked)}
+                className="w-5 h-5 shrink-0 text-blue-600"
+              />
+              <span className="text-sm text-gray-700">{flag.name}</span>
+              {isUsuallyOn(flag, today) && (
+                <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">
+                  usually today
+                </span>
+              )}
+            </label>
+          ))}
+
+          {canAddDayFlag(routeDayFlags) ? (
+            showAddFlag ? (
+              <div className="pl-6 space-y-2 pt-1">
+                <input
+                  type="text"
+                  value={newFlagName}
+                  onChange={(e) => setNewFlagName(e.target.value)}
+                  placeholder="Name it — Newspaper, ADVO…"
+                  maxLength={DAY_FLAG_NAME_MAX}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                  autoFocus
+                />
+                <div className="flex items-center gap-2">
+                  <label className="text-xs text-gray-600" htmlFor="new-flag-weekday">Usually on</label>
+                  <select
+                    id="new-flag-weekday"
+                    value={newFlagWeekday}
+                    onChange={(e) => setNewFlagWeekday(e.target.value)}
+                    className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
+                  >
+                    <option value="">No set day</option>
+                    {WEEKDAY_LABELS.map((label, i) => (
+                      <option key={label} value={i}>{label}</option>
+                    ))}
+                  </select>
+                </div>
+                <p className="text-xs text-gray-500">
+                  The usual day is just a reminder tag — the app never checks the box for you.
+                </p>
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={handleAddDayFlag} disabled={!newFlagName.trim() || flagBusy}>
+                    {flagBusy ? 'Adding…' : 'Add and check today'}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => { setShowAddFlag(false); setNewFlagName(''); setNewFlagWeekday(''); }}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowAddFlag(true)}
+                className="text-sm text-blue-600 font-medium hover:text-blue-700 py-1"
+              >
+                + Add your own
+              </button>
+            )
+          ) : (
+            <p className="text-xs text-gray-500">
+              Up to 4 flags on a route. Manage them in Settings → My Routes → Day flags.
+            </p>
+          )}
         </div>
       </Card>
 
@@ -2016,6 +2663,17 @@ export default function TodayScreen() {
 
           <p className="text-xs text-blue-700 text-center">
             Timer will stop automatically when you start 744 PM Office or complete your route
+          </p>
+
+          <Button
+            onClick={handleBackToOffice}
+            variant="secondary"
+            className="w-full mt-4 py-4 text-base"
+          >
+            Back to Office (pause street time)
+          </Button>
+          <p className="text-xs text-gray-500 text-center mt-2">
+            Going back in mid-route, then out again? Pause here and the app keeps both street runs.
           </p>
         </Card>
       )}
@@ -2159,12 +2817,67 @@ export default function TodayScreen() {
             Stop PM Office Timer
           </Button>
 
+          {backToOffice744 && !pmOfficeSession.is_paused && (
+            <Button
+              onClick={handleBackOutToStreet}
+              variant="secondary"
+              className="w-full mt-2 py-4 text-base"
+            >
+              Back Out to Street (pause 744)
+            </Button>
+          )}
+
           <Button
             onClick={handleCompleteRouteClick}
             variant="secondary"
             className="w-full mt-2"
           >
             End Tour (stop 744)
+          </Button>
+        </Card>
+      )}
+
+      {amOfficeSession && (
+        <Card>
+          <div className="flex items-center gap-3 mb-4">
+            <div className="w-12 h-12 bg-indigo-600 rounded-full flex items-center justify-center animate-pulse">
+              <Clock className="w-6 h-6 text-white" />
+            </div>
+            <div className="flex-1">
+              <h3 className="text-lg font-bold text-gray-900">
+                722 AM OFFICE ACTIVE
+              </h3>
+              <p className="text-xs text-gray-600">
+                Started at {new Date(amOfficeSession.start_time).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-gray-50 rounded-lg p-6 mb-4 border border-gray-200">
+            <div className="text-center">
+              <div className="text-5xl font-bold text-indigo-600 mb-2 font-mono tabular-nums tracking-tight">
+                {streetTimeService.formatDuration(amOfficeTime)}
+              </div>
+              <p className="text-sm text-gray-600">
+                {Math.floor(amOfficeTime / 60)} minutes back in the office
+              </p>
+            </div>
+          </div>
+
+          <p className="text-xs text-indigo-700 text-center mb-4">
+            You are casing in the office. Your street time is paused and banked, both runs count.
+          </p>
+
+          <Button onClick={handleBackOutToStreet} className="w-full py-4 text-base">
+            Back Out to Street
+          </Button>
+
+          <Button
+            onClick={handleCompleteRouteClick}
+            variant="secondary"
+            className="w-full mt-2"
+          >
+            End Tour
           </Button>
         </Card>
       )}
@@ -2210,6 +2923,13 @@ export default function TodayScreen() {
                         {prediction?.loadTruckTime ? ` + load ${Math.round(prediction.loadTruckTime)} min${prediction.loadTruckTimeSource === 'actual' ? ' (recorded)' : ' (est.)'}` : ''}
                       </p>
                     )}
+                    {prediction?.officeBasis && (
+                      <p className="text-xs text-gray-500 mt-1">
+                        Office basis: {prediction.officeBasis.used === 'ownAverage' ? 'Your % to Standard' : 'Standard 18/8'}
+                        {prediction.officeBasis.used === 'ownAverage' && Number.isFinite(prediction.officeBasis.factor) && prediction.officeBasis.factor > 0 ? ` (${Math.round(prediction.officeBasis.factor * 100)}%)` : ''}
+                        {prediction.officeBasis.learning ? ' (your % to Standard is still learning)' : ''}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <p className="text-xs text-gray-500">Actual 721 Start</p>
@@ -2249,14 +2969,16 @@ export default function TodayScreen() {
             )}
 
             {!pmOfficeSession && (
-              <Button
-                onClick={handleStartPmOffice}
-                variant="secondary"
-                className="w-full flex items-center justify-center gap-2"
-              >
-                <Clock className="w-5 h-5" />
-                Start 744 PM Office
-              </Button>
+              <div id="today-start-744" className={highlight744 ? 'rounded-lg ring-4 ring-amber-400 transition-shadow' : 'rounded-lg'}>
+                <Button
+                  onClick={handleStartPmOfficeNormal}
+                  variant="secondary"
+                  className="w-full flex items-center justify-center gap-2"
+                >
+                  <Clock className="w-5 h-5" />
+                  Start 744 PM Office
+                </Button>
+              </div>
             )}
             <Button
               onClick={() => setShowWorkOffRouteModal(true)}
@@ -2281,121 +3003,39 @@ export default function TodayScreen() {
         )}
       </Card>
 
-      <Card>
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-bold text-gray-900">Daily Log (Quick)</h3>
+      {showBackToOfficeChoice && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
+          <div className="bg-white rounded-lg max-w-lg w-full overflow-hidden">
+            <div className="p-6">
+              <h2 className="text-xl font-bold text-gray-900 mb-2">Back to Office</h2>
+              <p className="text-sm text-gray-600 mb-4">
+                Your street time is paused and banked. What are you going back in for?
+              </p>
+
+              <div className="space-y-3">
+                <Button onClick={handleBackToOffice722} className="w-full py-4 text-lg">
+                  Casing mail (722)
+                </Button>
+                <Button onClick={handleBackToOffice744} variant="secondary" className="w-full py-4 text-lg">
+                  PM office work (744)
+                </Button>
+              </div>
+
+              <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3 mt-4">
+                Pausing here makes today a split day. The app will not learn street times from today. Your totals and pay still count, and office casing still counts.
+              </p>
+
+              <Button
+                onClick={handleBackOutToStreet}
+                variant="secondary"
+                className="w-full mt-4"
+              >
+                Never mind, back out to street
+              </Button>
+            </div>
+          </div>
         </div>
-
-        <div className="space-y-4">
-          <label className="flex items-center gap-3 text-sm text-gray-700 cursor-pointer">
-            <input
-              type="checkbox"
-              className="w-5 h-5 shrink-0 text-blue-600"
-              checked={todayInputs.dailyLog?.lateMail || false}
-              onChange={(e) => updateTodayInputs({
-                dailyLog: {
-                  ...(todayInputs.dailyLog || {}),
-                  lateMail: e.target.checked,
-                }
-              })}
-            />
-            Late mail
-          </label>
-
-          <label className="flex items-center gap-3 text-sm text-gray-700 cursor-pointer">
-            <input
-              type="checkbox"
-              className="w-5 h-5 shrink-0 text-blue-600"
-              checked={todayInputs.dailyLog?.lateParcels || false}
-              onChange={(e) => updateTodayInputs({
-                dailyLog: {
-                  ...(todayInputs.dailyLog || {}),
-                  lateParcels: e.target.checked,
-                }
-              })}
-            />
-            Late parcels / late Amazon
-          </label>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Casing interruptions (min)"
-              type="number"
-              value={todayInputs.dailyLog?.casingInterruptionsMinutes || ''}
-              onChange={(e) => updateTodayInputs({
-                dailyLog: {
-                  ...(todayInputs.dailyLog || {}),
-                  casingInterruptionsMinutes: parseInt(e.target.value, 10) || 0,
-                }
-              })}
-              placeholder="0"
-              className="mb-0"
-            />
-            <Input
-              label="Waiting on parcels (min)"
-              type="number"
-              value={todayInputs.dailyLog?.waitingOnParcelsMinutes || ''}
-              onChange={(e) => updateTodayInputs({
-                dailyLog: {
-                  ...(todayInputs.dailyLog || {}),
-                  waitingOnParcelsMinutes: parseInt(e.target.value, 10) || 0,
-                }
-              })}
-              placeholder="0"
-              className="mb-0"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <Input
-              label="Accountables (min)"
-              type="number"
-              value={todayInputs.dailyLog?.accountablesMinutes || ''}
-              onChange={(e) => updateTodayInputs({
-                dailyLog: {
-                  ...(todayInputs.dailyLog || {}),
-                  accountablesMinutes: parseInt(e.target.value, 10) || 0,
-                }
-              })}
-              placeholder="0"
-              className="mb-0"
-            />
-            <Input
-              label="Other delays (min)"
-              type="number"
-              value={todayInputs.dailyLog?.otherDelayMinutes || ''}
-              onChange={(e) => updateTodayInputs({
-                dailyLog: {
-                  ...(todayInputs.dailyLog || {}),
-                  otherDelayMinutes: parseInt(e.target.value, 10) || 0,
-                }
-              })}
-              placeholder="0"
-              className="mb-0"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Notes (optional)</label>
-            <textarea
-              value={todayInputs.dailyLog?.notes || ''}
-              onChange={(e) => updateTodayInputs({
-                dailyLog: {
-                  ...(todayInputs.dailyLog || {}),
-                  notes: e.target.value,
-                }
-              })}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
-              rows="3"
-              placeholder="Anything unusual today?"
-            />
-          </div>
-
-          <p className="text-xs text-gray-500">
-            This is for your records and to help RouteWise learn why today ran long/short.
-          </p>
-        </div>
-      </Card>
+      )}
 
       {showPmOfficePrompt && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
@@ -2493,6 +3133,43 @@ export default function TodayScreen() {
         </div>
       )}
 
+      {wheelField && (
+        <VolumeWheel
+          label={
+            {
+              flats: 'Flats (Ft)',
+              letters: 'Letters (Ft)',
+              curtailedFlats: 'Curtailed Flats (Ft)',
+              curtailedLetters: 'Curtailed Letters (Ft)',
+            }[wheelField]
+          }
+          currentValue={Number(todayInputs[wheelField] || 0)}
+          averageValue={
+            wheelField === 'flats'
+              ? baselineAverages.flats
+              : wheelField === 'letters'
+                ? baselineAverages.letters
+                : 0
+          }
+          onCommit={(v) => handleInputChange(wheelField, String(v))}
+          onClose={() => setWheelField(null)}
+        />
+      )}
+
+      {bucketField && (
+        <BucketCounter
+          label={
+            {
+              flats: 'Flats (Ft)',
+              curtailedFlats: 'Curtailed Flats (Ft)',
+            }[bucketField]
+          }
+          currentValue={Number(todayInputs[bucketField] || 0)}
+          onCommit={(v) => handleInputChange(bucketField, String(v))}
+          onClose={() => setBucketField(null)}
+        />
+      )}
+
       {showCompletionDialog && (
         <RouteCompletionDialog
           prediction={prediction || { officeTime: 0, streetTime: 0, clockOutTime: null, returnTime: null }}
@@ -2500,6 +3177,7 @@ export default function TodayScreen() {
           calculatedStreetTime={completedStreetTimeMinutes}
           initialAuxiliaryAssistance={!!assistancePrefillRef.current?.auxiliaryAssistance}
           initialAssistanceMinutes={Number(assistancePrefillRef.current?.assistanceMinutes || 0) || 0}
+          review={endOfDayReview}
           onComplete={handleCompleteRoute}
           onCancel={() => setShowCompletionDialog(false)}
         />
@@ -2522,6 +3200,10 @@ export default function TodayScreen() {
           prediction={prediction}
           history={history}
           baseParcels={getCurrentRouteConfig()?.baseParcels ?? null}
+          dayFlagDefs={activeDayFlags(routeDayFlags).map((f) => ({ id: f.id, name: f.name }))}
+          weatherToday={weatherCtxRef.current?.ctx?.todayWeather || null}
+          weatherYesterday={weatherCtxRef.current?.ctx?.yesterdayWeather || null}
+          assistanceToday={assistancePrefillRef.current}
           onClose={() => setShow3996Helper(false)}
         />
       )}
@@ -2536,17 +3218,13 @@ export default function TodayScreen() {
             }, 100);
           }}
           onSessionChange={() => {
-            console.log('🔄 Off-route session changed - scheduling reload...');
             
             setTimeout(async () => {
-              console.log('🔄 [After 1s delay] Now reloading sessions...');
               
               try {
                 await loadStreetTimeSession();
-                console.log('✅ Street time session reloaded');
                 
                 await loadOffRouteSession();
-                console.log('✅ Off-route session reloaded');
               } catch (error) {
                 console.error('❌ Error reloading sessions:', error);
               }

@@ -45,8 +45,6 @@ export const OPERATION_CODES = {
 export const STREET_TIME_CODES = ['721', '736', '732'];
 export const OFFICE_TIME_CODES = ['722', '744'];
 export const LEAVE_CODES = ['080', '086', '088', '082', '085'];
-export const SPECIAL_CODES = ['734', '735', '743'];
-export const NS_DAY_CODES = ['063', '066'];
 
 export function getWorkweekStart(date) {
   const d = new Date(date);
@@ -62,35 +60,6 @@ export function getWorkweekEnd(date) {
   const weekEnd = new Date(weekStart.getTime() + 6 * 86400000);
   weekEnd.setHours(23, 59, 59, 999);
   return weekEnd;
-}
-
-export function isWorkweekAligned(date) {
-  const weekStart = getWorkweekStart(date);
-  return weekStart.getDay() === 6;
-}
-
-export function getWorkweekDates(date) {
-  const start = getWorkweekStart(date);
-  const dates = [];
-  for (let i = 0; i < 7; i++) {
-    const d = new Date(start.getTime() + i * 86400000);
-    dates.push(d);
-  }
-  return dates;
-}
-
-export function validateLunchTime(startTime, lunchStartTime) {
-  const elapsed = (lunchStartTime - startTime) / 60000;
-
-  return {
-    valid: elapsed >= USPS_STANDARDS.LUNCH_MIN_START && elapsed <= USPS_STANDARDS.LUNCH_MAX_START,
-    elapsed: elapsed,
-    message: elapsed < USPS_STANDARDS.LUNCH_MIN_START
-      ? 'Lunch too early (must be after 3 hours)'
-      : elapsed > USPS_STANDARDS.LUNCH_MAX_START
-        ? 'Lunch too late (must be before 6 hours)'
-        : 'Lunch timing valid'
-  };
 }
 
 export function calculatePenaltyOT(hoursWorked, scheduledHours, weeklyHours, isNSDay = false) {

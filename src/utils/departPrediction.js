@@ -50,6 +50,7 @@
  * by hours.
  */
 
+
 export const SAFE_DEPART_PERCENTILE = 0.8;
 export const MIN_RESIDUALS_FOR_SAFE_DEPART = 8;
 
@@ -75,26 +76,110 @@ function usableResiduals(values) {
 }
 
 /**
- * Office residuals from route history: actual 722 - the office time
- * the app predicted that morning (stored predicted_office_time).
- * Excluded days, missing values, and implausible office times are
- * skipped. No December pool: the Dec 17, 2026 analysis found no
- * December 722 effect beyond volume — December's problem is load,
- * which keeps its own December pool in smart-load-monitor.
+ * Usable office days from route history as { actual, predicted }
+ * pairs: the day's actual 722 against the office time the app
+ * predicted that morning (stored predicted_office_time, which is
+ * ALWAYS the 18/8 formula value — predictionService stores
+ * officeTimeFormula there, never a pace-adjusted number, so these
+ * pairs never chase their own tail). Excluded days, missing values,
+ * and implausible office times are skipped. No December pool: the
+ * Dec 17, 2026 analysis found no December 722 effect beyond
+ * volume — December's problem is load, which keeps its own
+ * December pool in smart-load-monitor.
+ *
+ * This one selector feeds both the residuals below and the
+ * own-average pace factor further down, so the two can never drift
+ * onto different definitions of a usable day.
  */
-export function officeResidualsFromHistory(history) {
-  const residuals = [];
+function usableOfficeDayPairs(history) {
+  const pairs = [];
   for (const day of history || []) {
     if (!day || day.excludeFromAverages || day.exclude_from_averages) continue;
+    // Sideways days COUNT here (Dana's ruling, Dec 23, 2026): DPS is
+    // not cased mail, it arrives sequenced in trays, so a split or
+    // late DPS day leaves the office morning normal and its office
+    // pair is good data. Only street and segment learning leave a
+    // sideways day out (utils/sideways.js).
+    // Split days COUNT here too (Dana, Dec 24, 2026): the day's
+    // office minutes include the mid-day 722 casing segment, and
+    // casing is casing, so the pair is good data. Only street
+    // learning leaves a split day out (utils/splitDay.js).
     const actual = Number(day.officeTime ?? day.office_time ?? 0) || 0;
     const predicted = Number(day.predictedOfficeTime ?? day.predicted_office_time ?? 0) || 0;
     if (actual < 15 || actual > 180) continue;
     if (predicted < 15 || predicted > 180) continue;
-    const residual = actual - predicted;
-    if (Math.abs(residual) > 90) continue; // timer accident, not a morning
-    residuals.push(residual);
+    if (Math.abs(actual - predicted) > 90) continue; // timer accident, not a morning
+    pairs.push({ actual, predicted });
   }
-  return residuals;
+  return pairs;
+}
+
+/**
+ * Office residuals from route history: actual 722 - predicted.
+ */
+export function officeResidualsFromHistory(history) {
+  return usableOfficeDayPairs(history).map((p) => p.actual - p.predicted);
+}
+
+/**
+ * Own-average office pace (Dana, board meeting Dec 23, 2026): the
+ * carrier can run the office estimate on the 18/8 standard or on
+ * their own actual average pace. The pace is a single factor fitted
+ * from the route's own usable days: sum of actual 722 divided by
+ * sum of the formula office time for those same days. A carrier
+ * who cases 10% faster than the formula gets factor 0.9, and
+ * today's formula time scales by it. One ratio of sums (not an
+ * average of daily ratios), so a big-mail day weighs more than a
+ * light one, the same way the morning actually feels.
+ *
+ * Below MIN_OFFICE_PACE_DAYS usable days the factor is reported
+ * but NOT ready: the standard keeps running and the UI says the
+ * average is still learning.
+ */
+export const MIN_OFFICE_PACE_DAYS = 5;
+
+export function officePaceFromHistory(history) {
+  const pairs = usableOfficeDayPairs(history);
+  const daysUsed = pairs.length;
+  if (!daysUsed) {
+    return { factor: null, daysUsed: 0, ready: false, minDays: MIN_OFFICE_PACE_DAYS };
+  }
+  const sumActual = pairs.reduce((s, p) => s + p.actual, 0);
+  const sumPredicted = pairs.reduce((s, p) => s + p.predicted, 0);
+  return {
+    factor: sumPredicted > 0 ? sumActual / sumPredicted : null,
+    daysUsed,
+    ready: daysUsed >= MIN_OFFICE_PACE_DAYS,
+    minDays: MIN_OFFICE_PACE_DAYS,
+  };
+}
+
+/**
+ * Apply the carrier's chosen office-time basis to today's formula
+ * office time. 'ownAverage' only takes over when the pace is ready
+ * (enough usable days); otherwise the standard runs and `learning`
+ * says the carrier asked for their average but it is not there yet.
+ * 'standard' reproduces the formula exactly.
+ */
+export function applyOfficeBasis(formulaMinutes, basis, pace) {
+  const formula = Number(formulaMinutes) || 0;
+  const factor = pace?.factor;
+  if (basis === 'ownAverage' && pace?.ready && Number.isFinite(factor) && factor > 0) {
+    return {
+      minutes: formula * factor,
+      basisUsed: 'ownAverage',
+      learning: false,
+      factor,
+      daysUsed: pace.daysUsed,
+    };
+  }
+  return {
+    minutes: formula,
+    basisUsed: 'standard',
+    learning: basis === 'ownAverage',
+    factor: Number.isFinite(factor) ? factor : null,
+    daysUsed: pace?.daysUsed || 0,
+  };
 }
 
 /**
@@ -200,4 +285,66 @@ export function morningDeviations({
     officeDeviationMinutes,
     totalDeviationMinutes: loadDeviationMinutes + officeDeviationMinutes,
   };
+}
+
+/**
+ * Split-day office-done (Dana, Dec 24, 2026): on a Back to Office
+ * day the street ran in the middle of the office morning, so the
+ * morning projection (route start + total office estimate) is
+ * stale the moment the carrier walks back in. The recompute Dana
+ * approved: projected office-done = back-to-office time + the
+ * office minutes still owed (total estimate minus the morning
+ * office minutes actually worked). Algebraically that is the
+ * morning projection shifted later by exactly the street segment
+ * (back-in time minus first departure), so depart and clock-out,
+ * which ride on office-done, shift by the segment too — the day
+ * really is that much longer.
+ *
+ * The mid-day 722 minutes actually worked since coming back in
+ * floor the projection: once they pass the remaining estimate,
+ * office-done slides with them, and once the segment has ended
+ * (carrier back out), office-done lands on the actual moment the
+ * office work finished. One split is the pinned case; a second
+ * Back to Office the same day still gets the first back-in anchor
+ * plus all mid-day minutes, which stays sane if conservative.
+ *
+ * The double-count trap (the caller owns this half): the morning
+ * office deviation must NOT be applied on top of this anchor. The
+ * remaining-minutes term already contains the morning actual, so
+ * adding (morning actual - total estimate) again would subtract
+ * the morning's early finish twice. predictionService zeroes the
+ * office deviation whenever this projection applies; the load
+ * deviation still applies, it is a different part of the day.
+ *
+ * Returns null when the inputs cannot support the recompute (no
+ * back-in time, no morning actual captured, no office estimate):
+ * the caller keeps the morning projection, byte-identical to a
+ * non-split day.
+ */
+export function splitDayProjection({
+  startTime,
+  totalOfficeMinutes,
+  backToOfficeTime,
+  morningOfficeMinutes,
+  middayOfficeMinutes = 0,
+} = {}) {
+  if (!(startTime instanceof Date) || !Number.isFinite(startTime.getTime())) return null;
+  const backIn = backToOfficeTime instanceof Date
+    ? backToOfficeTime
+    : (backToOfficeTime ? new Date(backToOfficeTime) : null);
+  if (!backIn || !Number.isFinite(backIn.getTime())) return null;
+  if (backIn.getTime() < startTime.getTime()) return null;
+
+  const total = Number(totalOfficeMinutes) || 0;
+  const morning = Number(morningOfficeMinutes) || 0;
+  if (total <= 0 || morning <= 0) return null;
+
+  const remainingOfficeMinutes = Math.max(0, Math.round(total - morning));
+  const midday = Math.max(0, Math.round(Number(middayOfficeMinutes) || 0));
+  const officeDoneTime = new Date(
+    backIn.getTime() + Math.max(remainingOfficeMinutes, midday) * 60000,
+  );
+  const morningProjection = new Date(startTime.getTime() + total * 60000);
+  const shiftMinutes = Math.round((officeDoneTime - morningProjection) / 60000);
+  return { officeDoneTime, remainingOfficeMinutes, shiftMinutes };
 }

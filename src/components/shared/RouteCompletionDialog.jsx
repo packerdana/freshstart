@@ -11,6 +11,7 @@ export default function RouteCompletionDialog({
   calculatedStreetTime = null,
   initialAuxiliaryAssistance = false,
   initialAssistanceMinutes = 0,
+  review = null,
   onComplete,
   onCancel
 }) {
@@ -35,6 +36,12 @@ export default function RouteCompletionDialog({
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
   const [showError, setShowError] = useState(false);
+  // 30-Second End-of-Day Review: when TodayScreen passes a review, it
+  // is this dialog's FIRST step (same modal, no stacked dialog). "Day
+  // looks right" advances to the unchanged End Tour form below, whose
+  // submit is the existing save; "Fix something" is onCancel, which
+  // closes the dialog without saving anything.
+  const [step, setStep] = useState(review ? 'review' : 'details');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -120,6 +127,97 @@ export default function RouteCompletionDialog({
       setLoading(false);
     }
   };
+
+  if (step === 'review' && review) {
+    const flagTime = (at) =>
+      new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    const takenLine = (item) =>
+      !item.taken ? 'Not taken' : item.minutes != null ? `Taken · ${item.minutes} min` : 'Taken';
+    return (
+      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
+        <div className="bg-white rounded-lg max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden">
+          <div className="p-6 pb-0 shrink-0">
+            <h2 className="text-2xl font-bold text-gray-900 mb-2">30-Second Review</h2>
+            <p className="text-sm text-gray-600">
+              The day as recorded. Check it before you end the tour.
+            </p>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto px-6 py-6 space-y-4">
+            <div className="space-y-3">
+              <div className="flex items-baseline justify-between border-b border-gray-100 pb-3">
+                <span className="text-lg font-semibold text-gray-700">Parcels</span>
+                <span className="text-3xl font-extrabold text-gray-900 tabular-nums">{review.parcels}</span>
+              </div>
+              <div className="flex items-baseline justify-between border-b border-gray-100 pb-3">
+                <span className="text-lg font-semibold text-gray-700">Street time</span>
+                <span className="text-3xl font-extrabold text-gray-900 tabular-nums">
+                  {formatMinutesAsTime(review.streetMinutes || 0)}
+                </span>
+              </div>
+              {!(review.streetMinutes > 0) && (
+                <p className="text-sm text-blue-600">
+                  No street time recorded from the 721 timer. You can enter it on the next screen.
+                </p>
+              )}
+              {(review.breaks || []).map((item) => (
+                <div key={item.label} className="flex items-baseline justify-between border-b border-gray-100 pb-3">
+                  <span className="text-lg font-semibold text-gray-700">{item.label}</span>
+                  <span className={`text-xl font-bold ${item.taken ? 'text-gray-900' : 'text-gray-400'}`}>
+                    {takenLine(item)}
+                  </span>
+                </div>
+              ))}
+              <div className="flex items-baseline justify-between border-b border-gray-100 pb-3">
+                <span className="text-lg font-semibold text-gray-700">Lunch</span>
+                <span className={`text-xl font-bold ${review.lunch?.taken ? 'text-gray-900' : 'text-gray-400'}`}>
+                  {takenLine(review.lunch || {})}
+                </span>
+              </div>
+            </div>
+
+            {(review.stuckFlags || []).length > 0 ? (
+              <div className="p-4 rounded-lg border-2 border-amber-400 bg-amber-50">
+                <p className="text-base font-bold text-amber-900">
+                  Stuck {review.stuckFlags.length === 1 ? 'flag' : 'flags'} today ({review.stuckFlags.length})
+                </p>
+                <div className="mt-2 space-y-1.5">
+                  {review.stuckFlags.map((flag) => (
+                    <p key={flag.id} className="text-base text-amber-900">
+                      <span className="font-semibold">{flagTime(flag.at)}</span>
+                      {' · '}{flag.screenLabel}
+                      {flag.step ? <>{' · '}At: <span className="font-semibold">{flag.step}</span></> : ''}
+                      {!flag.synced && <span className="text-sm"> (saved on this phone only)</span>}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <p className="text-base text-gray-600">No stuck flags today</p>
+            )}
+          </div>
+
+          <div className="flex flex-col gap-3 px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-gray-200 bg-white shrink-0">
+            <Button
+              type="button"
+              onClick={() => setStep('details')}
+              className="w-full text-lg py-4"
+            >
+              Day looks right
+            </Button>
+            <Button
+              type="button"
+              onClick={onCancel}
+              variant="secondary"
+              className="w-full"
+            >
+              Fix something
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">

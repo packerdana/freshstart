@@ -97,7 +97,6 @@ export const saveBreakState = async (breakState) => {
       if (insertError) throw insertError;
     }
 
-    console.log('✓ Break state saved to database');
     return true;
   } catch (error) {
     console.error('Error saving break state:', error);
@@ -140,7 +139,6 @@ export const loadBreakState = async () => {
     }
 
     if (!data || !data.day_state || !data.day_state.breakTimers) {
-      console.log('No saved break state found');
       return null;
     }
 
@@ -152,12 +150,10 @@ export const loadBreakState = async () => {
       const sixHours = 6 * 60 * 60 * 1000;
       
       if (timeSinceUpdate > sixHours) {
-        console.log('Saved break state is too old, ignoring');
         return null;
       }
     }
 
-    console.log('✓ Break state loaded from database:', savedState);
     return savedState;
   } catch (error) {
     console.error('Error loading break state:', error);
@@ -214,7 +210,6 @@ export const clearBreakState = async () => {
 
     if (updateError) throw updateError;
 
-    console.log('✓ Break state cleared from database');
     return true;
   } catch (error) {
     console.error('Error clearing break state:', error);

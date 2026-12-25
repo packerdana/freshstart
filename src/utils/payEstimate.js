@@ -1,0 +1,335 @@
+// Pay estimator (Dana, Dec 23, 2026): an OPTIONAL end-of-day line
+// that tells a carrier what the day paid, from the hours the app
+// already recorded and the carrier's rate on the NALC pay chart.
+//
+// Rates: NALC Letter Carrier Pay Schedule, City Carrier Wage Schedule
+// effective March 7, 2026 (Sixth COLA), Grade 2, Full-Time/Part-Time
+// Regular hourly basic rates. Source chart saved with the team notes
+// (routewise-team/pay-estimator/nalc-paychart-2026-03-07.pdf); the
+// step alignment below was verified against the PDF's printed
+// columns, not the text extraction:
+// - Table 1 (career appointment before Jan. 12, 2013) runs A to P.
+//   The chart prints an AA column header over both tables, but
+//   Table 1's first rate sits under A; there is no Table 1 AA rate.
+// - Table 2 (career appointment on or after Jan. 12, 2013) runs B
+//   to P. Steps AA and A were eliminated from Table 2 on July 12,
+//   2025, so those columns print blank.
+// - Table 3 is the CCA schedule; the TE columns are for CCAs with
+//   previous TE service who were on the rolls as of Jan. 10, 2013.
+// - Carrier Technicians get the chart's additional 2.1%, applied
+//   here as an uplift and rounded to the cent (the chart's printed
+//   technician rows match that math).
+// The chart is superseded roughly every March and September (COLAs
+// land the second full pay period after the January and July CPI
+// releases), so this table needs a fresh copy each time NALC posts
+// one. Until then every figure carries the word "estimated", which
+// is Dana's hard rule for anything this module feeds: an estimate,
+// before taxes, never the check itself.
+//
+// When is pay "configured"? Dana's ruling, Dec 23, 2026: table,
+// step, AND anniversary date must all be present. No anniversary
+// date, no estimate, and the End-of-Day Review shows no pay line
+// at all, exactly as if pay were never set up. The anniversary
+// date is the carrier's career appointment date; it is what makes
+// the table choice checkable (Table 1 vs Table 2 turns on Jan. 12,
+// 2013) and it anchors future step-increase rolls.
+//
+// December correction (Dana, Dec 23, 2026, verified against the
+// 2023-2026 National Agreement): there is NO penalty (double)
+// pay during the December penalty overtime exclusion period
+// (Article 8.4.C), but hours past 12 in a day pay two and a half
+// times the base rate year-round, December included (Article
+// 8.4.G). The split below is date-aware for exactly this reason.
+//
+// Day hours come from the app's own recorded totals, the same sum
+// the End Tour sanity check uses: 722 AM office + 721 street + 744
+// PM office minutes on the day's route_history row. The street
+// figure already excludes the unpaid lunch (lunch is never part of
+// those three totals) and includes paid breaks, which is how the
+// app itself totals a day. No new time source is invented here.
+// One correction (Dana, Dec 23, 2026): on a day the carrier got
+// assistance, the recorded street total includes the helper's
+// minutes (it is the route's whole street day, the figure Day
+// History shows), so the logged assistance minutes come back off
+// the street figure before pay is figured. The carrier is never
+// paid for time somebody else worked.
+
+import { getWorkweekStart } from './uspsConstants.js';
+
+// Date keys: history rows carry their date as a YYYY-MM-DD string
+// already, so week membership is string comparison on local keys.
+// (dateKey.js is not imported here: its extensionless imports do
+// not resolve in the Node unit tests, the same reason setupProfile
+// keeps its pure helpers import-free.)
+function localDateKey(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+
+function entryDateKey(entry) {
+  const raw = entry?.date;
+  if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);
+  if (raw instanceof Date && !isNaN(raw)) return localDateKey(raw);
+  return '';
+}
+
+export const PAY_CHART_EFFECTIVE = 'March 7, 2026';
+export const TECHNICIAN_UPLIFT = 1.021;
+
+export const PAY_TABLE_LABELS = {
+  table1: 'Table 1 (hired before Jan. 12, 2013)',
+  table2: 'Table 2 (hired Jan. 12, 2013 or later)',
+  cca: 'CCA (Table 3)',
+};
+
+export const PAY_ROLE_LABELS = {
+  carrier: 'City Carrier',
+  technician: 'Carrier Technician',
+};
+
+// Grade 2 full-time regular hourly rates by step, chart of
+// March 7, 2026. See the header for the step alignment proof.
+export const PAY_RATES = {
+  table1: {
+    A: 32.91, B: 35.13, C: 35.18, D: 36.78, E: 37.01, F: 37.24,
+    G: 37.47, H: 37.70, I: 37.93, J: 38.15, K: 38.39, L: 38.62,
+    M: 38.85, N: 39.08, O: 39.31, P: 40.01,
+  },
+  table2: {
+    B: 25.25, C: 26.33, D: 27.41, E: 28.49, F: 29.57, G: 30.65,
+    H: 31.73, I: 32.81, J: 33.89, K: 34.97, L: 36.05, M: 37.13,
+    N: 38.21, O: 39.29, P: 40.01,
+  },
+  cca: {
+    BB: 21.21, AA: 21.71, BBTE: 22.88, AATE: 23.38,
+  },
+};
+
+export const CCA_STEP_LABELS = {
+  BB: 'BB',
+  AA: 'AA',
+  BBTE: 'BB, with TE service',
+  AATE: 'AA, with TE service',
+};
+
+// [value, label] pairs for pickers, in chart order.
+export function payStepOptions(table) {
+  const rates = PAY_RATES[table];
+  if (!rates) return [];
+  return Object.keys(rates).map((step) => [
+    step,
+    table === 'cca' ? (CCA_STEP_LABELS[step] || step) : 'Step ' + step,
+  ]);
+}
+
+const roundCents = (n) => Math.round(n * 100) / 100;
+
+// The carrier's hourly rate from the chart, or null when the table
+// or step is missing or not on the chart. The technician uplift is
+// applied here so every caller sees the one rate the estimate uses.
+export function hourlyRateFor(pay) {
+  if (!pay) return null;
+  const rates = PAY_RATES[pay.payTable];
+  if (!rates) return null;
+  const base = rates[pay.payStep];
+  if (typeof base !== 'number') return null;
+  return pay.payRole === 'technician' ? roundCents(base * TECHNICIAN_UPLIFT) : base;
+}
+
+// Dana's ruling: all three of table, step, and anniversary date, or
+// there is no estimate. A resolvable chart rate is also required
+// (a step the chosen table does not have is not configured).
+export function isPayConfigured(profile) {
+  if (!profile) return false;
+  if (!profile.payTable || !profile.payStep || !profile.payAnniversary) return false;
+  return hourlyRateFor(profile) != null;
+}
+
+// Short label for review screens, e.g. "Table 1, Step P". Empty
+// string when pay is not fully configured.
+export function paySummaryLabel(profile) {
+  if (!isPayConfigured(profile)) return '';
+  const tableShort = { table1: 'Table 1', table2: 'Table 2', cca: 'CCA Table 3' }[profile.payTable] || '';
+  const step = profile.payTable === 'cca'
+    ? (CCA_STEP_LABELS[profile.payStep] || profile.payStep)
+    : 'Step ' + profile.payStep;
+  const role = profile.payRole === 'technician' ? ', Carrier Technician' : '';
+  return tableShort + ', ' + step + role;
+}
+
+export function formatMoney(n) {
+  if (typeof n !== 'number' || !isFinite(n)) return '';
+  return '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/* ---------- Article 8 daily split ----------
+   Date-aware, per the 2023-2026 National Agreement:
+   - Normal day: the first 8 hours are straight time (1x), hours
+     past 8 up to 10 are overtime (1.5x, Article 8.4.A), hours
+     past 10 up to 12 are penalty (2x, Article 8.4.C), and hours
+     past 12 pay two and a half times (2.5x, Article 8.4.G).
+   - Day inside the December penalty overtime exclusion period:
+     NO penalty tier at all (Article 8.4.C: penalty pay "will not
+     be paid for any hours worked in the month of December"), so
+     hours past 8 up to 12 are all overtime (1.5x), and hours past
+     12 still pay 2.5x, because Article 8.4.G has no December
+     exclusion and applies year-round.
+   "December" in Article 8.4.C means the penalty overtime
+   exclusion period: per the JCAM, four consecutive service weeks
+   identified each year in the Postal Bulletin. The helper below
+   computes it as the four consecutive service weeks (Saturday to
+   Friday) starting with the service week that contains
+   December 1 of the day's year. For 2026 that is Saturday
+   November 28, 2026 through Friday December 25, 2026.
+   The weekly side of Article 8 (overtime past 40, penalty past
+   56 in the Saturday-to-Friday service week, and Article 8.4.G's
+   beyond-60-in-a-week 2.5x tier) is NOT layered on top in v1:
+   the weekly figure is the sum of the daily-split estimates,
+   each day split by its own date. That understates a week where
+   a carrier crosses 40 straight hours without a daily-OT day,
+   and it is the documented future refinement, noted here rather
+   than built. */
+
+// The December penalty overtime exclusion period for a year, as
+// { startKey, endKey } YYYY-MM-DD strings: the four consecutive
+// service weeks starting with the service week (Saturday to
+// Friday) that contains December 1.
+export function decemberExclusionRange(year) {
+  const y = Number(year);
+  if (!Number.isInteger(y)) return null;
+  const dec1 = new Date(y, 11, 1);
+  // Days back from Dec 1 to that week's Saturday (getDay: Sun 0
+  // through Sat 6; a Saturday start is 0 back, a Sunday 1 back).
+  const start = new Date(y, 11, 1 - ((dec1.getDay() + 1) % 7));
+  const end = new Date(start);
+  end.setDate(end.getDate() + 27);
+  return { startKey: localDateKey(start), endKey: localDateKey(end) };
+}
+
+// Is this YYYY-MM-DD day inside the December penalty overtime
+// exclusion period (Article 8.4.C, JCAM definition above)?
+export function isDecemberExclusionDay(dateKey) {
+  if (typeof dateKey !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(dateKey)) return false;
+  const range = decemberExclusionRange(Number(dateKey.slice(0, 4)));
+  if (!range) return false;
+  const key = dateKey.slice(0, 10);
+  return key >= range.startKey && key <= range.endKey;
+}
+
+// Split one day's hours into rate bands. The second argument is
+// the day's own YYYY-MM-DD date: the December exclusion turns on
+// the date, so a week straddling the boundary splits each day by
+// its own date. No date (or an unparseable one) reads as a normal
+// day. Returns straight (1x), overtime (1.5x), penalty (2x, the
+// 10-to-12 band, zero in the exclusion period), and excess (2.5x,
+// everything past 12, Article 8.4.G).
+export function splitDayHours(hours, dateKey) {
+  const h = typeof hours === 'number' && isFinite(hours) && hours > 0 ? hours : 0;
+  const straight = Math.min(h, 8);
+  const pastEight = Math.max(h - 8, 0);
+  const overtime = isDecemberExclusionDay(dateKey)
+    ? Math.min(pastEight, 4)
+    : Math.min(pastEight, 2);
+  const penalty = isDecemberExclusionDay(dateKey)
+    ? 0
+    : Math.min(Math.max(h - 10, 0), 2);
+  const excess = Math.max(h - 12, 0);
+  return { straight, overtime, penalty, excess };
+}
+
+// One day's estimated gross pay at an hourly rate, split by the
+// day's own date when one is given. Gross, before taxes and
+// before any deductions. Null when there is no rate.
+export function estimateDayPay(hours, rate, dateKey) {
+  if (typeof rate !== 'number' || !isFinite(rate) || rate <= 0) return null;
+  const h = typeof hours === 'number' && isFinite(hours) && hours > 0 ? hours : 0;
+  const s = splitDayHours(h, dateKey);
+  const gross = roundCents(
+    s.straight * rate + s.overtime * rate * 1.5 + s.penalty * rate * 2 + s.excess * rate * 2.5,
+  );
+  return {
+    hours: h, straight: s.straight, overtime: s.overtime, penalty: s.penalty, excess: s.excess, rate, gross,
+  };
+}
+
+// A week's estimated gross: the sum of the daily-split estimates,
+// one per entry. Entries are plain hour numbers (normal-day split)
+// or { hours, dateKey } objects, so the week aggregation splits
+// every day by its own date. Null when there is no rate.
+export function estimateWeekPay(dayHoursList, rate) {
+  if (typeof rate !== 'number' || !isFinite(rate) || rate <= 0) return null;
+  if (!Array.isArray(dayHoursList)) return null;
+  let gross = 0;
+  for (const entry of dayHoursList) {
+    const day = entry && typeof entry === 'object'
+      ? estimateDayPay(entry.hours, rate, entry.dateKey)
+      : estimateDayPay(entry, rate);
+    if (day) gross += day.gross;
+  }
+  return roundCents(gross);
+}
+
+// Street minutes that count as the carrier's own paid time: the
+// recorded street total minus any assistance received that day.
+// Plain logged minutes, 1:1, floored at 0 so a bad row can never
+// go negative. The 1.15x factor in utils/assistance.js is a
+// route-demand modeling adjustment and must never leak into pay.
+// No assistance (or none logged) returns the street figure
+// untouched.
+export function paidStreetMinutes(street, assistance) {
+  const s = Number(street) || 0;
+  const a = Number(assistance) || 0;
+  return a > 0 ? Math.max(0, s - a) : s;
+}
+
+// Paid minutes for one recorded day, from the app's own history
+// shape (route_history row as routeHistoryService maps it):
+// 722 AM office + 744 PM office + street, with the normalized
+// street figure preferred exactly the way the service's own week
+// total prefers it, and the day's assistance minutes taken back
+// off the street figure (see paidStreetMinutes).
+export function dayPaidMinutes(entry) {
+  if (!entry) return 0;
+  const office = (Number(entry.officeTime) || 0) + (Number(entry.pmOfficeTime) || 0);
+  const street = Number(entry.streetTimeNormalized) || Number(entry.streetTime) || 0;
+  const assistance = entry.assistanceMinutes ?? entry.assistance_minutes;
+  return office + paidStreetMinutes(street, assistance);
+}
+
+// Today's estimated pay for a setup profile, or null when pay is
+// not configured (Dana's ruling: no anniversary date, no estimate).
+export function estimateDayForProfile(profile, minutes, dateKey) {
+  if (!isPayConfigured(profile)) return null;
+  return estimateDayPay((Number(minutes) || 0) / 60, hourlyRateFor(profile), dateKey);
+}
+
+// The week's estimated pay so far, in the postal service week
+// (Saturday to Friday) that contains todayKey: today's minutes
+// plus every recorded day in the same week from weekEntries
+// (history-shaped rows; today's own row is excluded there and
+// counted once, from todayMinutes). Returns null when pay is not
+// configured; otherwise { today, weekGross, daysCounted } where
+// today is the estimateDayPay result for today.
+export function estimateWeekSoFar(profile, todayKey, todayMinutes, weekEntries) {
+  if (!isPayConfigured(profile)) return null;
+  const rate = hourlyRateFor(profile);
+  const today = estimateDayPay((Number(todayMinutes) || 0) / 60, rate, todayKey);
+  if (!today) return null;
+  const anchor = new Date(String(todayKey) + 'T00:00:00');
+  if (isNaN(anchor)) return { today, weekGross: today.gross, daysCounted: today.hours > 0 ? 1 : 0 };
+  const startKey = localDateKey(getWorkweekStart(anchor));
+  const endDate = getWorkweekStart(anchor);
+  endDate.setDate(endDate.getDate() + 6);
+  const endKey = localDateKey(endDate);
+  // Every day is split by its own date: a week can straddle the
+  // December exclusion boundary, and each side pays differently.
+  const dayHours = [{ hours: today.hours, dateKey: todayKey }];
+  let daysCounted = today.hours > 0 ? 1 : 0;
+  for (const entry of Array.isArray(weekEntries) ? weekEntries : []) {
+    const key = entryDateKey(entry);
+    if (!key || key === todayKey || key < startKey || key > endKey) continue;
+    const minutes = dayPaidMinutes(entry);
+    if (minutes > 0) { dayHours.push({ hours: minutes / 60, dateKey: key }); daysCounted += 1; }
+  }
+  return { today, weekGross: estimateWeekPay(dayHours, rate), daysCounted };
+}

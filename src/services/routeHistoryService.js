@@ -44,6 +44,9 @@ function convertHistoryFieldNames(dbRecord) {
     casingWithdrawalMinutes: dbRecord.casing_withdrawal_minutes,
     dailyLog: dbRecord.daily_log,
     hasBoxholder: !!dbRecord.has_boxholder,  // G5 fix: coerce to boolean (DB may return null/string)
+    // Day flags checked that day (flag ids). Older rows / DBs without
+    // the column simply have none.
+    dayFlags: Array.isArray(dbRecord.day_flags) ? dbRecord.day_flags.filter((id) => typeof id === 'string') : [],
     casedBoxholder: dbRecord.cased_boxholder,
     casedBoxholderType: dbRecord.cased_boxholder_type,
     predictedReturnTime: dbRecord.predicted_return_time,
@@ -174,6 +177,7 @@ export async function saveRouteHistory(routeId, historyData, waypoints = null) {
     ...basePayload,
     casing_withdrawal_minutes: historyData.casingWithdrawalMinutes != null ? Math.round(historyData.casingWithdrawalMinutes) : null,
     daily_log: historyData.dailyLog ?? null,
+    day_flags: Array.isArray(historyData.dayFlags) ? historyData.dayFlags.filter((id) => typeof id === 'string') : [],
   };
 
   const tryUpsert = async (payload) => {
@@ -210,6 +214,7 @@ export async function saveRouteHistory(routeId, historyData, waypoints = null) {
 
     const missingCasingCol = msg.includes('casing_withdrawal_minutes') && msg.includes('does not exist');
     const missingDailyLogCol = msg.includes('daily_log') && msg.includes('does not exist');
+    const missingDayFlagsCol = msg.includes('day_flags') && (msg.includes('does not exist') || msg.includes('schema cache'));
 
     // Boxholder columns were added later; tolerate older DBs.
     const missingHasBoxholder = msg.includes('has_boxholder') && msg.includes('schema cache');
@@ -219,6 +224,7 @@ export async function saveRouteHistory(routeId, historyData, waypoints = null) {
     const colsToStrip = [];
     if (missingCasingCol) colsToStrip.push('casing_withdrawal_minutes');
     if (missingDailyLogCol) colsToStrip.push('daily_log');
+    if (missingDayFlagsCol) colsToStrip.push('day_flags');
     if (missingHasBoxholder) colsToStrip.push('has_boxholder');
     if (missingCasedBoxholder) colsToStrip.push('cased_boxholder');
     if (missingCasedBoxholderType) colsToStrip.push('cased_boxholder_type');
@@ -292,6 +298,7 @@ export async function saveRouteHistory(routeId, historyData, waypoints = null) {
 
       const missingCasingCol = msg.includes('casing_withdrawal_minutes') && msg.includes('schema cache');
       const missingDailyLogCol = msg.includes('daily_log') && msg.includes('schema cache');
+      const missingDayFlagsCol = msg.includes('day_flags') && msg.includes('schema cache');
       const missingHasBoxholder = msg.includes('has_boxholder') && msg.includes('schema cache');
       const missingCasedBoxholder = msg.includes('cased_boxholder') && msg.includes('schema cache');
       const missingCasedBoxholderType = msg.includes('cased_boxholder_type') && msg.includes('schema cache');
@@ -299,6 +306,7 @@ export async function saveRouteHistory(routeId, historyData, waypoints = null) {
       const colsToStrip = [];
       if (missingCasingCol) colsToStrip.push('casing_withdrawal_minutes');
       if (missingDailyLogCol) colsToStrip.push('daily_log');
+      if (missingDayFlagsCol) colsToStrip.push('day_flags');
       if (missingHasBoxholder) colsToStrip.push('has_boxholder');
       if (missingCasedBoxholder) colsToStrip.push('cased_boxholder');
       if (missingCasedBoxholderType) colsToStrip.push('cased_boxholder_type');
@@ -785,8 +793,6 @@ export async function getUserRoutes(explicitUserId = null) {
     return [];
   }
 
-  console.log('[getUserRoutes] Loading routes for userId:', userId);
-
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
   const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
@@ -803,12 +809,6 @@ export async function getUserRoutes(explicitUserId = null) {
         .order('created_at', { ascending: false }),
       8000
     );
-
-    console.log('[getUserRoutes] supabase-js routes response:', {
-      status: status || error?.status || null,
-      count: Array.isArray(data) ? data.length : null,
-      error: error?.message || null,
-    });
 
     if (error) throw error;
     return data || [];
@@ -832,7 +832,6 @@ export async function getUserRoutes(explicitUserId = null) {
         order: 'is_active.desc,created_at.desc',
       },
     });
-    console.log('[getUserRoutes] REST routes response:', { count: Array.isArray(rows) ? rows.length : null });
     return Array.isArray(rows) ? rows : [];
   }
 }

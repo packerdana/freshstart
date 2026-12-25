@@ -29,7 +29,6 @@ export const offRouteService = {
     if (!pausedStreetSession) {
       console.warn('No active street timer to pause - starting off-route anyway');
     } else {
-      console.log(`✓ Paused 721 street timer (segment ended at ${new Date().toLocaleTimeString()})`);
     }
     
     // Step 2: Start off-route timer (732 or 736)
@@ -56,7 +55,6 @@ export const offRouteService = {
     
     if (error) throw error;
     
-    console.log(`✓ Started ${code} ${codeName} (expected: ${expectedDurationMinutes} min)`);
     
     return {
       pausedStreetSession,
@@ -82,7 +80,6 @@ export const offRouteService = {
       throw new Error('No active off-route timer found');
     }
     
-    console.log(`✓ Ended ${endedOffRouteSession.code} timer (duration: ${endedOffRouteSession.duration_minutes} min)`);
     
     // Step 2: Resume 721 ONLY if starting this segment paused one
     // (and the caller wants it; route completion does not). Legacy

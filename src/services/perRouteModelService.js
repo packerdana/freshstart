@@ -25,6 +25,7 @@ import { helpAdjustedStreetMinutes, isAssistanceDay } from '../utils/assistance.
  *  2. Fit an ordinary-least-squares model on the clean days:
  *       street ~ day type (normal / Monday / Saturday / day-after-holiday)
  *              + DPS + (parcels + SPRs combined) + boxholder
+ *              + one dummy per LEARNED day flag (see MIN_FLAG_DAYS)
  *     Letters and flats get NO street weight: on every route with enough
  *     data they showed no street-time effect (they are office time).
  *     The parcels/SPRs combined term is used for the prediction because
@@ -79,6 +80,21 @@ export const ROUTE_SHRINKAGE_K = 30;
 // Minimum clean days before the per-route model is used at all. Below this
 // the caller falls back to the existing similar-day prediction.
 export const MIN_DAYS_FOR_MODEL = 15;
+
+// Day flags (Dana, Dec 22, 2026): a carrier-named marker on a day (a
+// weekly newspaper, ADVO days) whose street cost the model learns the
+// same way it learns the boxholder — flagged days vs unflagged days on
+// THIS route, with everything else (DPS, pieces, boxholder, day type)
+// already in the fit, so an ADVO flag checked on top of the boxholder
+// learns only the leftover cost above an average boxholder day. A flag
+// is a pure marker, never added volume. No cost is quoted or applied
+// until the route has MIN_FLAG_DAYS flagged days in the fit pool: with
+// 2 or 3 flagged days one snow or help day swings the "cost" by twenty
+// minutes, and a made-up cost is worse than none. There is NO pooled
+// fallback weight for a flag (unlike the boxholder's 31.5) — a flag is
+// one route's own thing, and borrowing another route's number would be
+// inventing one.
+export const MIN_FLAG_DAYS = 5;
 
 // Safe morning number (Dana, Dec 16, 2026): the headline estimate given to
 // supervisors is biased late on purpose — point prediction + the 80th
@@ -243,6 +259,9 @@ export function cleanHistoryForModel(history, opts = {}) {
         sprs,
         pieces: parcels + sprs,
         hasBoxholder: !!day.hasBoxholder,
+        dayFlags: Array.isArray(day.dayFlags)
+          ? day.dayFlags.filter((id) => typeof id === 'string' && id)
+          : [],
         weather: normalizeWeather(day),
       };
     })
@@ -366,8 +385,15 @@ function mean(values) {
 /**
  * Fit the per-route model on a set of clean days (one route, one pool or
  * all days). Returns null when there is nothing usable to fit.
+ *
+ * `flagDefs` is the route's day-flag definitions ([{ id, name }]). Each
+ * flag with at least MIN_FLAG_DAYS flagged days in THIS pool joins the
+ * fit as its own dummy term, exactly like the boxholder term; a flag
+ * below the minimum is reported back as still learning and contributes
+ * nothing. Flag coefficients are used as fitted — there is no pooled
+ * weight to shrink them toward (see MIN_FLAG_DAYS).
  */
-export function fitRouteModel(days) {
+export function fitRouteModel(days, flagDefs = []) {
   if (!days || days.length === 0) return null;
 
   const n = days.length;
@@ -383,6 +409,25 @@ export function fitRouteModel(days) {
     ),
   };
 
+  // Per-flag picture in this pool: how many flagged days, and whether
+  // the flag has earned a fitted cost yet.
+  const flagStats = (flagDefs || [])
+    .filter((f) => f && f.id)
+    .map((f) => {
+      const count = days.reduce(
+        (s, d) => s + (Array.isArray(d.dayFlags) && d.dayFlags.includes(f.id) ? 1 : 0),
+        0
+      );
+      return {
+        id: f.id,
+        name: f.name || 'Flag',
+        days: count,
+        share: n ? count / n : 0,
+        learned: count >= MIN_FLAG_DAYS,
+        minutes: null,
+      };
+    });
+
   // Full model: intercept + DPS/100 + pieces + boxholder + day-type dummies
   // (normal is the baseline). Columns with no variance are dropped first so
   // small pools can still fit a simpler model.
@@ -390,7 +435,7 @@ export function fitRouteModel(days) {
     const first = f(days[0]);
     return days.some((d) => f(d) !== first);
   };
-  const terms = [
+  const baseTerms = [
     { key: 'dpsPer100', f: (d) => d.dps / 100 },
     { key: 'piecesPerPiece', f: (d) => d.pieces },
     { key: 'boxholderMin', f: (d) => (d.hasBoxholder ? 1 : 0) },
@@ -398,13 +443,47 @@ export function fitRouteModel(days) {
     { key: 'saturdayMin', f: (d) => (d.dayType === 'saturday' ? 1 : 0) },
     { key: 'dayAfterHolidayMin', f: (d) => (d.dayType === 'day-after-holiday' ? 1 : 0) },
   ].filter((t) => hasVariance(t.f));
+  // A learned flag always has variance by construction (some days
+  // flagged, and it cannot be ALL days or there is nothing to compare).
+  const flagTerms = flagStats
+    .filter((s) => s.learned && s.days < n)
+    .map((s) => ({
+      key: `flag:${s.id}`,
+      flagId: s.id,
+      f: (d) => (Array.isArray(d.dayFlags) && d.dayFlags.includes(s.id) ? 1 : 0),
+    }))
+    .filter((t) => hasVariance(t.f));
 
   let coef = null;
-  const full = ols(days, [( ) => 1, ...terms.map((t) => t.f)]);
+  let fittedFlagTerms = flagTerms;
+  const full = ols(days, [( ) => 1, ...baseTerms.map((t) => t.f), ...flagTerms.map((t) => t.f)]);
   if (full) {
     coef = { intercept: full[0] };
-    terms.forEach((t, i) => { coef[t.key] = full[i + 1]; });
+    baseTerms.forEach((t, i) => { coef[t.key] = full[i + 1]; });
+    flagTerms.forEach((t, i) => { coef[t.key] = full[baseTerms.length + i + 1]; });
+  } else if (flagTerms.length) {
+    // The flag terms made the system unsolvable on this pool (too many
+    // terms for the days available, or flags collinear with another
+    // term). Degrade the way the weather fit does: drop the flag terms
+    // and refit the base model, so flags simply stay unlearned rather
+    // than taking the whole fit down with them.
+    fittedFlagTerms = [];
+    const baseOnly = ols(days, [( ) => 1, ...baseTerms.map((t) => t.f)]);
+    if (baseOnly) {
+      coef = { intercept: baseOnly[0] };
+      baseTerms.forEach((t, i) => { coef[t.key] = baseOnly[i + 1]; });
+    }
   }
+
+  const flags = flagStats.map((s) => {
+    const term = fittedFlagTerms.find((t) => t.flagId === s.id);
+    const minutes = term && coef ? coef[term.key] : null;
+    return {
+      ...s,
+      learned: minutes != null && Number.isFinite(minutes),
+      minutes: minutes != null && Number.isFinite(minutes) ? minutes : null,
+    };
+  });
 
   // Split fit (parcels and SPRs separately) — display only, and only when
   // the pool is deep enough for the split to mean anything.
@@ -438,7 +517,7 @@ export function fitRouteModel(days) {
     sprsPer: splitCoef ? blend(splitCoef.sprsPer, POOLED_WEIGHTS.sprsPer) : null,
   };
 
-  return { n, averages, weights, routeWeight: w };
+  return { n, averages, weights, routeWeight: w, flags };
 }
 
 function dayTypeEffect(weights, dayType) {
@@ -473,8 +552,39 @@ function predictFromFit(fit, todayMail, dayType) {
   const boxholderAdjustment = weights.boxholderMin *
     ((todayMail.hasBoxholder ? 1 : 0) - averages.boxholderShare);
 
+  // Day flags, expressed against the pool exactly like the boxholder:
+  // a learned flag moves today's number by its fitted cost relative to
+  // how often flagged days occur in the pool. A flag still learning
+  // contributes nothing — no guessed cost, ever.
+  const todayFlags = Array.isArray(todayMail.dayFlags) ? todayMail.dayFlags : [];
+  const flagLines = [];
+  const flagInfo = [];
+  let flagsAdjustment = 0;
+  for (const flag of fit.flags || []) {
+    const checkedToday = todayFlags.includes(flag.id);
+    let adjustment = 0;
+    if (flag.learned) {
+      adjustment = flag.minutes * ((checkedToday ? 1 : 0) - flag.share);
+      flagsAdjustment += adjustment;
+      flagLines.push({
+        key: `flag:${flag.id}`,
+        label: checkedToday ? `${flag.name} day` : `${flag.name} (none today)`,
+        minutes: adjustment,
+      });
+    }
+    flagInfo.push({
+      id: flag.id,
+      name: flag.name,
+      days: flag.days,
+      minDays: MIN_FLAG_DAYS,
+      learned: flag.learned,
+      costMinutes: flag.learned ? Math.round(flag.minutes) : null,
+      checkedToday,
+    });
+  }
+
   const streetTime = averages.streetTime + dayTypeAdj + dpsAdjustment +
-    piecesAdjustment + boxholderAdjustment;
+    piecesAdjustment + boxholderAdjustment + flagsAdjustment;
 
   const lines = [
     { key: 'base', label: 'Route average street time', minutes: averages.streetTime },
@@ -494,6 +604,7 @@ function predictFromFit(fit, todayMail, dayType) {
       label: todayMail.hasBoxholder ? 'Boxholder day' : 'Boxholder (none today)',
       minutes: boxholderAdjustment,
     },
+    ...flagLines,
   ];
 
   // Split view of the pieces line (display only — the combined term above
@@ -514,7 +625,7 @@ function predictFromFit(fit, todayMail, dayType) {
     ];
   }
 
-  return { streetTime, lines, splitDetail };
+  return { streetTime, lines, splitDetail, flagInfo };
 }
 
 function stdDev(values, avg) {
@@ -534,12 +645,12 @@ const fmtMin = (mins) => {
  * fitted weights and averages. Returns { insufficient: true, cleanDays }
  * when the route does not have enough clean history yet.
  */
-export function getRouteImpactSummary(history) {
+export function getRouteImpactSummary(history, flagDefs = []) {
   const clean = cleanHistoryForModel(history);
   if (clean.length < MIN_DAYS_FOR_MODEL) {
     return { insufficient: true, cleanDays: clean.length, daysNeeded: MIN_DAYS_FOR_MODEL };
   }
-  const fit = fitRouteModel(clean);
+  const fit = fitRouteModel(clean, flagDefs);
   if (!fit) return { insufficient: true, cleanDays: clean.length, daysNeeded: MIN_DAYS_FOR_MODEL };
   const { averages, weights } = fit;
 
@@ -554,6 +665,23 @@ export function getRouteImpactSummary(history) {
   }
   if (weights.boxholderMin >= 2) {
     lines.push({ key: 'boxholder', text: `Boxholder day: ${fmtMin(weights.boxholderMin)} on this route` });
+  }
+  // Day flags: one Stats row per flag, learned or still learning, in
+  // the same plain language. Counts here are this route's full clean
+  // history — the same basis as every other line in this summary (the
+  // morning number's own fit is pool-scoped, like the boxholder's).
+  for (const flag of fit.flags || []) {
+    if (flag.learned) {
+      lines.push({
+        key: `flag:${flag.id}`,
+        text: `${flag.name} days (${flag.days} logged): ${fmtMin(flag.minutes)} average street time`,
+      });
+    } else {
+      lines.push({
+        key: `flag:${flag.id}`,
+        text: `${flag.name} day: still learning (${flag.days} of ${MIN_FLAG_DAYS} days logged)`,
+      });
+    }
   }
   if (Math.abs(weights.mondayMin) >= 3) {
     lines.push({ key: 'monday', text: `Mondays: ${fmtMin(weights.mondayMin)} vs a normal day` });
@@ -580,6 +708,14 @@ export function getRouteImpactSummary(history) {
     biggestDriver: swings[0],
     swings,
     lines,
+    flags: (fit.flags || []).map((f) => ({
+      id: f.id,
+      name: f.name,
+      days: f.days,
+      minDays: MIN_FLAG_DAYS,
+      learned: f.learned,
+      costMinutes: f.learned ? Math.round(f.minutes) : null,
+    })),
     averages: {
       dps: Math.round(averages.dps),
       parcels: Math.round(averages.parcels),
@@ -605,6 +741,7 @@ function mailOfDay(day) {
     parcels: day.parcels,
     sprs: day.sprs,
     hasBoxholder: day.hasBoxholder,
+    dayFlags: day.dayFlags || [],
   };
 }
 
@@ -790,10 +927,11 @@ export function calculatePerRouteModelPrediction(todayMail, history, targetDateS
   const { decemberDays, previousMonthsDays, daysUsed, usingDecember, poolInfo } =
     selectDecemberPool(clean, targetDateStr);
 
+  const flagDefs = Array.isArray(todayMail.flagDefs) ? todayMail.flagDefs : [];
   const decemberFit =
-    decemberDays.length >= MIN_DECEMBER_DAYS ? fitRouteModel(decemberDays) : null;
+    decemberDays.length >= MIN_DECEMBER_DAYS ? fitRouteModel(decemberDays, flagDefs) : null;
   const previousMonthsFit = previousMonthsDays.length
-    ? fitRouteModel(previousMonthsDays)
+    ? fitRouteModel(previousMonthsDays, flagDefs)
     : null;
   const fit = usingDecember ? decemberFit : previousMonthsFit;
   if (!fit) return null;
@@ -907,5 +1045,9 @@ export function calculatePerRouteModelPrediction(todayMail, history, targetDateS
     modelWeights: fit.weights,
     poolInfo,
     boxholderMatched: !!todayMail.hasBoxholder,
+    // Day flags as the active pool's fit sees them: learned cost or the
+    // honest still-learning count, per flag. The Today explanation
+    // renders the plain line from this; nothing here is a second number.
+    flagInfo: (final.flagInfo || []).map((f) => ({ ...f })),
   };
 }

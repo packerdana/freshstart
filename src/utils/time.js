@@ -44,12 +44,6 @@ export function formatDate(date) {
   return date.toLocaleDateString('en-US', options);
 }
 
-export function isSameDay(date1, date2) {
-  return date1.getFullYear() === date2.getFullYear() &&
-         date1.getMonth() === date2.getMonth() &&
-         date1.getDate() === date2.getDate();
-}
-
 export function decimalHoursToHHMM(decimalHours) {
   if (decimalHours === null || decimalHours === undefined || decimalHours === '') return '';
   const totalMinutes = Math.round(Number(decimalHours) * 60);

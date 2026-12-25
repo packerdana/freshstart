@@ -1,13 +1,16 @@
-import { Home, MapPin, BarChart3, Route, Settings, Timer, History, Bot } from 'lucide-react';
+import { Home, MapPin, BarChart3, Route, Settings, Timer, MessageCircle } from 'lucide-react';
 
-export default function BottomNav({ activeTab, onTabChange }) {
+export default function BottomNav({ activeTab, onTabChange, badges }) {
+  // Tab labels in carrier language (Dana, Dec 24, 2026): the day-start
+  // screen is Office, the stop list is Street, and they lead the bar in
+  // the order a carrier works the day. History has no tab anymore; it
+  // lives at the top of Stats. Internal tab ids are unchanged.
   const tabs = [
-    { id: 'today', label: 'Today', icon: Home },
+    { id: 'today', label: 'Office', icon: Home },
+    { id: 'waypoints', label: 'Street', icon: MapPin },
     { id: 'routes', label: 'Routes', icon: Route },
-    { id: 'waypoints', label: 'Waypts', icon: MapPin },
-    { id: 'history', label: 'History', icon: History },
     { id: 'timers', label: 'Timers', icon: Timer },
-    { id: 'assistant', label: 'Assist', icon: Bot },
+    { id: 'messages', label: 'Texts', icon: MessageCircle },
     { id: 'stats', label: 'Stats', icon: BarChart3 },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
@@ -18,7 +21,8 @@ export default function BottomNav({ activeTab, onTabChange }) {
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
-          
+          const badge = Math.max(0, Number(badges?.[tab.id]) || 0);
+
           return (
             <button
               key={tab.id}
@@ -29,7 +33,14 @@ export default function BottomNav({ activeTab, onTabChange }) {
                   : 'text-gray-400 hover:text-gray-300'
               }`}
             >
-              <Icon className={`w-6 h-6 mb-1 ${isActive ? 'stroke-2' : 'stroke-1.5'}`} />
+              <span className="relative">
+                <Icon className={`w-6 h-6 mb-1 ${isActive ? 'stroke-2' : 'stroke-1.5'}`} />
+                {badge > 0 && (
+                  <span className="absolute -top-1.5 -right-3 min-w-5 h-5 px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center">
+                    {badge}
+                  </span>
+                )}
+              </span>
               <span className={`text-xs ${isActive ? 'font-semibold' : 'font-normal'}`}>
                 {tab.label}
               </span>

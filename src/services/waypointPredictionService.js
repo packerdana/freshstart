@@ -15,7 +15,6 @@ export async function calculateWaypointAverages(routeId, waypointName = null, da
   const history = await fetchWaypointHistory(routeId, 30, dateFilter);
 
   if (!history || history.length === 0) {
-    console.log('No waypoint history available for this route');
     return null;
   }
 
@@ -90,13 +89,6 @@ async function similarSegments(names, routeId, options) {
       missingSegments: segments.filter((s) => s.source === 'none').length,
     },
   };
-}
-
-export async function predictWaypointTimes(waypoints, startTime, routeId, waypointPauseMinutes = 0, similarDates = null, options = null) {
-  const { predictions } = await predictWaypointTimesDetailed(
-    waypoints, startTime, routeId, waypointPauseMinutes, similarDates, options
-  );
-  return predictions;
 }
 
 /**
@@ -242,54 +234,6 @@ export async function predictWaypointTimesDetailed(waypoints, startTime, routeId
   });
 
   return { predictions, info };
-}
-
-
-export function calculateProgressStatus(waypoints, predictions, currentTime) {
-  const lastCompleted = waypoints
-    .filter(wp => wp.status === 'completed')
-    .sort((a, b) => b.order - a.order)[0];
-
-  if (!lastCompleted) {
-    return {
-      status: 'on-schedule',
-      variance: 0,
-      message: 'Not started'
-    };
-  }
-
-  const prediction = predictions.find(p => p.id === lastCompleted.id);
-
-  if (!prediction || !prediction.predictedTime || !lastCompleted.delivery_time) {
-    return {
-      status: 'on-schedule',
-      variance: 0,
-      message: 'No prediction data'
-    };
-  }
-
-  const completedTime = new Date(lastCompleted.delivery_time);
-  const variance = timeDifference(prediction.predictedTime, completedTime);
-
-  let status, message;
-  if (variance <= -10) {
-    status = 'ahead';
-    message = `${Math.abs(variance)} min ahead`;
-  } else if (variance >= 10) {
-    status = 'behind';
-    message = `${variance} min behind`;
-  } else {
-    status = 'on-schedule';
-    message = 'On schedule';
-  }
-
-  return {
-    status,
-    variance,
-    message,
-    lastWaypoint: lastCompleted.address || lastCompleted.name,
-    completedAt: completedTime
-  };
 }
 
 export function estimateReturnTime(waypoints, predictions, startTime) {

@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+
+// Tab rename + reorder + History move (Dana, Dec 24, 2026): Today is
+// labeled Office, Waypoints is labeled Street, the bar leads Office,
+// Street, Routes, and History leaves the bar for the top of Stats.
+// Internal tab ids stay the same; this pins the user-facing surface.
+
+const nav = read('../src/components/layout/BottomNav.jsx');
+
+// Labels in bar order: Office, Street, Routes, then the rest.
+const labelOrder = [...nav.matchAll(/label: '([^']+)'/g)].map((m) => m[1]);
+assert.deepEqual(labelOrder.slice(0, 3), ['Office', 'Street', 'Routes']);
+assert.deepEqual(labelOrder, ['Office', 'Street', 'Routes', 'Timers', 'Texts', 'Stats', 'Settings']);
+
+// The renamed tabs keep their internal ids, so navigation state,
+// badges, and deep links behave exactly as before.
+assert.ok(nav.includes("{ id: 'today', label: 'Office'"));
+assert.ok(nav.includes("{ id: 'waypoints', label: 'Street'"));
+
+// History is gone from the bottom bar, under its old label or any other.
+assert.ok(!/id: 'history'/.test(nav), 'BottomNav must not carry a history tab');
+assert.ok(!labelOrder.includes('History'), 'BottomNav must not label a tab History');
+assert.ok(!labelOrder.includes('Today') && !labelOrder.includes('Waypts'), 'old tab labels are gone');
+
+// Stats opens with History as its first section, stats content below.
+const stats = read('../src/components/screens/StatsScreen.jsx');
+assert.ok(stats.includes("import StreetTimeHistoryScreen from './StreetTimeHistoryScreen';"));
+const historyAt = stats.indexOf('<StreetTimeHistoryScreen />');
+const performanceAt = stats.indexOf('>Performance</h2>');
+assert.ok(historyAt !== -1, 'StatsScreen renders the History screen');
+assert.ok(performanceAt !== -1 && historyAt < performanceAt, 'History renders above the Performance stats content');
+// Every Stats return path (loading, no-data, main) opens with History.
+assert.equal(stats.split('<StreetTimeHistoryScreen />').length - 1, 3, 'all three Stats returns render History first');
+
+// App still routes the stats tab to the Stats screen.
+const app = read('../src/App.tsx');
+assert.ok(app.includes("case 'stats':"), 'App keeps the stats tab route');
+assert.ok(app.includes('return <StatsScreen />;'), 'stats tab renders StatsScreen');
+
+// Screen headings carry the new names.
+const today = read('../src/components/screens/TodayScreen.jsx');
+assert.ok(today.includes('>Office</h1>'), 'day-start screen heading reads Office');
+const street = read('../src/components/screens/WaypointsScreen.jsx');
+assert.ok(street.includes('>Street</h2>'), 'stop list heading reads Street');
+
+// The sideways explainer's one approved screen reference moved with
+// the rename, every other word untouched.
+assert.ok(
+  street.includes('starting your PM office\n                time (744) or hitting End Tour, both on the Office screen, stops your street clock'),
+  'sideways explainer names the Office screen'
+);
+assert.ok(!street.includes('both on the Today screen'), 'explainer no longer names the Today screen');
+
+// Copy sweep: user-facing screen-name references use the new names.
+const setup = read('../src/components/screens/FirstLoginSetup.jsx');
+assert.ok(setup.includes('On the Office screen there are two boxholder options.'));
+const settings = read('../src/components/screens/SettingsScreen.jsx');
+assert.ok(settings.includes('on the Office screen, under Projected depart.'));
+assert.ok(settings.includes('when you open the Office screen.'));
+const historyScreen = read('../src/components/screens/StreetTimeHistoryScreen.jsx');
+assert.ok(historyScreen.includes('fix its real time on the Street screen or in Stats.'));
+const explanation = read('../src/components/shared/PredictionExplanation.jsx');
+assert.ok(explanation.includes('the Office screen is a time this route beats'));
+const diagnostics = read('../src/services/diagnosticService.js');
+assert.ok(diagnostics.includes("'Add waypoints on the Street screen'"));
+const dayNotes = read('../src/components/shared/DayNotes.jsx');
+assert.ok(dayNotes.includes('Add one here, on Office, or on any day in History.'));
+
+console.log('tab-labels ok: Office, Street, Routes lead the bar; History tops Stats');

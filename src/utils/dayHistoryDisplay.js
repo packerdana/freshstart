@@ -89,4 +89,3 @@ export function buildExpandedDayHistoryRows({
   return { rows: [...fixedCoreRows, ...offRouteRows], mode: 'fixed' };
 }
 
-export const __private = { minutesFromRow, getHistMinutes, CORE_CODES };

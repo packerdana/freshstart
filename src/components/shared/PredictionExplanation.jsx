@@ -227,6 +227,28 @@ export default function PredictionExplanation({ prediction, todayInputs }) {
           );
         })()}
 
+        {(p.flagInfo || []).filter((f) => f.checkedToday).map((f) => (
+          <div key={f.id} className="flex items-start gap-2">
+            <span>🏷️</span>
+            <span>
+              {f.learned ? (
+                <>
+                  <span className="font-medium">{f.name} day: about {f.costMinutes} min on this route.</span>{' '}
+                  Learned from {f.days} flagged days on this route, and already
+                  counted in the estimate above — the headline stays one number.
+                </>
+              ) : (
+                <>
+                  <span className="font-medium">{f.name} day: still learning ({f.days} of {f.minDays} days logged).</span>{' '}
+                  No cost is counted until this route has {f.minDays} flagged
+                  days — a number built on two or three days would swing with
+                  one bad day, so the app waits for a real one.
+                </>
+              )}
+            </span>
+          </div>
+        ))}
+
         {p.safeEstimate?.applied && (
           <div className="flex items-start gap-2">
             <span>🛡️</span>
@@ -238,7 +260,7 @@ export default function PredictionExplanation({ prediction, todayInputs }) {
               {p.safeEstimate.percentile}th percentile of how far this route's
               actual days landed from the model's estimate across the{' '}
               {p.safeEstimate.poolDays} days used, so the projected return on
-              the Today screen is a time this route beats about 4 days out of 5.
+              the Office screen is a time this route beats about 4 days out of 5.
             </span>
           </div>
         )}

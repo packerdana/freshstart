@@ -5,9 +5,11 @@ import { getDayType, canExceedStreetTimeLimit } from '../utils/holidays';
 import { findSimilarDays } from './similarDayService';
 import { calculatePerRouteModelPrediction, selectDecemberPool } from './perRouteModelService';
 import { estimateReturnTime, predictWaypointTimesDetailed } from './waypointPredictionService';
-import { officeResidualsFromHistory, computeDepartTimes, morningDeviations } from '../utils/departPrediction';
+import { officeResidualsFromHistory, computeDepartTimes, morningDeviations, officePaceFromHistory, applyOfficeBasis, splitDayProjection, MIN_OFFICE_PACE_DAYS } from '../utils/departPrediction';
 import { typicalPmOfficeMinutes } from '../utils/paidCrossings';
 import { withHelpAdjustedStreet } from '../utils/assistance';
+import { isSidewaysDay } from '../utils/sideways';
+import { isSplitDay } from '../utils/splitDay';
 
 function getStreetTime(day) {
   if (day.streetTimeNormalized != null && day.streetTimeNormalized > 0) {
@@ -58,6 +60,17 @@ function filterValidHistory(history) {
 
     // Reject excluded days (marked exclude_from_averages or excludeFromAverages)
     if (day.exclude_from_averages || day.excludeFromAverages) return false;
+
+    // Reject sideways days (utils/sideways.js): the route ran out of
+    // order, so the day teaches the prediction model nothing.
+    if (isSidewaysDay(day)) return false;
+
+    // Reject split days (utils/splitDay.js): the street ran in two
+    // pieces around a trip back to the office, so the street total
+    // teaches the street model nothing. Office learning still counts
+    // the day; that pool lives in departPrediction and does not read
+    // this filter.
+    if (isSplitDay(day)) return false;
 
     // Reject street time outliers (with exception for day-after-holiday / peak season)
     if (st < MIN_VALID_STREET_MINUTES) return false;
@@ -249,7 +262,7 @@ export function calculateSmartPrediction(todayMail, history, routeConfig, weathe
   return withPool(weighted || calculateSimplePrediction(similarDayTypes));
 }
 
-export async function calculateFullDayPrediction(todayMail, routeConfig, history, waypoints = null, routeId = null, waypointPauseMinutes = 0, breakStatus = null, weatherCtx = null) {
+export async function calculateFullDayPrediction(todayMail, routeConfig, history, waypoints = null, routeId = null, waypointPauseMinutes = 0, breakStatus = null, weatherCtx = null, options = {}) {
   let streetPrediction = calculateSmartPrediction(todayMail, history, routeConfig, weatherCtx);
   let totalStreetTime;
 
@@ -328,9 +341,35 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
 
   const fixedOfficeTime = TIME_CONSTANTS.FIXED_OFFICE_TIME;
   const safetyTalk = todayMail.safetyTalk || 0;
-  
+
   // FIXED: Boxholder does NOT add to office time - it affects street time through historical matching
-  const totalOfficeTime = fixedOfficeTime + caseTime + pullDownTime + safetyTalk;
+  const formulaOfficeTime = fixedOfficeTime + caseTime + pullDownTime + safetyTalk;
+
+  // Office-time basis (board decision, Dec 23, 2026): the carrier
+  // picks 'standard' (the 18-and-8 formula above, what the app has
+  // always run) or 'ownAverage' (the formula scaled by their own
+  // pace factor from this route's usable history). The average only
+  // takes over at MIN_OFFICE_PACE_DAYS usable days; below that the
+  // standard runs and officeBasis.learning says so. Everything
+  // downstream (leave, depart, clock-out, deviations) uses the
+  // APPLIED office time, the number the carrier actually saw.
+  // officeTimeFormula keeps the raw formula for the history record:
+  // stored predicted_office_time must stay the formula value or the
+  // residuals and the pace factor would chase their own tail.
+  const officeBasisPref = options?.officeTimeBasis === 'ownAverage' ? 'ownAverage' : 'standard';
+  const officePace = officePaceFromHistory(history);
+  const officeApplied = applyOfficeBasis(formulaOfficeTime, officeBasisPref, officePace);
+  const totalOfficeTime = officeApplied.minutes;
+  const officeBasis = {
+    preference: officeBasisPref,
+    used: officeApplied.basisUsed,
+    learning: officeApplied.learning,
+    factor: officePace.factor,
+    daysUsed: officePace.daysUsed,
+    minDays: MIN_OFFICE_PACE_DAYS,
+    standardMinutes: formulaOfficeTime,
+    ownAverageMinutes: officePace.ready && officePace.factor > 0 ? formulaOfficeTime * officePace.factor : null,
+  };
 
   // FIXED (Feb 25, 2026): Use actual measured load truck time from timer if available
   // Otherwise, fall back to formula estimate
@@ -386,7 +425,27 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
   };
 
   const startTime = parseTime(routeConfig.startTime);
-  const leaveOfficeTime = addMinutes(startTime, totalOfficeTime);
+
+  // Split day (Dana, Dec 24, 2026): when Back to Office split the
+  // day, the carrier ran a street segment in the middle of the
+  // office morning, so start + office estimate is stale — Dana's
+  // leave time sat at the morning guess (8:15) after he had
+  // already carted back out well past it. The caller passes the
+  // day's real shape in options.splitDay; the projection re-anchors
+  // office-done at the back-in time plus the office minutes still
+  // owed, which shifts leave, depart, and clock-out later by the
+  // street segment, exactly once. No split info (every normal day)
+  // leaves the morning projection untouched.
+  const splitProjection = splitDayProjection({
+    startTime,
+    totalOfficeMinutes: totalOfficeTime,
+    backToOfficeTime: options?.splitDay?.backToOfficeTime || null,
+    morningOfficeMinutes: options?.splitDay?.morningOfficeMinutes || 0,
+    middayOfficeMinutes: options?.splitDay?.middayOfficeMinutes || 0,
+  });
+  const leaveOfficeTime = splitProjection
+    ? splitProjection.officeDoneTime
+    : addMinutes(startTime, totalOfficeTime);
 
   // Safe morning number (TEST BUILD, Dec 16, 2026): when the per-route
   // model supplied a safe (late-biased) street time, the headline
@@ -435,12 +494,33 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
   // the 0.4-min/piece formula (which runs ~20 min over a December
   // fit and would invent a negative deviation), so the deviation is
   // only taken when the caller supplied a history estimate.
-  const deviations = morningDeviations({
+  const rawDeviations = morningDeviations({
     actualLoadMinutes: loadTruckTimeSource === 'actual' ? loadTruckTime : 0,
     estimatedLoadMinutes: breakStatus?.estimatedLoadMinutes || 0,
     actualOfficeMinutes: breakStatus?.actualOfficeMinutes || 0,
     predictedOfficeMinutes: totalOfficeTime,
   });
+
+  // Split day: the office deviation must NOT ride on top of the
+  // re-anchored office-done. That anchor already contains the
+  // morning actual (remaining = estimate - morning actual), so
+  // applying (morning actual - estimate) again would subtract the
+  // morning's early finish twice — and on a split day the "early
+  // finish" was never saved time anyway, it was spent on the
+  // street run and the casing still owed mid-day. The load
+  // deviation still applies; it is a different part of the day.
+  // With the office term zeroed, clock-out below (office-done +
+  // street estimate + deviations) shifts by exactly the street
+  // segment: the street estimate added after the new anchor is
+  // the remaining street work, the mail run, and the segment
+  // enters exactly once, through the anchor.
+  const deviations = splitProjection
+    ? {
+        ...rawDeviations,
+        officeDeviationMinutes: 0,
+        totalDeviationMinutes: rawDeviations.loadDeviationMinutes,
+      }
+    : rawDeviations;
 
   let clockOutTime = addMinutes(leaveOfficeTime, headlineStreetTime + deviations.totalDeviationMinutes);
   let pointClockOutTime = addMinutes(leaveOfficeTime, totalStreetTime + deviations.totalDeviationMinutes);
@@ -548,6 +628,8 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
 
   return {
     officeTime: totalOfficeTime,
+    officeTimeFormula: formulaOfficeTime,
+    officeBasis,
     streetTime: totalStreetTime,
     headlineStreetTime,
     pointClockOutTime,
@@ -558,6 +640,12 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
     safeDepartTime,
     safeDepart,
     morningDeviations: deviations,
+    splitDayProjection: splitProjection
+      ? {
+          remainingOfficeMinutes: splitProjection.remainingOfficeMinutes,
+          shiftMinutes: splitProjection.shiftMinutes,
+        }
+      : null,
     estimatedLoadMinutes: breakStatus?.estimatedLoadMinutes || null,
     estimatedLoadPool: breakStatus?.estimatedLoadPool || null,
     leaveOfficeTime,

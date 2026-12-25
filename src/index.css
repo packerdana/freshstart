@@ -33,8 +33,145 @@ body {
   @apply bg-gray-50 text-gray-900;
 }
 
+/* Volume drum wheel (Today footage fields, Dec 22, 2026): the drum
+   scrolls with mandatory snap so a flick settles exactly on a
+   quarter-foot row, and the scrollbar stays hidden — the centered,
+   banded row is the readout. Rows are a fixed 56px (the Glove Mode
+   touch minimum) in every mode, set inline by the component. */
+.rw-wheel-scroll {
+  scroll-snap-type: y mandatory;
+  scrollbar-width: none;
+}
+
+.rw-wheel-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.rw-wheel-row {
+  scroll-snap-align: center;
+}
+
 @supports (padding: max(0px)) {
   body {
     padding-bottom: max(20px, env(safe-area-inset-bottom));
   }
+}
+
+/* Glove Mode (Settings toggle, persisted on-device as rw-glove-mode):
+   a carrier working one-handed in gloves gets ~56px minimum touch
+   height on buttons, inputs and selects, oversized checkboxes/radios,
+   and more air between cards and rows. Unlayered on purpose so these
+   rules win over the Tailwind utilities above. Display only: no layout
+   logic, predictions or timers read any of this. */
+.glove-mode button {
+  min-height: 56px;
+}
+
+.glove-mode .btn-primary,
+.glove-mode .btn-secondary {
+  padding-top: 1rem;
+  padding-bottom: 1rem;
+  font-size: 1.125rem;
+}
+
+.glove-mode input:not([type='checkbox']):not([type='radio']),
+.glove-mode select,
+.glove-mode textarea {
+  min-height: 56px;
+  font-size: 1.125rem;
+}
+
+.glove-mode input[type='checkbox'],
+.glove-mode input[type='radio'] {
+  width: 1.75rem;
+  height: 1.75rem;
+  flex-shrink: 0;
+}
+
+.glove-mode .card {
+  padding: 1.75rem;
+  margin-bottom: 1.5rem;
+}
+
+.glove-mode label {
+  padding-top: 0.375rem;
+  padding-bottom: 0.375rem;
+}
+
+/* Sunlight Mode (Settings toggle, persisted on-device as
+   rw-sunlight-mode): maximum contrast for reading the screen in bright
+   sun. White backgrounds, black text, no subtle grays, bold text
+   throughout. The two most-glanced-at items get extra size: the
+   morning predicted clock-out (Projected return) number on Today and
+   the current/next stop card on Waypoints. Unlayered like Glove Mode
+   so it wins over utilities. Display only. */
+.sunlight-mode {
+  background-color: #ffffff;
+  color: #000000;
+}
+
+.sunlight-mode .card {
+  background-color: #ffffff;
+  color: #000000;
+  box-shadow: 0 0 0 2px #000000;
+}
+
+/* Pastel panel backgrounds wash out in sun; flatten them to white. */
+.sunlight-mode .bg-gray-50,
+.sunlight-mode .bg-gray-100,
+.sunlight-mode .bg-blue-50,
+.sunlight-mode .bg-blue-100,
+.sunlight-mode .bg-sky-50,
+.sunlight-mode .bg-green-50,
+.sunlight-mode .bg-green-100,
+.sunlight-mode .bg-amber-50,
+.sunlight-mode .bg-yellow-50,
+.sunlight-mode .bg-red-50,
+.sunlight-mode .bg-purple-50,
+.sunlight-mode .bg-indigo-50 {
+  background-color: #ffffff;
+}
+
+/* No subtle grays: every gray text step lands at near-black or black. */
+.sunlight-mode .text-gray-400,
+.sunlight-mode .text-gray-500 {
+  color: #1a1a1a;
+}
+
+.sunlight-mode .text-gray-600,
+.sunlight-mode .text-gray-700,
+.sunlight-mode .text-gray-800,
+.sunlight-mode .text-gray-900 {
+  color: #000000;
+}
+
+/* Heavier text everywhere. */
+.sunlight-mode p,
+.sunlight-mode span,
+.sunlight-mode h1,
+.sunlight-mode h2,
+.sunlight-mode h3,
+.sunlight-mode h4,
+.sunlight-mode li,
+.sunlight-mode label,
+.sunlight-mode button,
+.sunlight-mode input,
+.sunlight-mode select {
+  font-weight: 700;
+}
+
+/* The current/next stop card: heavy outline and larger address/times.
+   Sunlight Mode's extra-large treatment lives here only (board meeting
+   Dec 23, 2026: off the Today screen, kept on this card). */
+.sunlight-mode .rw-next-stop-card {
+  box-shadow: 0 0 0 4px #000000;
+}
+
+.sunlight-mode .rw-next-stop-card h3 {
+  font-size: 1.75rem;
+  line-height: 1.2;
+}
+
+.sunlight-mode .rw-next-stop-card .text-xl {
+  font-size: 2rem;
 }

@@ -42,7 +42,6 @@ export default function DeleteTestDataModal({ isOpen, onClose, onSuccess }) {
 
     try {
       const results = await deleteAllTestData();
-      console.log('Test data deleted:', results);
 
       if (onSuccess) {
         onSuccess(results);

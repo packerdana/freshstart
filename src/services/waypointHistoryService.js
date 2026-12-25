@@ -3,6 +3,9 @@ import { fetchRestJSON, getAccessTokenFromStorage, withTimeout } from './supabas
 import { toLocalDateKey } from '../utils/dateKey';
 import { getDayType, getDayTypeLabel, isSameDecemberPool } from '../utils/holidays';
 import { offRouteByDate, offRouteOverlapMinutes, OFF_ROUTE_CODES } from '../utils/offRoute';
+import { isNoEstimateForgot } from '../utils/forgotLearning';
+import { isSidewaysDay } from '../utils/sideways';
+import { isSplitDay } from '../utils/splitDay';
 
 export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = null) {
   try {
@@ -11,40 +14,40 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
     const cutoffDateStr = toLocalDateKey(cutoffDate);
 
     const usingFilter = Array.isArray(dateFilter) && dateFilter.length > 0;
-    console.log(
-      usingFilter
-        ? `[WAYPOINT HISTORY] Fetching deliveries for route ${routeId} for ${dateFilter.length} similar day(s)`
-        : `[WAYPOINT HISTORY] Fetching deliveries for route ${routeId} since ${cutoffDateStr}`
-    );
 
-    // Fetch route_history flags: excluded days AND assistance days are
-    // out of waypoint timing. Help days are help-adjusted in the street
-    // model (utils/assistance.js), but stops were skipped, so their
-    // segment times are not the route's times (Dana, Dec 17, 2026).
+    // Fetch route_history flags: excluded days, assistance days AND
+    // sideways days are out of waypoint timing. Help days are
+    // help-adjusted in the street model (utils/assistance.js), but
+    // stops were skipped, so their segment times are not the route's
+    // times (Dana, Dec 17, 2026). Sideways days (utils/sideways.js)
+    // ran out of order, so their segment times are not the route's
+    // times either; the marker rides the daily_log JSON. Split days
+    // (utils/splitDay.js) are out for the same reason: the segment
+    // chain has an office-sized hole in the middle of it.
     let excludedDates = new Set();
     try {
-      let historyQuery = supabase
-        .from('route_history')
-        .select('date, exclude_from_averages, auxiliary_assistance, assistance_minutes')
-        .eq('route_id', routeId);
+      const runFlagsQuery = (cols) => {
+        let q = supabase.from('route_history').select(cols).eq('route_id', routeId);
+        q = usingFilter ? q.in('date', dateFilter) : q.gte('date', cutoffDateStr);
+        return withTimeout(q, 5000, 'route_history exclusion lookup');
+      };
 
-      if (usingFilter) {
-        historyQuery = historyQuery.in('date', dateFilter);
-      } else {
-        historyQuery = historyQuery.gte('date', cutoffDateStr);
-      }
-
-      const { data: excludedRows, error: historyError } = await withTimeout(
-        historyQuery,
-        5000,
-        'route_history exclusion lookup'
+      let { data: excludedRows, error: historyError } = await runFlagsQuery(
+        'date, exclude_from_averages, auxiliary_assistance, assistance_minutes, daily_log'
       );
+
+      // Older DB without daily_log: retry without it rather than lose
+      // every exclusion (the sideways check just finds no markers).
+      if (historyError && String(historyError.message || historyError).includes('daily_log')) {
+        ({ data: excludedRows, error: historyError } = await runFlagsQuery(
+          'date, exclude_from_averages, auxiliary_assistance, assistance_minutes'
+        ));
+      }
 
       if (!historyError && excludedRows && excludedRows.length > 0) {
         excludedDates = new Set(excludedRows
-          .filter(r => r.exclude_from_averages || r.auxiliary_assistance || Number(r.assistance_minutes) > 0)
+          .filter(r => r.exclude_from_averages || r.auxiliary_assistance || Number(r.assistance_minutes) > 0 || isSidewaysDay(r) || isSplitDay(r))
           .map(r => r.date));
-        console.log(`[WAYPOINT HISTORY] Found ${excludedDates.size} excluded days to filter out`);
       }
     } catch (e) {
       console.warn('[WAYPOINT HISTORY] Failed to fetch exclusion flags, continuing without them:', e?.message);
@@ -64,7 +67,7 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
 
     let query = supabase
       .from('waypoints')
-      .select('date, address, delivery_time, sequence_number')
+      .select('date, address, delivery_time, sequence_number, notes')
       .eq('route_id', routeId)
       .eq('status', 'completed');
 
@@ -89,20 +92,16 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
       }
 
       if (!deliveries || deliveries.length === 0) {
-        console.log('[WAYPOINT HISTORY] No historical delivery data found for this route');
         return [];
       }
 
       // Filter out waypoints from excluded days
       const filteredDeliveries = deliveries.filter(d => !excludedDates.has(d.date));
-      console.log(`[WAYPOINT HISTORY] Found ${deliveries.length} delivery records, ${filteredDeliveries.length} after exclusion filter`);
 
       const historyByDate = groupDeliveriesByDate(filteredDeliveries, offRouteMap);
 
       // Sort newest → oldest
       historyByDate.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-
-      console.log(`[WAYPOINT HISTORY] Processed ${historyByDate.length} days of data`);
 
       return historyByDate;
     } catch (e) {
@@ -114,7 +113,7 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
       if (!supabaseUrl || !anonKey) return [];
 
       const queryParams = {
-        select: 'date,address,delivery_time,sequence_number',
+        select: 'date,address,delivery_time,sequence_number,notes',
         route_id: `eq.${routeId}`,
         status: 'eq.completed',
         order: 'date.desc,sequence_number.asc',
@@ -142,7 +141,6 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
 
       // Filter out waypoints from excluded days (using exclusion set fetched above)
       const filteredList = list.filter(d => !excludedDates.has(d.date));
-      console.log(`[WAYPOINT HISTORY] REST fallback: ${list.length} deliveries, ${filteredList.length} after exclusion filter`);
 
       const historyByDate = groupDeliveriesByDate(filteredList, offRouteMap);
       historyByDate.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
@@ -195,10 +193,20 @@ function groupDeliveriesByDate(deliveries, offRouteMap = {}) {
     // ✅ FIX: Calculate duration FROM PREVIOUS WAYPOINT, not from start
     const waypoint_timings = [];
     let previousTime = startTime;
+    // Forgot learning rule (board meeting Dec 23, 2026): a Forgot mark
+    // made when its segment had no planned estimate (tag carries
+    // "no estimate", see utils/forgotLearning.js) teaches nothing.
+    // Its timing entry is left out entirely, and the NEXT stop's
+    // segment gets durationFromPrevious null: its true start point is
+    // the unrecorded real arrival, so that segment has no honest
+    // sample from this day either. The chain clock still advances
+    // through the mark so later stops keep true cumulative times.
+    let previousWasNoEstimate = false;
 
     completedDeliveries.forEach((delivery, index) => {
       const deliveryTime = new Date(delivery.delivery_time);
-      
+      const noEstimate = isNoEstimateForgot(delivery.notes);
+
       // Calculate duration from PREVIOUS waypoint (not from start!)
       const durationFromPreviousMs = deliveryTime - previousTime;
       const intervals = offRouteMap[date]?.intervals || [];
@@ -208,7 +216,7 @@ function groupDeliveriesByDate(deliveries, offRouteMap = {}) {
       // Guardrail: ignore obviously bad segment durations (usually caused by forgetting to end a day
       // or a bad timestamp). Cap to keep predictions sane.
       const SAFE_MAX_SEGMENT_MINUTES = 180;
-      
+
       // Also calculate cumulative time from start (for reference/debugging)
       const cumulativeMs = deliveryTime - startTime;
       const cumulativeMinutes = Math.round(cumulativeMs / (1000 * 60)
@@ -216,20 +224,22 @@ function groupDeliveriesByDate(deliveries, offRouteMap = {}) {
 
       const safeSegment = Math.max(0, Math.min(SAFE_MAX_SEGMENT_MINUTES, durationFromPreviousMinutes));
 
-      waypoint_timings.push({
-        name: delivery.address,
-        durationFromPrevious: safeSegment, // ← DURATION!
-        cumulativeFromStart: Math.max(0, cumulativeMinutes), // ← For reference
-        timestamp: delivery.delivery_time,
-        sequence: delivery.sequence_number,
-        isStart: index === 0
-      });
+      if (!noEstimate) {
+        waypoint_timings.push({
+          name: delivery.address,
+          durationFromPrevious: previousWasNoEstimate ? null : safeSegment, // ← DURATION!
+          cumulativeFromStart: Math.max(0, cumulativeMinutes), // ← For reference
+          timestamp: delivery.delivery_time,
+          sequence: delivery.sequence_number,
+          isStart: index === 0
+        });
+      }
+
+      previousWasNoEstimate = noEstimate;
 
       // Update previous time for next waypoint
       previousTime = deliveryTime;
     });
-
-    console.log(`[WAYPOINT HISTORY] ${date}: Calculated durations for ${waypoint_timings.length} waypoints`);
 
     result.push({
       date,
@@ -242,11 +252,8 @@ function groupDeliveriesByDate(deliveries, offRouteMap = {}) {
 
 export function calculateWaypointAveragesFromDeliveries(history, waypointName = null) {
   if (!history || history.length === 0) {
-    console.log('[WAYPOINT HISTORY] No history data to calculate averages from');
     return null;
   }
-
-  console.log(`[WAYPOINT HISTORY] Calculating duration averages from ${history.length} days of data`);
 
   if (waypointName) {
     // Calculate average for single waypoint
@@ -302,9 +309,6 @@ export function calculateWaypointAveragesFromDeliveries(history, waypointName = 
       confidence: durations.length >= 10 ? 'high' : durations.length >= 5 ? 'medium' : 'low'
     });
   });
-
-  console.log(`[WAYPOINT HISTORY] Calculated duration averages for ${averages.length} waypoints:`,
-    averages.map(a => `${a.name}: ${a.averageDuration}min from prev (n=${a.sampleSize})`).join(', '));
 
   return averages;
 }

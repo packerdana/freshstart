@@ -3,6 +3,7 @@ import { format } from 'date-fns';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import Input from '../shared/Input';
+import StreetTimeHistoryScreen from './StreetTimeHistoryScreen';
 import useRouteStore from '../../stores/routeStore';
 import useBreakStore from '../../stores/breakStore';
 // pmOfficeService removed (744 PM Office Time card removed)
@@ -14,13 +15,18 @@ import { calculateRecordDays, formatRecordValue, formatRecordDate } from '../../
 // Office Performance (% to Standard) removed (was confusing/inaccurate)
 // import { calculateAveragePerformance } from '../../utils/percentToStandard';
 import { calculateFullDayPrediction } from '../../services/predictionService';
+import useAuthStore from '../../stores/authStore';
+import { loadSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { getRouteImpactSummary } from '../../services/perRouteModelService';
+import { listDayFlags } from '../../services/dayFlagsService';
+import { activeDayFlags } from '../../utils/dayFlags';
 import { ensureRouteHistoryDay, updateRouteHistory, moveDayToRoute, getRouteHistory } from '../../services/routeHistoryService';
 import { getStreetTimeSummaryByDate, getOperationCodesForDate } from '../../services/streetTimeHistoryService';
 import { syncPmOfficeToHistory } from '../../services/pmOfficeSyncService';
 import { formatUtcAsChicago } from '../../utils/timezone';
 import { deriveOfficeTimeMinutes, findFirst721 } from '../../utils/deriveOfficeTime';
 import { buildExpandedDayHistoryRows, shouldUseFixedCoreRows } from '../../utils/dayHistoryDisplay';
+import { isSidewaysDay } from '../../utils/sideways';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate } from '../../utils/offRoute';
 import { Clock, TrendingUp, Calendar, Package, Timer, Target, Activity, Award, AlertTriangle, Shield, Trophy, History as HistoryIcon } from 'lucide-react';
@@ -165,7 +171,12 @@ export default function StatsScreen() {
           Math.round((useBreakStore.getState().waypointPausedSeconds || 0) / 60),
           // Timestamped breaks, so live waypoint pace never counts a
           // break or lunch as slow pace (Dec 17, 2026).
-          { breakEvents: useBreakStore.getState().breakEvents || [] }
+          { breakEvents: useBreakStore.getState().breakEvents || [] },
+          null,
+          // Same office-time basis the carrier picked (Today /
+          // Settings), so Stats never shows a different morning
+          // number than Today does (Dec 23, 2026).
+          { officeTimeBasis: officeTimeBasisOf(loadSetupProfile(useAuthStore.getState().user)) }
         );
         setTodayPrediction(pred);
       } catch (e) {
@@ -208,14 +219,31 @@ export default function StatsScreen() {
   };
 
 
+  // Day-flag definitions for the active route, so the impact summary
+  // can fit and report each flag's learned cost (or still-learning
+  // count) next to the other drivers.
+  const [statsDayFlags, setStatsDayFlags] = useState([]);
+  useEffect(() => {
+    let cancelled = false;
+    if (!activeRoute?.id) {
+      setStatsDayFlags([]);
+      return;
+    }
+    (async () => {
+      const flags = await listDayFlags(activeRoute.id);
+      if (!cancelled) setStatsDayFlags(flags);
+    })();
+    return () => { cancelled = true; };
+  }, [activeRoute?.id]);
+
   // TEST BUILD: per-route impact summary from this route's own fitted model.
   const routeImpact = useMemo(() => {
     try {
-      return getRouteImpactSummary(history || []);
+      return getRouteImpactSummary(history || [], activeDayFlags(statsDayFlags).map((f) => ({ id: f.id, name: f.name })));
     } catch {
       return null;
     }
-  }, [history]);
+  }, [history, statsDayFlags]);
 
   const volumeRows = useMemo(() => {
     // routeStore.loadRouteHistory loads ~90 days by default
@@ -628,20 +656,28 @@ export default function StatsScreen() {
   // % to Standard uses total 722 time, so no extra setup data is required.
   const hasCasingWithdrawalData = true;
 
+  // History lives at the top of Stats now (Dana, Dec 24, 2026): the
+  // History tab left the bottom bar, and this screen opens with the
+  // full History screen as its first section, stats content below it.
   if (loading) {
     return (
-      <div className="p-4 max-w-2xl mx-auto">
-        <h2 className="text-2xl font-bold text-gray-900 mb-6">Performance</h2>
-        <Card>
-          <p className="text-center text-gray-600">Loading statistics...</p>
-        </Card>
-      </div>
+      <>
+        <StreetTimeHistoryScreen />
+        <div className="p-4 max-w-2xl mx-auto">
+          <h2 className="text-2xl font-bold text-gray-900 mb-6">Performance</h2>
+          <Card>
+            <p className="text-center text-gray-600">Loading statistics...</p>
+          </Card>
+        </div>
+      </>
     );
   }
 
   if (!stats) {
     return (
-      <div className="p-4 max-w-2xl mx-auto">
+      <>
+        <StreetTimeHistoryScreen />
+        <div className="p-4 max-w-2xl mx-auto">
         <div className="mb-6">
           <h2 className="text-2xl font-bold text-gray-900">Performance</h2>
           <p className="text-sm text-gray-500">{format(currentTime, 'h:mm:ss a')}</p>
@@ -670,7 +706,8 @@ export default function StatsScreen() {
             </div>
           </Card>
         )}
-      </div>
+        </div>
+      </>
     );
   }
 
@@ -703,7 +740,9 @@ export default function StatsScreen() {
   };
 
   return (
-    <div className="p-4 max-w-2xl mx-auto pb-20">
+    <>
+      <StreetTimeHistoryScreen />
+      <div className="p-4 max-w-2xl mx-auto pb-20">
       <div className="mb-6">
         <h2 className="text-2xl font-bold text-gray-900">Performance</h2>
         <div className="flex items-center justify-between">
@@ -1369,6 +1408,11 @@ export default function StatsScreen() {
                         <p className="text-sm font-semibold text-gray-900">
                           {format(parseLocalDate(d.date), 'EEEE, MMM d, yyyy')}
                         </p>
+                        {isSidewaysDay(hist) ? (
+                          <p className="inline-block text-xs font-bold text-amber-800 bg-amber-100 border border-amber-300 rounded px-1.5 py-0.5 mt-1">
+                            Day went sideways
+                          </p>
+                        ) : null}
                         <p className="text-sm text-gray-600 mt-0.5">Route time: {formatMinutesAsTime(Math.round(total))}</p>
                       </div>
                       <div className="text-right">
@@ -2059,7 +2103,7 @@ export default function StatsScreen() {
                     onChange={(e) => setFixDayForm((s) => ({ ...s, hasBoxholder: e.target.checked }))}
                     className="w-4 h-4"
                   />
-                  Boxholder/EDDM
+                  Boxholder/ECRWSS
                 </label>
 
                 <label className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg">
@@ -2171,6 +2215,7 @@ export default function StatsScreen() {
       )}
 
       {/* Recent History removed */}
-    </div>
+      </div>
+    </>
   );
 }

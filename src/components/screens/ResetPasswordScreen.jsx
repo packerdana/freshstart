@@ -68,6 +68,11 @@ export default function ResetPasswordScreen() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-blue-100 flex flex-col">
+      {/* TEST BUILD banner (per-route-model-test branch only) */}
+      <div className="bg-red-700 text-white text-center text-xs font-semibold px-4 py-1.5">
+        TEST VERSION — new prediction model. Same data as the live app.
+      </div>
+
       <div className="flex-1 flex items-center justify-center px-4 py-8">
         <div className="w-full max-w-md">
           <div className="bg-white rounded-2xl shadow-xl p-8">

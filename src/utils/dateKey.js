@@ -28,10 +28,3 @@ export function getLocalYesterdayKey() {
   d.setDate(d.getDate() - 1);
   return toLocalDateKey(d);
 }
-
-// Add N days to a YYYY-MM-DD key (local)
-export function addDaysKey(dateKey, days) {
-  const d = parseLocalDate(dateKey);
-  d.setDate(d.getDate() + days);
-  return toLocalDateKey(d);
-}

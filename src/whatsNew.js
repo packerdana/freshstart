@@ -10,6 +10,183 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.19',
+    date: 'December 24, 2026',
+    bullets: [
+      'The sideways explainer on the Street screen folds up now. It sits behind a bar that says "Day went sideways? What this does", and the full explanation is inside, word for word, nothing cut.',
+      'It stays open until you tap Got it at the bottom of it, or until you finish your first sideways day. After that it starts folded, so it stops taking up your screen.',
+      'Tap the bar any time and it opens right back up. Nothing about sideways mode itself changed, just how much room the explanation takes.',
+    ],
+  },
+  {
+    id: '2026.12.18',
+    date: 'December 24, 2026',
+    bullets: [
+      'Two tabs have new names. Today is now called Office, and Waypoints is now called Street. Same screens, same buttons, just the names carriers actually use for those parts of the day.',
+      'The bottom tabs now run in the order you work: Office first, then Street, then Routes.',
+      'History moved. It is not on the bottom bar anymore. Open Stats and History is the first thing at the top, with your stats below it. Your day list, your day details, and everything History did before all work the same in the new spot.',
+      'Nothing about your days, your times, or your averages changed. Only the labels moved.',
+    ],
+  },
+  {
+    id: '2026.12.17',
+    date: 'December 24, 2026',
+    bullets: [
+      'New: talk instead of typing in Texts. Tap the Dictate button next to the message box and say your message out loud. Your words type themselves into the box as you talk. Tap the button again to stop.',
+      'The same Dictate button is in your day notes, next to "What happened, and what was said", so you can talk a note out while it is fresh instead of typing it.',
+      'The button is big enough for gloves, and while it is listening it turns red and says Listening, so you can see at a glance that it hears you.',
+      'Dictation runs through your browser and only shows where the browser supports it, like Chrome on Android. If you do not see the button, nothing is broken: your keyboard mic still works in every box, like it always has.',
+    ],
+  },
+  {
+    id: '2026.12.16',
+    date: 'December 24, 2026',
+    bullets: [
+      'Fixed: on a split day, your leave office time moves like it should. When you tap Back to Office, the street time you already ran gets counted, so your projected leave, depart, and return times shift later by that run instead of sitting at the morning guess.',
+      'Your office time still adds up the same way it did: the casing from the morning plus the casing you do when you come back in. The casing you still owe is what pushes the leave time out.',
+      'Nothing changes on a normal day. This only kicks in after you use Back to Office.',
+    ],
+  },
+  {
+    id: '2026.12.15',
+    date: 'December 24, 2026',
+    bullets: [
+      'New: a Fuel button in the street bar at the bottom of the Waypoints screen, where Stop done used to be. Tap Fuel when you pull in for gas, and tap End Fuel when you are rolling again.',
+      'Fuel time does not count against the stop you are on, so a wait at the pump will not make that stop look slower than it is. It still counts in your street time for the day, like it should.',
+      'Stop done is gone from the bar because it did the same thing as tapping a stop in the list, or the I’m here button on the Next Stop card. Marking stops works exactly like it always did, from the cards.',
+      'On a sideways day, Leave Office and Return to PO are marked from their cards in the list, same as every other stop.',
+    ],
+  },
+  {
+    id: '2026.12.14',
+    date: 'December 24, 2026',
+    bullets: [
+      'New: Back to Office, for days when the mail splits your day in two. The trucks or the DPS run late, you deliver packages first, then come back in to case. Tap Back to Office on the Today screen and your street time pauses while you are inside.',
+      'The app asks what you came back for: casing mail (722) or PM office work (744). When you head out again, tap Back Out to Street and the street clock starts again. Both street runs add together into one street time for the day.',
+      'Pausing makes today a split day. The app will not learn street times from a split day, because the day did not run the normal way. Your totals and pay still count, and your office casing time still counts like always.',
+      'The End of Day Review now ends with a timeline of your day: every timer block with its start, end, and minutes, so you can see the whole day at a glance and spot anything you forgot to tap.',
+    ],
+  },
+  {
+    id: '2026.12.13',
+    date: 'December 23, 2026',
+    bullets: [
+      'New: group texts. In the Texts tab, tap "Start a group text" in your station list, pick two or more carriers, and talk to everyone in one thread.',
+      'Only carriers in your station directory can be in a group, and only members can read the thread. Carrier to carrier only, same as everything in Texts.',
+      'A group shows in your inbox by its name, or by the members\u2019 names when it has no name. New group messages count toward the Texts tab badge and the new message banner, same as a one-to-one text.',
+      'Pick everyone before you start: nobody can be added after a group starts. You can leave a group any time from inside the thread.',
+    ],
+  },
+  {
+    id: '2026.12.12',
+    date: 'December 23, 2026',
+    bullets: [
+      'New message banner. When a carrier at your station texts you, or App Help answers, a slim banner slides in under the top bar while the app is open. Tap it to go straight to the message.',
+      'Texts tab badge. The Texts tab at the bottom now shows how many messages you have not read yet, so a reply never sits there unnoticed.',
+      'One banner at a time, and it never pops up over the conversation you are already reading. It fades away on its own after a few seconds.',
+      'Still no alerts when the app is closed. That takes the phone app version, which comes later. Until then, the banner catches up when you open the app: it tells you how many messages came in while you were away.',
+    ],
+  },
+  {
+    id: '2026.12.11',
+    date: 'December 23, 2026',
+    bullets: [
+      'New: sideways mode, for days that are not normal days: half your DPS shows up, or you have to go back to the office to pick up packages, or something just happens and you have to run your route out of order. Turn it on from the Waypoints screen, where the stops are. Marking stops on a day like that would screw up your waypoint averages.',
+      'While it is on, every waypoint is dimmed out and there is nothing to mark. Your street time still counts: Start Route (721) starts your street clock, and starting PM office time (744) or hitting End Tour, both on the Today screen, stops it and records your street time for the day. Log breaks and lunch the way you always do.',
+      'The day counts like any worked day, in your history and your hours. Its stop times are not learned, because they are not your route\'s real times.',
+      'If you start marking stops out of order, the app offers to switch the day sideways. One tap, and you can turn it back off if the day recovers.',
+    ],
+  },
+  {
+    id: '2026.12.10',
+    date: 'December 23, 2026',
+    bullets: [
+      'New: pick how your office time is figured. Your morning office estimate can run on the Standard 18/8 casing rates, or on Your % to Standard, your own pace figured from your logged days.',
+      'Switch it right on Today, under Projected depart, or in Settings under Office Time Basis. The Today screen always says which basis the number is built on, and shows what the other basis would say.',
+      'Your % to Standard needs at least 5 logged days on a route before it can take over. Until then the standard runs, and the app says your % to Standard is still learning.',
+      'Case faster than standard? The standard builds in cushion. New to a route, or casing slower than standard? Your % to Standard keeps the morning number honest.',
+    ],
+  },
+  {
+    id: '2026.12.9',
+    date: 'December 23, 2026',
+    bullets: [
+      'Pay estimates now follow the December rule. During the December penalty exclusion period there is no double time: estimated hours from 8 to 12 pay at time and a half.',
+      'Past 12 hours in a day now pays an estimated two and a half times your rate, in December and the rest of the year too. That is Article 8 of the National Agreement.',
+      'Outside December, the estimated split is: the first 8 hours straight, 8 to 10 at time and a half, 10 to 12 at double time, and past 12 at two and a half times.',
+      'Every pay figure is still an estimate, before taxes and before deductions. Your real check still comes from the Postal Service.',
+    ],
+  },
+  {
+    id: '2026.12.8',
+    date: 'December 23, 2026',
+    bullets: [
+      'New: estimated pay, if you want it. In setup or in Settings, under Your Pay, add your pay table, your step, and your anniversary date. It is optional, and skipping it changes nothing else. All three are needed: without the anniversary date, no estimate appears.',
+      'At the end of the day, your End of Day Report can now finish with what the day paid: "Congratulations, you made an estimated amount today (before taxes)," plus your estimated week so far.',
+      'The math is the NALC pay chart effective March 7, 2026 against your recorded hours: straight time for the first 8 hours, time and a half from 8 to 10, double time from 10 to 12, and two and a half times past 12.',
+      'Every pay figure is an estimate, before taxes and before deductions. Your real check still comes from the Postal Service.',
+    ],
+  },
+  {
+    id: '2026.12.7',
+    date: 'December 23, 2026',
+    bullets: [
+      'The Assist tab is retired. It is gone from the bottom bar.',
+      'Help lives in Texts now. Open the Texts tab and tap App Help at the top to ask a question, report a bug, or suggest a feature, and get an answer right in the thread.',
+      'The union chat that lived in Assist is retired with it. Everything else works the same, and your routes, times, and history are untouched.',
+    ],
+  },
+  {
+    id: '2026.12.6',
+    date: 'December 23, 2026',
+    bullets: [
+      'New: Texts. There is a Texts tab at the bottom now. App Help lives there: ask how to do something in the app, report a bug, or suggest a feature, and get an answer right in the thread.',
+      'New: text carriers at your own station. In Settings, under Station Messages, add the name you want shown and your station ZIP, then turn on "List me in my station directory." You only see carriers at your station who turned it on too, and nobody is listed unless they turn it on themselves.',
+      'Private by design. Messages are carrier to carrier only, nothing is visible to management, and a text never shows anyone\'s times or history. You can block a carrier (their messages stop, and they are not told) and report a message from inside the thread.',
+      'One limit to know: there are no push notifications yet. A thread updates live while you have it open, and new replies are waiting the next time you open Texts.',
+    ],
+  },
+  {
+    id: '2026.12.5',
+    date: 'December 23, 2026',
+    bullets: [
+      'Count buckets instead of footage. Tap Buckets under any footage field on Today and count your full, three-quarter, half, and quarter buckets. The app turns the count into footage for you.',
+      'One full bucket is one foot of mail. Stack the mail into full buckets and judge just the last one. Between two marks, call it the higher one.',
+      'Roll and typing work exactly as before. Buckets is one more way in, and it lands as the same footage number.',
+    ],
+  },
+  {
+    id: '2026.12.4',
+    date: 'December 23, 2026',
+    bullets: [
+      '3996 helper, upgraded. The reasons now carry your real numbers the way the form wants them: parcels against your route base, DPS and footage next to your normal, so the reason holds up.',
+      'More of your logged day counts now: curtailed mail, whether the boxholder was cased and its size, your day flags by name, assistance minutes, and snow, ice, or extreme heat.',
+      'Same button, same place. Tap the 3996 helper on Today, copy the reasons, and edit them to fit your day.',
+    ],
+  },
+  {
+    id: '2026.12.3',
+    date: 'December 23, 2026',
+    bullets: [
+      'The I’m Stuck button is gone. If you miss a stop, Forgot on that stop is still the way to mark it.',
+      'Street bar rebuilt. Break and Lunch buttons turn into countdowns while they run, there is a Bathroom Break button now (it taps on, taps off, and reminds you if you forget to end it), and Mark Stop Done is still there. The Parcels button is gone.',
+      'Sunlight Mode now only makes the next stop card big and bold. Today goes back to normal size.',
+      'Finish your last stop and the app takes you straight to Today, right at the Start 744 button.',
+      'Smarter learning from missed stops. When you mark a stop Forgot, the app only learns from it when it had a real estimate for that stop. A guessed time never becomes your route’s average.',
+    ],
+  },
+  {
+    id: '2026.12.2',
+    date: 'December 22, 2026',
+    bullets: [
+      'Breaks and lunch, fixed. Tap Take Break or Take Lunch on your current stop and the timer checks it off for you. A timed break counts once, never twice.',
+      'Day flags. Name your own extra-load days, like newspaper day or ADVO day, and check them off in the morning. After 5 flagged days the app learns what that day costs your route.',
+      'Volume drum wheel. Tap Roll under a footage field and roll to the quarter foot instead of tapping your way there.',
+      'New things on trial: Glove Mode and Sunlight Mode, an I’m Stuck button, a Next Stop card, a one-thumb street bar, and a 30-second end-of-day review. Try them and tell us what you think.',
+      'Boxholder EDDM is now labeled ECRWSS, the name carriers actually use.',
+    ],
+  },
+  {
     id: '2026.12.1',
     date: 'December 18, 2026',
     bullets: [

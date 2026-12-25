@@ -5,6 +5,7 @@ import { saveBreakState, loadBreakState, clearBreakState } from '../services/bre
 import useRouteStore from './routeStore';
 import { supabase } from '../lib/supabase';
 import { getLocalDateString } from '../utils/time';
+import { comfortStopCode, comfortStopIcon, comfortBreakEvent } from '../utils/fuelStop';
 
 // ADDED: Auto-save interval (save state every 30 seconds while timer is active)
 let autoSaveInterval = null;
@@ -83,6 +84,70 @@ const stopAlarm = (setState) => {
   }
 };
 
+// === One break, one record (Dana, Dec 22, 2026) ===
+// Break #1, Break #2 and Lunch each have TWO ways to record them: the
+// countdown timer (startBreak/startLunch) and the manual check-off
+// (takeBreak1/takeBreak2/takeLunch). Using both used to double-count:
+// a timed 10-minute break recorded as 20 minutes, with the waypoint
+// pause and break event added twice. The helpers below let the timer
+// path and the check-off path see each other, so whichever runs first
+// creates the single event and the other one only syncs the taken flag.
+const BREAK_SLOTS = {
+  break1: {
+    takenKey: 'break1Taken', startKey: 'break1StartTime', endKey: 'break1EndTime',
+    label: '10-Min Break #1', icon: '☕', code: 'BRK_BREAK_1', seconds: 10 * 60,
+  },
+  break2: {
+    takenKey: 'break2Taken', startKey: 'break2StartTime', endKey: 'break2EndTime',
+    label: '10-Min Break #2', icon: '☕', code: 'BRK_BREAK_2', seconds: 10 * 60,
+  },
+};
+
+// A slot's event is either the manual check-off event (kind = slot name)
+// or a timer event (kind 'break') tagged with allocation = slot name.
+// Timer events keep kind 'break' so paidCrossings/endOfTour, which look
+// for kind 'break'/'lunch', keep working unchanged.
+const slotEventMatches = (ev, slot) =>
+  ev?.kind === slot || (ev?.kind === 'break' && ev?.allocation === slot);
+
+const findSlotEvents = (events, slot) => (events || []).filter((ev) => slotEventMatches(ev, slot));
+
+const hasLunchEvent = (state) => (state.breakEvents || []).some((ev) => ev?.kind === 'lunch');
+
+// First break slot not already recorded by either path, or null when
+// both breaks are already on the books.
+const nextBreakSlot = (state) => {
+  if (!state.break1Taken && findSlotEvents(state.breakEvents, 'break1').length === 0) return 'break1';
+  if (!state.break2Taken && findSlotEvents(state.breakEvents, 'break2').length === 0) return 'break2';
+  return null;
+};
+
+// Best-effort operation_code write shared by the timer and check-off
+// paths, so a break/lunch shows in the Daily Timeline exactly once
+// whichever way it was recorded.
+const writeBreakOpCode = async ({ sessionPrefix, code, codeName, startTime, endTime, durationMinutes }) => {
+  try {
+    const routeId = useRouteStore.getState().currentRouteId;
+    if (!routeId) return;
+    const { data: { user } } = await supabase.auth.getUser();
+    await supabase
+      .from('operation_codes')
+      .insert({
+        session_id: `${sessionPrefix}_${Date.now()}_${user?.email?.split('@')[0] || user?.id || 'user'}`,
+        date: getLocalDateString(),
+        code,
+        code_name: codeName,
+        start_time: new Date(startTime).toISOString(),
+        end_time: new Date(endTime).toISOString(),
+        duration_minutes: Math.max(0, Math.round(durationMinutes)),
+        route_id: routeId,
+        metadata: null,
+      });
+  } catch (e) {
+    console.warn('[breakStore] Failed to write operation_code (non-fatal):', e?.message || e);
+  }
+};
+
 const startAutoSave = (getState) => {
   // DEFENSIVE: Clear any existing interval (prevents duplicate intervals from race conditions)
   if (autoSaveInterval) {
@@ -101,14 +166,12 @@ const startAutoSave = (getState) => {
     }
   }, 30000); // Save every 30 seconds
   
-  console.log('✓ Auto-save started for break timers');
 };
 
 const stopAutoSave = () => {
   if (autoSaveInterval) {
     clearInterval(autoSaveInterval);
     autoSaveInterval = null;
-    console.log('✓ Auto-save stopped');
   }
 };
 
@@ -139,6 +202,10 @@ const useBreakStore = create(
   breakTime: 0,
   breakType: null,
   breakStartTime: null,
+  // Which allocation slot (break1/break2) a running 'Break' countdown
+  // timer belongs to, chosen when the timer starts. Null for count-up
+  // timers (bathroom/vehicle/etc.) and when both breaks are taken.
+  breakTimerSlot: null,
 
   loadTruckActive: false,
   loadTruckTime: 0,
@@ -179,7 +246,6 @@ const useBreakStore = create(
     const lastReset = get().lastBreakResetDate;
 
     if (lastReset !== today) {
-      console.log('[breakStore] New day detected - resetting daily break data (memory cleanup)');
       
       // Reset all arrays that accumulate throughout the day
       set({
@@ -211,7 +277,6 @@ const useBreakStore = create(
     }
 
     if (savedState) {
-      console.log('Restoring break timers from database...');
       
       // Restore detailed break events (used to adjust expected waypoint times)
       if (Array.isArray(savedState.breakEvents)) {
@@ -235,7 +300,6 @@ const useBreakStore = create(
             lunchStartTime: savedState.lunchStartTime,
           });
           startAutoSave(get);
-          console.log(`✓ Lunch timer restored: ${Math.floor(remaining / 60)} minutes remaining`);
         }
       }
       
@@ -253,7 +317,6 @@ const useBreakStore = create(
               breakStartTime: savedState.breakStartTime,
             });
             startAutoSave(get);
-            console.log(`✓ Break timer restored: ${Math.floor(remaining / 60)} minutes remaining`);
           }
         } else {
           set({
@@ -263,7 +326,6 @@ const useBreakStore = create(
             breakStartTime: savedState.breakStartTime,
           });
           startAutoSave(get);
-          console.log(`✓ Break timer restored: ${Math.floor(elapsed / 60)} minutes elapsed`);
         }
       }
       
@@ -278,7 +340,6 @@ const useBreakStore = create(
           loadTruckPackageCount: savedState.loadTruckPackageCount || 0,
         });
         startAutoSave(get);
-        console.log(`✓ Load truck timer restored: ${Math.floor(elapsed / 60)} minutes elapsed`);
       }
     }
 
@@ -311,9 +372,26 @@ const useBreakStore = create(
     const endTime = Date.now();
     const startTime = lunchStartTime || (endTime - lunchSeconds * 1000);
 
+    // One lunch, one record: if the manual check-off already recorded
+    // lunch, the timer ending only syncs the taken flag. No second
+    // event, no second waypoint pause, no second timeline entry.
+    if (get().lunchTaken || hasLunchEvent(get())) {
+      set({
+        lunchActive: false,
+        lunchTime: 30 * 60,
+        lunchTaken: true,
+        lunchStartTime: get().lunchStartTime || startTime,
+        lunchEndTime: get().lunchEndTime || endTime,
+      });
+      await saveBreakState(get());
+      stopAutoSave();
+      return;
+    }
+
     set({
       lunchActive: false,
-      lunchStartTime: null,
+      lunchTaken: true,
+      lunchEndTime: endTime,
       lunchTime: 30 * 60,
       waypointPausedSeconds: (waypointPausedSeconds || 0) + lunchSeconds,
       waypointPauseDate: getLocalDateString(),
@@ -376,9 +454,27 @@ const useBreakStore = create(
     const endTime = Date.now();
     const startTime = lunchStartTime || (endTime - 30 * 60 * 1000);
 
+    // One lunch, one record: check-off already recorded it, so the
+    // finished timer only syncs the taken flag (see endLunch).
+    if (get().lunchTaken || hasLunchEvent(get())) {
+      set({
+        lunchActive: false,
+        lunchTime: 30 * 60,
+        lunchTaken: true,
+        lunchStartTime: get().lunchStartTime || startTime,
+        lunchEndTime: get().lunchEndTime || endTime,
+      });
+      await saveBreakState(get());
+      stopAutoSave();
+      startAlarm(set, 'lunch');
+      return;
+    }
+
     set({
       lunchActive: false,
-      lunchStartTime: null,
+      lunchTaken: true,
+      lunchStartTime: startTime,
+      lunchEndTime: endTime,
       lunchTime: 30 * 60,
       waypointPausedSeconds: (waypointPausedSeconds || 0) + (30 * 60),
       waypointPauseDate: getLocalDateString(),
@@ -396,6 +492,17 @@ const useBreakStore = create(
           duration: '30m',
         },
       ],
+    });
+
+    // Persist lunch as an operation_code too (endLunch already did;
+    // a timer that runs to zero should land in the timeline the same way).
+    await writeBreakOpCode({
+      sessionPrefix: 'lunch',
+      code: 'BRK_LUNCH',
+      codeName: 'Lunch',
+      startTime,
+      endTime,
+      durationMinutes: 30,
     });
 
     // Persist updated pause accumulator even when no timer is active
@@ -430,6 +537,9 @@ const useBreakStore = create(
       breakType: type,
       breakTime: type.countDown ? type.duration : 0,
       breakStartTime: Date.now(),
+      // The 10-min 'Break' countdown belongs to the next unrecorded
+      // allocation slot, so finishing it marks THAT break taken, once.
+      breakTimerSlot: type?.id === 'break' ? nextBreakSlot(get()) : null,
     };
     
     set(state);
@@ -455,12 +565,87 @@ const useBreakStore = create(
 
     const endTime = Date.now();
     const startTime = breakStartTime || (endTime - breakSeconds * 1000);
+    const durationMinutes = override != null ? override : duration;
+
+    // One break, one record (Dana, Dec 22, 2026): a 'Break' countdown
+    // timer belongs to an allocation slot (breakTimerSlot, chosen at
+    // start). Finishing it marks that slot taken with a SINGLE event
+    // and a SINGLE waypoint pause, at the timer's actual minutes.
+    const slot = breakType?.id === 'break'
+      ? (get().breakTimerSlot || nextBreakSlot(get()))
+      : null;
+    const slotDef = slot ? BREAK_SLOTS[slot] : null;
+
+    if (slotDef && (get()[slotDef.takenKey] || findSlotEvents(breakEvents, slot).length > 0)) {
+      // Already recorded by the manual check-off: sync the flag only.
+      set({
+        breakActive: false,
+        breakType: null,
+        breakTime: 0,
+        breakStartTime: null,
+        breakTimerSlot: null,
+        [slotDef.takenKey]: true,
+      });
+      await saveBreakState(get());
+      stopAutoSave();
+      return;
+    }
+
+    if (slotDef) {
+      set({
+        breakActive: false,
+        breakType: null,
+        breakTime: 0,
+        breakStartTime: null,
+        breakTimerSlot: null,
+        [slotDef.takenKey]: true,
+        [slotDef.startKey]: startTime,
+        [slotDef.endKey]: endTime,
+        waypointPausedSeconds: (waypointPausedSeconds || 0) + breakSeconds,
+        waypointPauseDate: getLocalDateString(),
+        breakEvents: [
+          ...(breakEvents || []),
+          {
+            kind: 'break',
+            allocation: slot,
+            label: slotDef.label,
+            startTime,
+            endTime,
+            seconds: breakSeconds,
+          },
+        ],
+        todaysBreaksDate: getLocalDateString(),
+        todaysBreaks: [
+          ...todaysBreaks,
+          {
+            type: slotDef.label,
+            icon: slotDef.icon,
+            time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
+            duration: `${durationMinutes}m`,
+          },
+        ],
+      });
+
+      await writeBreakOpCode({
+        sessionPrefix: slot,
+        code: slotDef.code,
+        codeName: slotDef.label,
+        startTime,
+        endTime,
+        durationMinutes,
+      });
+
+      await saveBreakState(get());
+      stopAutoSave();
+      return;
+    }
 
     set({
       breakActive: false,
       breakType: null,
       breakTime: 0,
       breakStartTime: null,
+      breakTimerSlot: null,
       waypointPausedSeconds: (waypointPausedSeconds || 0) + breakSeconds,
       waypointPauseDate: getLocalDateString(),
       breakEvents: [
@@ -539,12 +724,80 @@ const useBreakStore = create(
     const breakSeconds = Math.max(0, (override != null ? override : duration) * 60);
     const endTime = Date.now();
     const startTime = breakStartTime || (endTime - breakSeconds * 1000);
+    const durationMinutes = override != null ? override : duration;
+
+    // One break, one record: same slot dedupe as endBreak. A countdown
+    // that runs to zero marks its allocation slot taken, once; if the
+    // check-off already recorded that slot, it adds nothing.
+    const slot = breakType?.id === 'break'
+      ? (get().breakTimerSlot || nextBreakSlot(get()))
+      : null;
+    const slotDef = slot ? BREAK_SLOTS[slot] : null;
+
+    if (slotDef && (get()[slotDef.takenKey] || findSlotEvents(breakEvents, slot).length > 0)) {
+      set({
+        breakActive: false,
+        breakType: null,
+        breakTime: 0,
+        breakStartTime: null,
+        breakTimerSlot: null,
+        [slotDef.takenKey]: true,
+      });
+      await saveBreakState(get());
+      stopAutoSave();
+      startAlarm(set, 'break');
+      return;
+    }
+
+    if (slotDef) {
+      set({
+        breakActive: false,
+        breakType: null,
+        breakTime: 0,
+        breakStartTime: null,
+        breakTimerSlot: null,
+        [slotDef.takenKey]: true,
+        [slotDef.startKey]: startTime,
+        [slotDef.endKey]: endTime,
+        waypointPausedSeconds: (waypointPausedSeconds || 0) + breakSeconds,
+        waypointPauseDate: getLocalDateString(),
+        breakEvents: [
+          ...(breakEvents || []),
+          { kind: 'break', allocation: slot, label: slotDef.label, startTime, endTime, seconds: breakSeconds },
+        ],
+        todaysBreaksDate: getLocalDateString(),
+        todaysBreaks: [
+          ...todaysBreaks,
+          {
+            type: slotDef.label,
+            icon: slotDef.icon,
+            time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
+            duration: `${durationMinutes}m`,
+          },
+        ],
+      });
+
+      await writeBreakOpCode({
+        sessionPrefix: slot,
+        code: slotDef.code,
+        codeName: slotDef.label,
+        startTime,
+        endTime,
+        durationMinutes,
+      });
+
+      await saveBreakState(get());
+      stopAutoSave();
+      startAlarm(set, 'break');
+      return;
+    }
 
     set({
       breakActive: false,
       breakType: null,
       breakTime: 0,
       breakStartTime: null,
+      breakTimerSlot: null,
       waypointPausedSeconds: (waypointPausedSeconds || 0) + breakSeconds,
       waypointPauseDate: getLocalDateString(),
       breakEvents: [
@@ -598,6 +851,7 @@ const useBreakStore = create(
       breakType: null,
       breakTime: 0,
       breakStartTime: null,
+      breakTimerSlot: null,
     });
     
     await clearBreakState(); // ADDED: Clear from database
@@ -628,8 +882,6 @@ const useBreakStore = create(
     // If an alarm is ringing from a previous timer, stop it.
     stopAlarm(set);
 
-    console.log('Starting Load Truck Timer with', packageCount, 'packages');
-
     if (!packageCount || packageCount <= 0) {
       alert('Please enter a valid package count');
       return false;
@@ -656,8 +908,6 @@ const useBreakStore = create(
     const duration = Math.round(loadTruckTime / 60);
     const loadingTimeMs = loadTruckTime * 1000;
 
-    console.log('Ending Load Truck Timer. Duration:', duration, 'minutes');
-
     if (userId) {
       await smartLoadMonitor.saveLoadingEntry(userId, loadTruckPackageCount, loadingTimeMs);
     }
@@ -665,7 +915,6 @@ const useBreakStore = create(
     // ADDED: Save loading time to routeStore so it can be included in 721 street time
     if (routeStore && duration > 0) {
       routeStore.getState().setPreRouteLoadingMinutes(duration);
-      console.log(`✓ Pre-route loading time saved: ${duration} minutes (will be included when route starts)`);
     }
 
     set({
@@ -745,7 +994,6 @@ const useBreakStore = create(
   loadSmartLoadHistory: async (userId) => {
     if (userId) {
       await smartLoadMonitor.loadHistoryFromDatabase(userId);
-      console.log('Smart load history loaded for user');
     }
   },
 
@@ -754,6 +1002,19 @@ const useBreakStore = create(
 
   takeLunch: async () => {
     stopAlarm(set);
+    // One lunch, one record: if a finished lunch timer already
+    // recorded lunch, this check-off only syncs the taken flag.
+    if (!get().lunchTaken && hasLunchEvent(get())) {
+      const ev = (get().breakEvents || []).find((e) => e?.kind === 'lunch');
+      set({
+        lunchTaken: true,
+        lunchStartTime: ev?.startTime || Date.now(),
+        lunchEndTime: ev?.endTime || Date.now(),
+      });
+      await saveBreakState(get());
+      return;
+    }
+    if (get().lunchTaken) return;
     const now = Date.now();
     const { breakEvents, waypointPausedSeconds, todaysBreaks } = get();
 
@@ -820,6 +1081,19 @@ const useBreakStore = create(
 
   takeBreak1: async () => {
     stopAlarm(set);
+    // One break, one record: a finished timer may already have
+    // recorded Break #1; then this check-off only syncs the flag.
+    if (!get().break1Taken && findSlotEvents(get().breakEvents, 'break1').length > 0) {
+      const ev = findSlotEvents(get().breakEvents, 'break1')[0];
+      set({
+        break1Taken: true,
+        break1StartTime: ev?.startTime || Date.now(),
+        break1EndTime: ev?.endTime || Date.now(),
+      });
+      await saveBreakState(get());
+      return;
+    }
+    if (get().break1Taken) return;
     const now = Date.now();
     const { breakEvents, waypointPausedSeconds, todaysBreaks } = get();
 
@@ -883,6 +1157,18 @@ const useBreakStore = create(
 
   takeBreak2: async () => {
     stopAlarm(set);
+    // One break, one record: same timer-first guard as takeBreak1.
+    if (!get().break2Taken && findSlotEvents(get().breakEvents, 'break2').length > 0) {
+      const ev = findSlotEvents(get().breakEvents, 'break2')[0];
+      set({
+        break2Taken: true,
+        break2StartTime: ev?.startTime || Date.now(),
+        break2EndTime: ev?.endTime || Date.now(),
+      });
+      await saveBreakState(get());
+      return;
+    }
+    if (get().break2Taken) return;
     const now = Date.now();
     const { breakEvents, waypointPausedSeconds, todaysBreaks } = get();
 
@@ -948,11 +1234,16 @@ const useBreakStore = create(
   
   undoLunch: async () => {
     const { waypointPausedSeconds, breakEvents, todaysBreaks } = get();
-    
-    // Remove the lunch from waypoint pause accumulator
-    const lunchBreakEvent = breakEvents?.find(e => e.kind === 'lunch');
-    const lunchSeconds = lunchBreakEvent?.seconds || (30 * 60);
-    
+
+    // Remove lunch from the waypoint pause accumulator. With the
+    // one-record rule there is exactly one lunch event (check-off or
+    // timer); sum whatever lunch events exist so the pause removed
+    // always matches the events removed, even for older doubled data.
+    const lunchEvents = (breakEvents || []).filter(e => e.kind === 'lunch');
+    const lunchSeconds = lunchEvents.length > 0
+      ? lunchEvents.reduce((sum, e) => sum + (e.seconds || 0), 0)
+      : (30 * 60);
+
     set({
       lunchTaken: false,
       lunchStartTime: null,
@@ -961,45 +1252,51 @@ const useBreakStore = create(
       breakEvents: (breakEvents || []).filter(e => e.kind !== 'lunch'),
       todaysBreaks: (todaysBreaks || []).filter(b => b.type !== 'Lunch'),
     });
-    
+
     await saveBreakState(get());
   },
 
   undoBreak1: async () => {
     const { waypointPausedSeconds, breakEvents, todaysBreaks } = get();
-    
-    // Remove break #1 from waypoint pause accumulator
-    const break1Event = breakEvents?.find(e => e.kind === 'break1');
-    const breakSeconds = break1Event?.seconds || (10 * 60);
-    
+
+    // Break #1's event may come from the check-off (kind 'break1') or
+    // from a finished timer (kind 'break', allocation 'break1'); the
+    // old undo only looked for 'break1' and left timer events behind.
+    const matched = findSlotEvents(breakEvents, 'break1');
+    const breakSeconds = matched.length > 0
+      ? matched.reduce((sum, e) => sum + (e.seconds || 0), 0)
+      : (10 * 60);
+
     set({
       break1Taken: false,
       break1StartTime: null,
       break1EndTime: null,
       waypointPausedSeconds: Math.max(0, waypointPausedSeconds - breakSeconds),
-      breakEvents: (breakEvents || []).filter(e => e.kind !== 'break1'),
+      breakEvents: (breakEvents || []).filter(e => !slotEventMatches(e, 'break1')),
       todaysBreaks: (todaysBreaks || []).filter(b => b.type !== '10-Min Break #1'),
     });
-    
+
     await saveBreakState(get());
   },
 
   undoBreak2: async () => {
     const { waypointPausedSeconds, breakEvents, todaysBreaks } = get();
-    
-    // Remove break #2 from waypoint pause accumulator
-    const break2Event = breakEvents?.find(e => e.kind === 'break2');
-    const breakSeconds = break2Event?.seconds || (10 * 60);
-    
+
+    // Same timer-event coverage as undoBreak1, for Break #2.
+    const matched = findSlotEvents(breakEvents, 'break2');
+    const breakSeconds = matched.length > 0
+      ? matched.reduce((sum, e) => sum + (e.seconds || 0), 0)
+      : (10 * 60);
+
     set({
       break2Taken: false,
       break2StartTime: null,
       break2EndTime: null,
       waypointPausedSeconds: Math.max(0, waypointPausedSeconds - breakSeconds),
-      breakEvents: (breakEvents || []).filter(e => e.kind !== 'break2'),
+      breakEvents: (breakEvents || []).filter(e => !slotEventMatches(e, 'break2')),
       todaysBreaks: (todaysBreaks || []).filter(b => b.type !== '10-Min Break #2'),
     });
-    
+
     await saveBreakState(get());
   },
 
@@ -1009,7 +1306,7 @@ const useBreakStore = create(
 
     // Comfort stops don't have a pre-set duration; mark as TBD
     const newStop = {
-      type: stopType, // 'bathroom', 'phone', 'other'
+      type: stopType, // 'bathroom', 'phone', 'fuel', 'other'
       startTime: now,
       endTime: null,
       label: stopType.charAt(0).toUpperCase() + stopType.slice(1),
@@ -1047,20 +1344,14 @@ const useBreakStore = create(
       waypointPausedSeconds: waypointPausedSeconds + secondsElapsed,
       breakEvents: [
         ...(breakEvents || []),
-        {
-          kind: 'comfort',
-          label: `${stop.label} (${Math.round(secondsElapsed / 60)}m)`,
-          startTime: stop.startTime,
-          endTime,
-          seconds: secondsElapsed,
-        },
+        comfortBreakEvent(stop, endTime),
       ],
       todaysBreaksDate: getLocalDateString(),
       todaysBreaks: [
         ...todaysBreaks,
         {
           type: stop.label,
-          icon: '🚽',
+          icon: comfortStopIcon(stop.type),
           time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
           duration: `${Math.round(secondsElapsed / 60)}m`,
         },
@@ -1078,18 +1369,12 @@ const useBreakStore = create(
         const today = getLocalDateString();
         const sessionId = `comfort_${Date.now()}_${user?.email?.split('@')[0] || user?.id || 'user'}`;
 
-        const codeMap = {
-          bathroom: 'BRK_BATHROOM',
-          phone: 'BRK_PHONE',
-          other: 'BRK_OTHER',
-        };
-
         await supabase
           .from('operation_codes')
           .insert({
             session_id: sessionId,
             date: today,
-            code: codeMap[stop.type] || 'BRK_OTHER',
+            code: comfortStopCode(stop.type),
             code_name: `${stop.label} (${Math.round(secondsElapsed / 60)}m)`,
             start_time: new Date(stop.startTime).toISOString(),
             end_time: new Date(endTime).toISOString(),
@@ -1133,6 +1418,7 @@ const useBreakStore = create(
       breakTime: 0,
       breakType: null,
       breakStartTime: null,
+      breakTimerSlot: null,
 
       loadTruckActive: false,
       loadTruckTime: 0,
@@ -1186,6 +1472,7 @@ const useBreakStore = create(
     breakTime: state.breakTime,
     breakType: state.breakType,
     breakStartTime: state.breakStartTime,
+    breakTimerSlot: state.breakTimerSlot,
 
     loadTruckActive: state.loadTruckActive,
     loadTruckTime: state.loadTruckTime,

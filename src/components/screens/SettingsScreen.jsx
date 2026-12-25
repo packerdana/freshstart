@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { format } from 'date-fns';
-import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug, CloudSun } from 'lucide-react';
+import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug, CloudSun, Hand, Sun, Flag, MessageCircle, DollarSign } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import RouteSetupModal from '../shared/RouteSetupModal';
@@ -12,12 +12,611 @@ import useAuthStore from '../../stores/authStore';
 import useRouteStore from '../../stores/routeStore';
 import { createRoute, updateRoute, deleteRoute } from '../../services/routeHistoryService';
 import { getRouteLocation, saveRouteLocation } from '../../services/weatherService';
+import { listDayFlags, createDayFlag, updateDayFlag } from '../../services/dayFlagsService';
+import { MIN_FLAG_DAYS } from '../../services/perRouteModelService';
+import { activeDayFlags, canAddDayFlag, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX, MAX_DAY_FLAGS_PER_ROUTE } from '../../utils/dayFlags';
 import { backfillWeatherForRoute } from '../../services/weatherBackfillService';
+import {
+  getMyCarrierProfile,
+  getProfilesByIds,
+  listMyBlockedIds,
+  saveMyCarrierProfile,
+  unblockCarrier,
+} from '../../services/messagingService';
 import { currentBuildStamp } from '../../utils/buildInfo';
+import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
+import { officePaceFromHistory } from '../../utils/departPrediction';
+import { payStepOptions, hourlyRateFor, isPayConfigured, paySummaryLabel, formatMoney } from '../../utils/payEstimate';
 import { WhatsNewModal } from '../shared/WhatsNew';
+import { useDisplayPref } from '../../utils/displayPrefs';
+
+// On/off row for a display mode, rendered as a real switch so it is
+// usable with gloves on. State lives in utils/displayPrefs (localStorage).
+function DisplayModeToggle({ icon: Icon, title, description, checked, onChange }) {
+  return (
+    <div className="w-full flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+      <div className="flex items-center gap-3">
+        <Icon className="w-5 h-5 text-gray-600" />
+        <div>
+          <p className="text-sm font-semibold text-gray-900">{title}</p>
+          <p className="text-xs text-gray-600">{description}</p>
+        </div>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={title}
+        onClick={() => onChange(!checked)}
+        className={`relative flex-shrink-0 w-14 h-9 rounded-full transition-colors ${checked ? 'bg-blue-600' : 'bg-gray-300'}`}
+      >
+        <span
+          className={`absolute top-1 w-7 h-7 bg-white rounded-full shadow transition-all ${checked ? 'left-6' : 'left-1'}`}
+        />
+      </button>
+    </div>
+  );
+}
+
+// Day flags for one route (Dana, Dec 22, 2026): rename, set the usual
+// weekday (a hint tag only — it never checks the box by itself),
+// archive a flag that stopped happening, or add a new one. History
+// follows the flag's id, so a rename never orphans past days. The
+// morning check-off itself lives on Today, next to the boxholder.
+function DayFlagsManager({ routeId }) {
+  const [flags, setFlags] = useState([]);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newWeekday, setNewWeekday] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const list = await listDayFlags(routeId);
+      if (!cancelled) {
+        setFlags(list);
+        setLoaded(true);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [routeId]);
+
+  const applyPatch = async (flagId, patch) => {
+    setBusy(true);
+    try {
+      const updated = await updateDayFlag(routeId, flagId, patch);
+      if (updated) {
+        setFlags((prev) => prev.map((f) => (f.id === flagId ? updated : f)));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAdd = async () => {
+    const name = newName.trim();
+    if (!name || busy) return;
+    setBusy(true);
+    try {
+      const flag = await createDayFlag(routeId, {
+        name,
+        usualWeekday: newWeekday === '' ? null : parseInt(newWeekday, 10),
+      });
+      if (flag) {
+        setFlags((prev) => [...prev, flag]);
+        setNewName('');
+        setNewWeekday('');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!loaded) {
+    return <p className="text-xs text-gray-500 mt-3">Loading day flags…</p>;
+  }
+
+  return (
+    <div className="mt-3 pt-3 border-t border-gray-200">
+      <p className="text-xs font-semibold text-gray-700 mb-1">Day flags for this route</p>
+      <p className="text-xs text-gray-500 mb-2">
+        Your own named day markers (a weekly newspaper, ADVO days). Check them off on
+        Today next to the boxholder; after {MIN_FLAG_DAYS} flagged days the app learns what the
+        day costs in street time. The usual day is only a reminder tag — it never
+        checks the box for you.
+      </p>
+
+      {flags.length === 0 && (
+        <p className="text-xs text-gray-500 mb-2">No flags yet on this route.</p>
+      )}
+
+      <div className="space-y-2">
+        {flags.map((flag) => (
+          <div key={flag.id} className={`flex flex-wrap items-center gap-2 ${flag.archived ? 'opacity-50' : ''}`}>
+            <input
+              type="text"
+              defaultValue={flag.name}
+              maxLength={DAY_FLAG_NAME_MAX}
+              disabled={busy || flag.archived}
+              onBlur={(e) => {
+                const name = e.target.value.trim();
+                if (name && name !== flag.name) applyPatch(flag.id, { name });
+              }}
+              className="flex-1 min-w-[120px] px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
+              aria-label="Flag name"
+            />
+            <select
+              value={flag.usualWeekday == null ? '' : String(flag.usualWeekday)}
+              disabled={busy || flag.archived}
+              onChange={(e) => applyPatch(flag.id, { usualWeekday: e.target.value === '' ? null : parseInt(e.target.value, 10) })}
+              className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
+              aria-label="Usually on"
+            >
+              <option value="">No set day</option>
+              {WEEKDAY_LABELS.map((label, i) => (
+                <option key={label} value={i}>{label}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => applyPatch(flag.id, { archived: !flag.archived })}
+              className="text-xs text-gray-600 font-medium hover:text-gray-800"
+            >
+              {flag.archived ? 'Restore' : 'Archive'}
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {canAddDayFlag(flags) ? (
+        <div className="flex flex-wrap items-center gap-2 mt-3">
+          <input
+            type="text"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="New flag — Newspaper, ADVO…"
+            maxLength={DAY_FLAG_NAME_MAX}
+            className="flex-1 min-w-[140px] px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
+          />
+          <select
+            value={newWeekday}
+            onChange={(e) => setNewWeekday(e.target.value)}
+            className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
+            aria-label="Usually on"
+          >
+            <option value="">No set day</option>
+            {WEEKDAY_LABELS.map((label, i) => (
+              <option key={label} value={i}>{label}</option>
+            ))}
+          </select>
+          <Button size="sm" onClick={handleAdd} disabled={!newName.trim() || busy}>
+            Add flag
+          </Button>
+        </div>
+      ) : (
+        <p className="text-xs text-gray-500 mt-2">
+          {activeDayFlags(flags).length} active flags — the limit is {MAX_DAY_FLAGS_PER_ROUTE} per route. Archive one to add another.
+        </p>
+      )}
+    </div>
+  );
+}
+
+// Station directory & messaging (Dec 23, 2026): the opt-in that
+// puts a carrier in their station's directory. Default is NOT
+// listed, and it stays that way until the carrier turns it on here.
+// The name and ZIP start from the setup profile (name / officeZip);
+// saving writes the carrier_profiles row the directory reads, and
+// mirrors the same answers back into the setup profile.
+function StationMessagesSettings() {
+  const user = useAuthStore((state) => state.user);
+  const [loaded, setLoaded] = useState(false);
+  const [displayName, setDisplayName] = useState('');
+  const [stationZip, setStationZip] = useState('');
+  const [visible, setVisible] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [blocked, setBlocked] = useState([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!user?.id) { setLoaded(true); return; }
+      const profile = await getMyCarrierProfile(user);
+      if (cancelled) return;
+      if (profile) {
+        setDisplayName(profile.displayName || '');
+        setStationZip(profile.stationZip || '');
+        setVisible(!!profile.directoryVisible);
+      }
+      const ids = await listMyBlockedIds(user);
+      if (!cancelled && ids.size > 0) {
+        const byId = await getProfilesByIds(user, [...ids]);
+        if (!cancelled) {
+          setBlocked([...ids].map((id) => ({ id, name: byId.get(id)?.displayName || 'A carrier' })));
+        }
+      }
+      setLoaded(true);
+    })();
+    return () => { cancelled = true; };
+  }, [user]);
+
+  const handleSave = async () => {
+    if (!user?.id || busy) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      const saved = await saveMyCarrierProfile(user, {
+        displayName,
+        stationZip,
+        directoryVisible: visible,
+      });
+      if (saved) {
+        setDisplayName(saved.displayName);
+        setStationZip(saved.stationZip);
+        setVisible(saved.directoryVisible);
+        setMsg(saved.directoryVisible
+          ? 'Saved. You are listed in your station directory now.'
+          : 'Saved. You are not listed in the station directory.');
+      } else {
+        setMsg('That did not save to the account. Your answers are kept in your setup on this device; try again when you have signal.');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUnblock = async (id) => {
+    if (!user?.id) return;
+    const done = await unblockCarrier(user, id);
+    if (done) setBlocked((prev) => prev.filter((b) => b.id !== id));
+  };
+
+  return (
+    <Card>
+      <div className="flex items-center gap-3 mb-4">
+        <div className="w-10 h-10 bg-green-100 rounded-lg flex items-center justify-center">
+          <MessageCircle className="w-5 h-5 text-green-600" />
+        </div>
+        <div>
+          <h3 className="text-lg font-bold text-gray-900">Station Messages</h3>
+          <p className="text-xs text-gray-600">Text carriers at your station, and App Help</p>
+        </div>
+      </div>
+
+      {!loaded ? (
+        <p className="text-sm text-gray-500">Loading…</p>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-sm text-gray-700">
+            The station directory lists carriers at your own station who chose
+            to be listed, so you can text each other one to one. It is{' '}
+            <b>off unless you turn it on</b>. Messages are carrier to carrier
+            only — nothing here is visible to management, and the directory
+            shows only the name you pick and your station ZIP. There are no
+            push notifications yet, so replies wait in the Texts tab until
+            you open it.
+          </p>
+          <div>
+            <label htmlFor="msgDisplayName" className="text-xs font-semibold text-gray-700">Name shown in the directory</label>
+            <input
+              id="msgDisplayName"
+              type="text"
+              autoComplete="name"
+              placeholder="e.g. Dana Olson"
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            />
+          </div>
+          <div>
+            <label htmlFor="msgStationZip" className="text-xs font-semibold text-gray-700">Station ZIP (your office ZIP)</label>
+            <input
+              id="msgStationZip"
+              type="text"
+              inputMode="numeric"
+              placeholder="e.g. 54601"
+              value={stationZip}
+              onChange={(e) => setStationZip(e.target.value)}
+              className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono"
+            />
+          </div>
+          <DisplayModeToggle
+            icon={MessageCircle}
+            title="List me in my station directory"
+            description="Other carriers at your station can see your name and text you. Off is the default."
+            checked={visible}
+            onChange={setVisible}
+          />
+          <Button onClick={handleSave} disabled={busy} className="w-full">
+            {busy ? 'Saving…' : 'Save'}
+          </Button>
+          {msg && <p className="text-xs text-gray-600">{msg}</p>}
+
+          {blocked.length > 0 && (
+            <div className="pt-3 border-t border-gray-200">
+              <p className="text-xs font-semibold text-gray-700 mb-2">Blocked carriers</p>
+              <div className="space-y-2">
+                {blocked.map((b) => (
+                  <div key={b.id} className="flex items-center justify-between p-2 bg-gray-50 rounded-lg">
+                    <span className="text-sm text-gray-800">{b.name}</span>
+                    <button
+                      onClick={() => handleUnblock(b.id)}
+                      className="text-xs font-semibold text-blue-700"
+                    >
+                      Unblock
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-gray-500 mt-2">
+                A blocked carrier&apos;s messages stop arriving and they leave
+                your directory. They are never told they were blocked.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// Pay estimator settings (Dec 23, 2026): the same optional pay
+// answers the setup flow asks, editable here. Stored in the setup
+// profile like the other profile answers. Dana's ruling: the
+// estimate exists only when pay table, step, AND anniversary date
+// are all present; anything less and the End of Day Report shows
+// no pay line at all.
+function PayEstimateSettings() {
+  const user = useAuthStore((state) => state.user);
+  const [loaded, setLoaded] = useState(false);
+  const [payTable, setPayTable] = useState('');
+  const [payStep, setPayStep] = useState('');
+  const [payAnniversary, setPayAnniversary] = useState('');
+  const [payRole, setPayRole] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  useEffect(() => {
+    const profile = loadSetupProfile(user);
+    if (profile) {
+      setPayTable(profile.payTable || '');
+      setPayStep(profile.payStep || '');
+      setPayAnniversary(profile.payAnniversary || '');
+      setPayRole(profile.payRole || '');
+    }
+    setLoaded(true);
+  }, [user]);
+
+  const draft = { payTable, payStep, payAnniversary, payRole };
+  const configured = isPayConfigured(draft);
+  const started = !!(payTable || payStep || payAnniversary);
+  const missing = [];
+  if (!payTable) missing.push('your pay table');
+  if (payTable && !payStep) missing.push('your step');
+  if (!payAnniversary) missing.push('your anniversary date');
+
+  const pickTable = (v) => {
+    setPayTable(v);
+    if (v !== payTable) setPayStep('');
+  };
+
+  const handleSave = async () => {
+    if (!user?.id || busy) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      const base = loadSetupProfile(user) || blankSetupProfile();
+      const landed = await saveSetupProfile({ ...base, payTable, payStep, payAnniversary, payRole }, user.id);
+      setMsg(landed === 'account'
+        ? (configured
+          ? 'Saved. Your End of Day Report will end with an estimated pay line.'
+          : 'Saved. No estimated pay line will appear until the pay answers are complete.')
+        : 'That did not save to the account. Your answers are kept on this device; try again when you have signal.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const chip = (value, label, current, onPick) => {
+    const on = current === value;
+    return (
+      <button
+        key={value}
+        type="button"
+        aria-pressed={on}
+        onClick={() => onPick(on ? '' : value)}
+        className={`px-3.5 py-2 rounded-full border text-sm font-medium transition-colors ${on ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-gray-300 text-gray-700 hover:border-blue-400'}`}
+      >
+        {label}
+      </button>
+    );
+  };
+
+  return (
+    <Card>
+      <div className="flex items-center gap-3 mb-4">
+        <div className="w-10 h-10 bg-green-100 rounded-lg flex items-center justify-center">
+          <DollarSign className="w-5 h-5 text-green-600" />
+        </div>
+        <div>
+          <h3 className="text-lg font-bold text-gray-900">Your Pay</h3>
+          <p className="text-xs text-gray-600">Estimated pay at the end of the day</p>
+        </div>
+      </div>
+
+      {!loaded ? (
+        <p className="text-sm text-gray-500">Loading…</p>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-sm text-gray-700">
+            Optional, only if you want your pay calculated. Add your pay
+            table, your step, and your anniversary date, and your End of
+            Day Report ends with an estimated pay line, figured from your
+            recorded hours and the NALC pay chart effective March 7, 2026.{' '}
+            <b>The anniversary date is required:</b> without it, no estimate
+            appears. Leave it all blank and nothing else changes.
+          </p>
+          <div>
+            <p className="text-xs font-semibold text-gray-700 mb-1.5">Pay table</p>
+            <div className="flex flex-wrap gap-2">
+              {chip('table1', 'Table 1', payTable, pickTable)}
+              {chip('table2', 'Table 2', payTable, pickTable)}
+              {chip('cca', 'CCA (Table 3)', payTable, pickTable)}
+            </div>
+            <p className="text-xs text-gray-500 mt-1.5">Table 1 is a career appointment before January 12, 2013. Table 2 is January 12, 2013 or later.</p>
+          </div>
+          {payTable ? (
+            <div>
+              <p className="text-xs font-semibold text-gray-700 mb-1.5">Your step</p>
+              <div className="flex flex-wrap gap-2">
+                {payStepOptions(payTable).map(([v, l]) => chip(v, l, payStep, setPayStep))}
+              </div>
+            </div>
+          ) : null}
+          <div>
+            <p className="text-xs font-semibold text-gray-700 mb-1.5">Your job on the chart</p>
+            <div className="flex flex-wrap gap-2">
+              {chip('carrier', 'City Carrier', payRole, setPayRole)}
+              {chip('technician', 'Carrier Technician', payRole, setPayRole)}
+            </div>
+            <p className="text-xs text-gray-500 mt-1.5">Carrier Technicians get the chart's extra 2.1 percent.</p>
+          </div>
+          <div>
+            <label htmlFor="payAnniversary" className="text-xs font-semibold text-gray-700">Anniversary date (your career appointment date)</label>
+            <input
+              id="payAnniversary"
+              type="date"
+              value={payAnniversary}
+              onChange={(e) => setPayAnniversary(e.target.value)}
+              className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            />
+          </div>
+          {configured ? (
+            <p className="text-sm text-green-800 bg-green-50 border border-green-200 rounded-lg px-3 py-2">
+              You are set: {paySummaryLabel(draft)} at {formatMoney(hourlyRateFor(draft))} an hour. Every pay figure the app shows is an estimate, before taxes.
+            </p>
+          ) : started && missing.length ? (
+            <p className="text-sm text-amber-800 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">
+              Almost there. Add {missing.join(' and ')} and the estimated pay line switches on. Until then, no estimate appears.
+            </p>
+          ) : null}
+          <Button onClick={handleSave} disabled={busy} className="w-full">
+            {busy ? 'Saving…' : 'Save'}
+          </Button>
+          {msg && <p className="text-xs text-gray-600">{msg}</p>}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// Office-time basis (board decision, Dec 23, 2026): which basis the
+// morning office estimate runs on, the 18-and-8 standard or the
+// carrier's % to Standard (their own pace as a percentage of the
+// standard; label renamed by Dana, Dec 23, 2026). Same setup-profile
+// field the Today screen toggle writes. The % needs 5 usable logged
+// days on a route before it can take over; until then the standard
+// runs and Today says the % is still learning. When the current
+// route's factor is ready, the chip carries the real percentage.
+function OfficeTimeBasisSettings() {
+  const user = useAuthStore((state) => state.user);
+  const history = useRouteStore((state) => state.history);
+  const pace = useMemo(() => officePaceFromHistory(history || []), [history]);
+  const ownLabel = pace.ready && Number.isFinite(pace.factor) && pace.factor > 0
+    ? `Your % to Standard (${Math.round(pace.factor * 100)}%)`
+    : 'Your % to Standard';
+  const [loaded, setLoaded] = useState(false);
+  const [basis, setBasis] = useState('standard');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  useEffect(() => {
+    const profile = loadSetupProfile(user);
+    setBasis(officeTimeBasisOf(profile));
+    setLoaded(true);
+  }, [user]);
+
+  const handleSave = async () => {
+    if (!user?.id || busy) return;
+    setBusy(true);
+    setMsg('');
+    try {
+      const base = loadSetupProfile(user) || blankSetupProfile();
+      const landed = await saveSetupProfile({ ...base, officeTimeBasis: basis }, user.id);
+      setMsg(landed === 'account'
+        ? (basis === 'ownAverage'
+          ? 'Saved. Your office estimate runs on your % to Standard wherever a route has 5 or more logged days; the standard covers the rest.'
+          : 'Saved. Your office estimate runs on the Standard 18/8.')
+        : 'That did not save to the account. Your choice is kept on this device; try again when you have signal.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const chip = (value, label) => {
+    const on = basis === value;
+    return (
+      <button
+        key={value}
+        type="button"
+        aria-pressed={on}
+        onClick={() => setBasis(value)}
+        className={`px-3.5 py-2 rounded-full border text-sm font-medium transition-colors ${on ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-gray-300 text-gray-700 hover:border-blue-400'}`}
+      >
+        {label}
+      </button>
+    );
+  };
+
+  return (
+    <Card>
+      <div className="flex items-center gap-3 mb-4">
+        <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center">
+          <Clock className="w-5 h-5 text-blue-600" />
+        </div>
+        <div>
+          <h3 className="text-lg font-bold text-gray-900">Office Time Basis</h3>
+          <p className="text-xs text-gray-600">How your morning office estimate is figured</p>
+        </div>
+      </div>
+
+      {!loaded ? (
+        <p className="text-sm text-gray-500">Loading…</p>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-sm text-gray-700">
+            Your projected depart starts from an office estimate. Run it
+            on the <b>Standard 18/8</b> casing rates, the same for every
+            carrier, or on <b>your % to Standard</b>, your own pace as a
+            percentage of the standard, figured from your logged days on
+            the route. Fast casers get built-in cushion from the
+            standard; if you case slower than standard, your % to
+            Standard keeps the number honest. Your % to Standard needs
+            at least 5 logged days on a route before it can take over,
+            and the standard runs until then. You can also switch right
+            on the Office screen, under Projected depart.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {chip('standard', 'Standard 18/8')}
+            {chip('ownAverage', ownLabel)}
+          </div>
+          <Button onClick={handleSave} disabled={busy} className="w-full">
+            {busy ? 'Saving…' : 'Save'}
+          </Button>
+          {msg && <p className="text-xs text-gray-600">{msg}</p>}
+        </div>
+      )}
+    </Card>
+  );
+}
 
 export default function SettingsScreen() {
   const { user, signOut, loading } = useAuthStore();
+  const [gloveMode, setGloveMode] = useDisplayPref('gloveMode');
+  const [sunlightMode, setSunlightMode] = useDisplayPref('sunlightMode');
   const { history, currentRoute, currentRouteId, routes, loadUserRoutes, activateRoute } = useRouteStore();
   const [currentTime, setCurrentTime] = useState(new Date());
   const [showRouteModal, setShowRouteModal] = useState(false);
@@ -26,6 +625,7 @@ export default function SettingsScreen() {
   const [showDiagnosticsModal, setShowDiagnosticsModal] = useState(false);
   const [editingRoute, setEditingRoute] = useState(null);
   const [waypointRoute, setWaypointRoute] = useState(null);
+  const [flagsRouteId, setFlagsRouteId] = useState(null);
   const [stampCopied, setStampCopied] = useState(false);
   const [showWhatsNew, setShowWhatsNew] = useState(false);
   const stamp = currentBuildStamp();
@@ -179,7 +779,6 @@ export default function SettingsScreen() {
   };
 
   const handleDeleteDataSuccess = async (results) => {
-    console.log('Test data deleted successfully:', results);
     await loadUserRoutes();
     alert(`Successfully deleted:\n- ${results.routeHistory} route history entries\n- ${results.waypoints} waypoints\n- ${results.pmOfficeSessions} PM office sessions`);
   };
@@ -335,6 +934,13 @@ export default function SettingsScreen() {
                       <MapPin className="w-3 h-3" />
                       Waypoints
                     </button>
+                    <button
+                      onClick={() => setFlagsRouteId((prev) => (prev === route.id ? null : route.id))}
+                      className="text-xs text-blue-600 font-medium hover:text-blue-700 flex items-center gap-1"
+                    >
+                      <Flag className="w-3 h-3" />
+                      Day flags
+                    </button>
                     {route.id === currentRouteId && (
                       <button
                         onClick={() => setShowEvaluationModal(true)}
@@ -355,6 +961,9 @@ export default function SettingsScreen() {
                     )}
                   </div>
                 </div>
+                {flagsRouteId === route.id && (
+                  <DayFlagsManager routeId={route.id} />
+                )}
               </div>
             ))
           )}
@@ -411,7 +1020,7 @@ export default function SettingsScreen() {
                 Attach past weather (snow, rain, cold) to your logged days, plus
                 the day before each one, so the prediction can learn what snow
                 already on the road does to this route. It also runs
-                automatically, about once a day, when you open the Today screen.
+                automatically, about once a day, when you open the Office screen.
               </p>
               <Button
                 variant="secondary"
@@ -460,6 +1069,20 @@ export default function SettingsScreen() {
           </div>
         </div>
         <div className="space-y-2">
+          <DisplayModeToggle
+            icon={Hand}
+            title="Glove Mode"
+            description="Bigger buttons, checkboxes and rows for working one-handed in gloves"
+            checked={gloveMode}
+            onChange={setGloveMode}
+          />
+          <DisplayModeToggle
+            icon={Sun}
+            title="Sunlight Mode"
+            description="Maximum contrast and bold text for reading the screen in bright sun"
+            checked={sunlightMode}
+            onChange={setSunlightMode}
+          />
           <button
             onClick={() => setShowDiagnosticsModal(true)}
             className="w-full flex items-center justify-between p-3 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors text-left"
@@ -504,6 +1127,12 @@ export default function SettingsScreen() {
           </button>
         </div>
       </Card>
+
+      <StationMessagesSettings />
+
+      <PayEstimateSettings />
+
+      <OfficeTimeBasisSettings />
 
       <Card className="border-2 border-red-200 bg-red-50">
         <div className="flex items-center gap-3 mb-4">

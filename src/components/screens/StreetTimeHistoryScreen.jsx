@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { History, Calendar, Clock, ChevronDown, ChevronUp, Search, TrendingUp, Trash2, AlertCircle, Check, Ban, Users, NotebookPen } from 'lucide-react';
+import { History, Calendar, Clock, ChevronDown, ChevronUp, Search, TrendingUp, Trash2, AlertCircle, Check, Ban, Users, NotebookPen, LifeBuoy } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import ExclusionReasonModal from '../shared/ExclusionReasonModal';
@@ -14,6 +14,8 @@ import { helpAdjustedStreetMinutes } from '../../utils/assistance';
 import { format, parseISO, differenceInDays } from 'date-fns';
 import { DayNotesBlock, NotesTimelineView } from '../shared/DayNotes';
 import { listDayNotes } from '../../services/dayNotesService';
+import { listStuckFlags } from '../../services/stuckFlagService';
+import { stuckFlagsByDate, stuckFlagFromOpCode, STUCK_CODE } from '../../utils/stuckFlags';
 import { notesByDate } from '../../utils/dayNotes';
 import { getLocalDateString } from '../../utils/time';
 
@@ -41,6 +43,10 @@ export default function StreetTimeHistoryScreen() {
   // no new bottom tab. Notes are the carrier's own, all routes in the
   // timeline; a day card shows only this route's (or unrouted) notes.
   const [view, setView] = useState('days');
+  // Stuck flags ("I'm stuck, keep going" escape hatch): shown on the day
+  // card and in the expanded day, so a placeholder spot can be found and
+  // fixed after the fact.
+  const [stuckByDate, setStuckByDate] = useState(new Map());
   const [dayNotes, setDayNotes] = useState([]);
   const [notesNotSetUp, setNotesNotSetUp] = useState(false);
   const [notesLoading, setNotesLoading] = useState(true);
@@ -63,7 +69,6 @@ export default function StreetTimeHistoryScreen() {
         
         const displayName = data.route_number || currentRouteId.substring(0, 8) + '...';
         setRouteName(displayName);
-        console.log('[STREET TIME] Route:', displayName);
       } catch (error) {
         console.error('Failed to fetch route:', error);
         setRouteName(currentRouteId.substring(0, 8) + '...');
@@ -93,6 +98,17 @@ export default function StreetTimeHistoryScreen() {
 
   useEffect(() => { loadDayNotes(); }, []);
 
+  const loadStuckFlags = async () => {
+    if (!currentRouteId) { setStuckByDate(new Map()); return; }
+    try {
+      setStuckByDate(stuckFlagsByDate(await listStuckFlags(currentRouteId)));
+    } catch (error) {
+      console.warn('Failed to load stuck flags:', error);
+    }
+  };
+
+  useEffect(() => { loadStuckFlags(); }, [currentRouteId]);
+
   const routeNotesByDate = useMemo(
     () => notesByDate(dayNotes.filter((n) => !n.route_id || n.route_id === currentRouteId)),
     [dayNotes, currentRouteId]
@@ -104,7 +120,6 @@ export default function StreetTimeHistoryScreen() {
     try {
       const summary = await getStreetTimeSummaryByDate(currentRouteId);
       setHistorySummary(summary);
-      console.log('[STREET TIME] Loaded', summary.length, 'days');
     } catch (error) {
       console.error('Failed to load history:', error);
       setHistorySummary([]);
@@ -554,6 +569,12 @@ export default function StreetTimeHistoryScreen() {
     {(routeNotesByDate.get(item.date) || []).length} note{(routeNotesByDate.get(item.date) || []).length === 1 ? '' : 's'}
   </p>
 )}
+{(stuckByDate.get(item.date) || []).length > 0 && (
+  <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 font-semibold text-amber-800 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded">
+    <LifeBuoy className="w-3 h-3" />
+    {(stuckByDate.get(item.date) || []).length} stuck flag{(stuckByDate.get(item.date) || []).length === 1 ? '' : 's'} — tap day to see
+  </p>
+)}
                     </div>
                     <div className="flex items-center gap-2">
                       <div className="text-right">
@@ -619,9 +640,37 @@ export default function StreetTimeHistoryScreen() {
                       <>
                         {(() => {
                           const breaks = (expandedCodes || []).filter((c) => String(c.code || '').startsWith('BRK_'));
-                          const main = (expandedCodes || []).filter((c) => !String(c.code || '').startsWith('BRK_'));
+                          const main = (expandedCodes || []).filter((c) => !String(c.code || '').startsWith('BRK_') && String(c.code || '') !== STUCK_CODE);
+                          // Stuck flags for this day: the merged list loaded
+                          // with the summary, falling back to this day's own
+                          // STUCK rows so the section never silently misses
+                          // one the codes query already returned.
+                          const dayStuckFlags = (stuckByDate.get(item.date) || []).length > 0
+                            ? stuckByDate.get(item.date)
+                            : (expandedCodes || []).filter((c) => String(c.code || '') === STUCK_CODE).map(stuckFlagFromOpCode).filter(Boolean);
                           return (
                             <>
+                              {dayStuckFlags.length > 0 && (
+                                <div className="mb-3 p-3 rounded-lg border-2 border-amber-400 bg-amber-50">
+                                  <p className="text-sm font-bold text-amber-900 flex items-center gap-1.5">
+                                    <LifeBuoy className="w-4 h-4" />
+                                    Stuck {dayStuckFlags.length === 1 ? 'flag' : 'flags'} this day ({dayStuckFlags.length})
+                                  </p>
+                                  <p className="text-xs text-amber-800 mt-1">
+                                    You tapped “I’m stuck — keep going” here. If a stop got a placeholder estimated time, fix its real time on the Street screen or in Stats.
+                                  </p>
+                                  <div className="mt-2 space-y-1.5">
+                                    {dayStuckFlags.map((flag) => (
+                                      <p key={flag.id} className="text-sm text-amber-900">
+                                        <span className="font-semibold">{format(parseISO(flag.at), 'h:mm a')}</span>
+                                        {' · '}{flag.screenLabel}
+                                        {flag.step ? <>{' · '}At: <span className="font-semibold">{flag.step}</span></> : ''}
+                                        {!flag.synced && <span className="text-xs"> (saved on this phone only)</span>}
+                                      </p>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                               <div className="space-y-2 mb-3 max-h-64 overflow-y-auto">
                                 {main.map((code) => (
                                   <div key={code.id} className={`flex items-start gap-2 p-3 rounded-lg border ${getCodeColor(code.code)}`}>

@@ -3,25 +3,30 @@ import TodayScreen from './components/screens/TodayScreen';
 import RoutesScreen from './components/screens/RoutesScreen';
 import WaypointsScreen from './components/screens/WaypointsScreen';
 import StreetTimeHistoryScreen from './components/screens/StreetTimeHistoryScreen';
-import AssistantScreen from './components/screens/AssistantScreen';
+import MessagesScreen from './components/screens/MessagesScreen';
 import BreaksScreen from './components/screens/BreaksScreen';
 import StatsScreen from './components/screens/StatsScreen';
 import SettingsScreen from './components/screens/SettingsScreen';
+import FirstLoginSetup from './components/screens/FirstLoginSetup';
+import { isSetupComplete, loadSetupProfile } from './utils/setupProfile';
 import LoginScreen from './components/screens/LoginScreen';
 import ReportProblemModal from './components/ReportProblemModal';
 import WhatsNewGate from './components/shared/WhatsNew';
 import SignupScreen from './components/screens/SignupScreen';
 import AuthCallbackScreen from './components/screens/AuthCallbackScreen';
 import ResetPasswordScreen from './components/screens/ResetPasswordScreen';
-import SetupWizard from './components/screens/SetupWizard';
-import WaypointWizard from './components/screens/WaypointWizard';
 import TestHub from './components/screens/TestHub';
 import BottomNav from './components/layout/BottomNav';
 import Button from './components/shared/Button';
+import NewMessageBanner from './components/shared/NewMessageBanner';
+import RW_MARK_DATA_URI from './assets/rwMark';
 import useRouteStore from './stores/routeStore';
 import useAuthStore from './stores/authStore';
+import useMessageAlertStore from './stores/messageAlertStore';
+import useMessageAlerts from './hooks/useMessageAlerts';
 import useBreakTimer from './hooks/useBreakTimer';
 import useBreakStore from './stores/breakStore'; // ADDED: Import for daily reset check
+import { useDisplayPref } from './utils/displayPrefs';
 
 function AppContent() {
   const [testMode, setTestMode] = useState<string | null>(null);
@@ -32,6 +37,19 @@ function AppContent() {
   const checkAndResetDailyData = useRouteStore((state: any) => state.checkAndResetDailyData);
   const autoPopulateWaypointsIfNeeded = useRouteStore((state: any) => state.autoPopulateWaypointsIfNeeded);
   const { user, initializing, error, initializeAuth, hardResetAuth, passwordRecovery } = useAuthStore();
+  // New-message alerts (Design's call, Dec 23, 2026): the watcher
+  // runs app-wide while signed in; the banner renders under the
+  // header and the Texts tab carries the unread badge.
+  useMessageAlerts(user);
+  const messageBanner = useMessageAlertStore((state: any) => state.banner);
+  const messageUnreadTotal = useMessageAlertStore((state: any) => state.unreadTotal);
+  const dismissMessageBanner = useMessageAlertStore((state: any) => state.dismissBanner);
+  const requestOpenConversation = useMessageAlertStore((state: any) => state.requestOpenConversation);
+  // Glove Mode (Settings toggle, persisted on-device): adds a root class
+  // that enlarges tap targets via src/index.css. Display only.
+  const [gloveMode] = useDisplayPref('gloveMode');
+  // Sunlight Mode: same pattern, high-contrast root class. Display only.
+  const [sunlightMode] = useDisplayPref('sunlightMode');
   const currentRoute = useRouteStore((state: any) => state.currentRoute);
   const currentRouteId = useRouteStore((state: any) => state.currentRouteId);
   const routes = useRouteStore((state: any) => state.routes);
@@ -66,6 +84,14 @@ function AppContent() {
 
   // If auth initializing persists too long, show a self-heal button (must be declared before any early returns).
   const [loadingStuck, setLoadingStuck] = useState(false);
+
+  // First-login setup: shown to a signed-in carrier with no routes and
+  // no completed setup on their account. Session-only dismiss so a
+  // carrier who skips it is not trapped; a completed setup is recorded
+  // in the profile and the gate never fires again.
+  const [routesChecked, setRoutesChecked] = useState(false);
+  const [setupDismissed, setSetupDismissed] = useState(false);
+  const [setupFinished, setSetupFinished] = useState(false);
 
   useEffect(() => {
     if (!initializing) {
@@ -111,6 +137,13 @@ function AppContent() {
     };
   }, [initializeAuth]);
 
+  // A different signed-in account re-arms the setup gate.
+  useEffect(() => {
+    setRoutesChecked(false);
+    setSetupDismissed(false);
+    setSetupFinished(false);
+  }, [user?.id]);
+
   useEffect(() => {
     if (user) {
       // Restore any running break timers (lunch/break/load truck) on app refresh.
@@ -124,12 +157,13 @@ function AppContent() {
       try {
         useBreakStore.getState().checkAndResetDailyBreakData?.();
       } catch (e) {
-        console.warn('[App] Failed to reset daily break data:', e?.message || e);
+        console.warn('[App] Failed to reset daily break data:', e instanceof Error ? e.message : e);
       }
       
       loadUserRoutes(user?.id || null).then(() => {
+        setRoutesChecked(true);
         autoPopulateWaypointsIfNeeded();
-      });
+      }).catch(() => setRoutesChecked(true));
     }
   }, [user, breaksInitialized, initializeBreaksFromDatabase, loadUserRoutes, checkAndResetDailyData, autoPopulateWaypointsIfNeeded]);
 
@@ -264,11 +298,34 @@ function AppContent() {
     );
   }
 
+  // First-login setup: a signed-in carrier with no routes who has not
+  // completed setup gets the seven-step flow before the app shell. It
+  // only fires once the route load has settled, so a returning carrier
+  // whose routes are still loading never sees it.
+  if (
+    routesChecked &&
+    !hasRoutes &&
+    !setupDismissed &&
+    !setupFinished &&
+    !isSetupComplete(loadSetupProfile(user))
+  ) {
+    return (
+      <FirstLoginSetup
+        user={user}
+        onComplete={() => setSetupFinished(true)}
+        onSkip={() => setSetupDismissed(true)}
+      />
+    );
+  }
+
   const renderScreen = () => {
     // Must set up at least one route first.
     // But we still allow Settings so the user can run Diagnostics / sign out / etc.
     if (!hasRoutes || !currentRouteId) {
       if (activeTab === 'settings') return <SettingsScreen />;
+      // App Help must be reachable before a first route exists: a new
+      // carrier's first question is usually about setup itself.
+      if (activeTab === 'messages') return <MessagesScreen onOpenSettings={() => setActiveTab('settings')} />;
       return <RoutesScreen />;
     }
 
@@ -278,13 +335,13 @@ function AppContent() {
       case 'routes':
         return <RoutesScreen />;
       case 'waypoints':
-        return <WaypointsScreen onOpenSettings={() => setActiveTab('settings')} />;
+        return <WaypointsScreen onOpenSettings={() => setActiveTab('settings')} onOpenToday={() => setActiveTab('today')} />;
       case 'history':
         return <StreetTimeHistoryScreen />;
       case 'timers':
         return <BreaksScreen />;
-      case 'assistant':
-        return <AssistantScreen />;
+      case 'messages':
+        return <MessagesScreen onOpenSettings={() => setActiveTab('settings')} />;
       case 'stats':
         return <StatsScreen />;
       case 'settings':
@@ -297,7 +354,7 @@ function AppContent() {
   const requireRouteSetup = !hasRoutes || !currentRouteId;
 
   const handleTabChange = (tabId: string) => {
-    if (requireRouteSetup && !['routes', 'settings'].includes(tabId)) {
+    if (requireRouteSetup && !['routes', 'settings', 'messages'].includes(tabId)) {
       setActiveTab('routes');
       return;
     }
@@ -305,22 +362,19 @@ function AppContent() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className={`min-h-screen flex flex-col${gloveMode ? ' glove-mode' : ''}${sunlightMode ? ' sunlight-mode' : ''}`}>
       <header className="bg-blue-600 text-white py-4 px-6 shadow-md">
         <div className="flex items-center justify-between gap-3">
           <img
-            src="/routewise-icon.svg"
-            alt="RouteWise"
-            className="h-9 w-9"
+            src={RW_MARK_DATA_URI}
+            alt=""
+            className="h-10 w-10 shrink-0"
           />
           <div className="min-w-0">
-            <img
-              src="/routewise-logo.svg"
-              alt="RouteWise"
-              className="h-7 w-auto"
-            />
+            <p className="text-xl font-extrabold leading-tight tracking-tight text-white">RouteWise</p>
             <p className="text-sm text-blue-100 truncate">
               {requireRouteSetup ? 'Set up a route to get started' : `Route ${currentRoute}`}
+              <span className="ml-2 rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-bold text-white align-middle">TEST</span>
             </p>
           </div>
           <div className="text-right">
@@ -336,6 +390,23 @@ function AppContent() {
           </div>
         </div>
       </header>
+      {/* TEST BUILD banner (per-route-model-test branch only): this build
+          reads and writes the SAME data as the live app, so the marker has
+          to be impossible to miss. */}
+      <div className="bg-red-700 text-white text-center text-xs font-semibold px-4 py-1.5">
+        TEST VERSION — new prediction model. Same data as the live app.
+      </div>
+      {messageBanner && (
+        <NewMessageBanner
+          banner={messageBanner}
+          onDismiss={dismissMessageBanner}
+          onOpen={(conversationId: string | null) => {
+            if (conversationId) requestOpenConversation(conversationId);
+            dismissMessageBanner();
+            handleTabChange('messages');
+          }}
+        />
+      )}
       <main className="flex-1 overflow-auto">
         {reportOpen && <ReportProblemModal onClose={() => setReportOpen(false)} />}
         <WhatsNewGate user={user} />
@@ -431,7 +502,7 @@ function AppContent() {
 
         {renderScreen()}
       </main>
-      <BottomNav activeTab={activeTab} onTabChange={handleTabChange} />
+      <BottomNav activeTab={activeTab} onTabChange={handleTabChange} badges={{ messages: messageUnreadTotal }} />
     </div>
   );
 }

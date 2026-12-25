@@ -136,7 +136,6 @@ export const instantiateTemplates = async (routeId, date = null) => {
       .eq('date', targetDate);
 
     if (existing && existing.length > 0) {
-      console.log('Waypoints already exist for this date, skipping instantiation');
       return [];
     }
 
