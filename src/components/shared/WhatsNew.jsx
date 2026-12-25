@@ -36,6 +36,11 @@ export function WhatsNewModal({ onClose, showPast = false }) {
         <p className="text-[11px] text-gray-500 text-center mt-2">
           You can read this again in Settings, at the bottom.
         </p>
+        {!showPast && (
+          <p className="text-[11px] text-gray-500 text-center mt-1">
+            See everything that changed: Settings, What’s New.
+          </p>
+        )}
       </div>
     </div>
   );

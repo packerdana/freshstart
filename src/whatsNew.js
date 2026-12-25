@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.20',
+    date: 'December 24, 2026',
+    bullets: [
+      'Everything from the test build is now live for everyone. If you have been on the older build, this is one big jump: Texts with group texting and App Help, the pay estimator, sideways mode, Back to Office for split days, the Fuel timer, dictation, and the Office and Street tab names all arrived at once.',
+      'You do not have to catch all of that up from this one popup. Every release\u2019s notes are saved in the app, so you can read through what changed at your own pace.',
+      'Nothing about your days, your times, or your averages changed in this move. It is the same app, just caught up.',
+    ],
+  },
+  {
     id: '2026.12.19',
     date: 'December 24, 2026',
     bullets: [
