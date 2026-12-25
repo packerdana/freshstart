@@ -9,7 +9,7 @@ import useBreakStore from '../../stores/breakStore';
 // pmOfficeService removed (744 PM Office Time card removed)
 import { routeProtectionService } from '../../services/routeProtectionService';
 import { formatMinutesAsTime, parseLocalDate, formatTimeAMPM, getLocalDateString } from '../../utils/time';
-import { overEightByWeekday, workweekHours, recentWorkweeks } from '../../utils/routeStats';
+import { overEightByWeekday, workweekHours, recentWorkweeks, bestPerformanceDay } from '../../utils/routeStats';
 import { helpAdjustedStreetMinutes, meanOfUsable } from '../../utils/assistance';
 import { calculateRecordDays, formatRecordValue, formatRecordDate } from '../../services/recordStatsService';
 // Office Performance (% to Standard) removed (was confusing/inaccurate)
@@ -27,6 +27,7 @@ import { formatUtcAsChicago } from '../../utils/timezone';
 import { deriveOfficeTimeMinutes, findFirst721 } from '../../utils/deriveOfficeTime';
 import { buildExpandedDayHistoryRows, shouldUseFixedCoreRows } from '../../utils/dayHistoryDisplay';
 import { isSidewaysDay } from '../../utils/sideways';
+import { lunchDeduction, isNoLunch } from '../../utils/dayMarks';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate } from '../../utils/offRoute';
 import { Clock, TrendingUp, Calendar, Package, Timer, Target, Activity, Award, AlertTriangle, Shield, Trophy, History as HistoryIcon } from 'lucide-react';
@@ -368,8 +369,10 @@ export default function StatsScreen() {
     );
     // Street averages are help-adjusted, same cleaning as the model
     // (Dana, Dec 17, 2026): assistance back at 1.15x, excluded and
-    // blank-minutes help out. Overtime and best day below stay RAW --
-    // those are time actually worked.
+    // blank-minutes help out. Overtime below stays RAW -- time
+    // actually worked. Best day is raw street too, but skips
+    // assistance days entirely (Dana, Dec 25, 2026): a help day's low
+    // street time is the helper's work, not the carrier's own best.
     const adjustedStreet = helpAdjustedStreetMinutes(safeHistory);
     const avgStreetTime = meanOfUsable(adjustedStreet);
 
@@ -395,11 +398,7 @@ export default function StatsScreen() {
 
     const avgOvertime = totalOvertime / totalDays;
 
-    const bestDay = safeHistory.reduce((best, day) => {
-      const streetTime = day.streetTime || day.street_time || 999999;
-      const bestTime = best.streetTime || best.street_time || 999999;
-      return streetTime < bestTime ? day : best;
-    }, safeHistory[0]);
+    const bestDay = bestPerformanceDay(safeHistory);
 
     const avgLast7Street = meanOfUsable(safeHistory
       .map((day, i) => ({ day, street: adjustedStreet[i] }))
@@ -585,8 +584,21 @@ export default function StatsScreen() {
       pm744P85 = Math.round(sorted[idx]);
     }
 
-    // USPS lunch assumption for stats: 30 minutes is deducted unless pre-approved no-lunch.
-    const street721Adjusted = Math.max(0, street721Raw - 30);
+    // Lunch rule (Dana, Dec 25, 2026; utils/dayMarks.js): a day's
+    // lunch comes out of its total only when the day ran over six
+    // hours and is not marked No lunch taken. The deduction here is
+    // the average of each day's own deduction at this route's lunch
+    // length, not the old flat 30 off every day alike, so this total
+    // reads the same way the History totals do.
+    const routeLunch = Number(getCurrentRouteConfig()?.lunchDuration ?? 30) || 0;
+    const lunchAvg = avg(days.map((d) => lunchDeduction({
+      grossMinutes: (Number(d.officeTime ?? d.office_time ?? 0) || 0)
+        + (Number(d.streetTime ?? d.street_time ?? 0) || 0)
+        + (Number(d.pmOfficeTime ?? d.pm_office_time ?? 0) || 0),
+      lunchMinutes: routeLunch,
+      noLunch: isNoLunch(d),
+    })));
+    const street721Adjusted = Math.max(0, street721Raw - lunchAvg);
 
     const total = am722 + street721Adjusted + pm744;
 
@@ -599,7 +611,7 @@ export default function StatsScreen() {
       pm744P85,
       pm744Used: pm744P85 ? Math.min(Math.round(pm744), pm744P85) : Math.round(pm744),
       total: Math.round(total),
-      lunchDeductedMinutes: 30,
+      lunchDeductedMinutes: Math.round(lunchAvg),
     };
   }, [history]);
 
@@ -1350,7 +1362,13 @@ export default function StatsScreen() {
                 ? hist744
                 : (codes744 || hist744 || 0);
 
-              const lunch = 30;
+              // Same lunch rule as the History totals (utils/dayMarks.js):
+              // out only over six hours, never on a No lunch taken day.
+              const lunch = lunchDeduction({
+                grossMinutes: m722 + m721 + m744,
+                lunchMinutes: Number(routes?.[currentRouteId]?.lunchDuration ?? 30) || 0,
+                noLunch: isNoLunch(hist),
+              });
               const core = Math.max(0, m722 + m721 + m744 - lunch);
 
               const offRoute = Object.entries(codes)

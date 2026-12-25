@@ -1,3 +1,5 @@
+import { isNoLunch, shortDayReasonOf, lunchDeduction } from './dayMarks.js';
+
 // Merge Daily Timeline days from BOTH tables.
 //
 // Root cause of the Dec 17 2026 "No street time history found" screen:
@@ -62,6 +64,11 @@ export function emptyDay(date, routeId = null) {
     codes: { '722': 0, '721': 0, '736': 0, '732': 0, '744': 0 },
     exclude_from_averages: false,
     exclusion_reason: null,
+    daily_log: null,
+    no_lunch: false,
+    short_day_reason: null,
+    gross_minutes: 0,
+    lunch_minutes: 0,
     auxiliary_assistance: false,
     assistance_minutes: 0,
     volumes: { dps: null, flats: null, letters: null, parcels: null, sprs: null },
@@ -75,7 +82,7 @@ export function emptyDay(date, routeId = null) {
   };
 }
 
-export function mergeHistoryDays({ operationCodes = [], routeHistory = [], routeId = null } = {}) {
+export function mergeHistoryDays({ operationCodes = [], routeHistory = [], routeId = null, lunchMinutes = 0, lunchByRoute = null } = {}) {
   const map = new Map();
   const day = (date) => {
     if (!map.has(date)) map.set(date, emptyDay(date, routeId));
@@ -89,6 +96,7 @@ export function mergeHistoryDays({ operationCodes = [], routeHistory = [], route
     d.from_route_history = true;
     d.exclude_from_averages = !!r.exclude_from_averages;
     d.exclusion_reason = r.exclusion_reason || null;
+    d.daily_log = r.daily_log || r.dailyLog || null;
     d.auxiliary_assistance = !!r.auxiliary_assistance;
     d.assistance_minutes = num(r.assistance_minutes);
     d.volumes = {
@@ -135,9 +143,19 @@ export function mergeHistoryDays({ operationCodes = [], routeHistory = [], route
     }
     delete d._stored;
     // Break rows (BRK_*) are timeline detail, not tour time.
-    d.total_minutes = Object.entries(d.codes)
+    d.gross_minutes = Object.entries(d.codes)
       .filter(([code]) => !String(code).startsWith('BRK_'))
       .reduce((s, [, m]) => s + num(m), 0);
+    // Lunch comes out of the displayed total, once, here and nowhere
+    // else (utils/dayMarks.js has the rule: over 6 hours gross, the
+    // day's own route's lunch, never on a No lunch taken day). The
+    // codes themselves stay raw; a BRK_LUNCH row is never subtracted
+    // on top of this, so lunch cannot come out twice.
+    d.no_lunch = isNoLunch(d);
+    d.short_day_reason = shortDayReasonOf(d);
+    const lunch = lunchByRoute ? num(lunchByRoute[d.route_id]) : num(lunchMinutes);
+    d.lunch_minutes = lunchDeduction({ grossMinutes: d.gross_minutes, lunchMinutes: lunch, noLunch: d.no_lunch });
+    d.total_minutes = d.gross_minutes - d.lunch_minutes;
     if (d.total_minutes > 0) out.push(d);
   }
   return out.sort((a, b) => String(b.date).localeCompare(String(a.date)));

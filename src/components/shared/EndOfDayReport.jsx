@@ -7,6 +7,7 @@ import WhereTheDayWentCard from './eod/WhereTheDayWentCard';
 import MorningNumberScoreboardCard from './eod/MorningNumberScoreboardCard';
 import SlowestStretchCard from './eod/SlowestStretchCard';
 import EstimatedPayCard from './eod/EstimatedPayCard';
+import DayDetailsCard from './eod/DayDetailsCard';
 
 export default function EndOfDayReport({ reportData, onClose }) {
   const {
@@ -293,6 +294,8 @@ export default function EndOfDayReport({ reportData, onClose }) {
             <SlowestStretchCard reportData={reportData} />
             {/* Estimated pay (Dana, Dec 23 2026): standalone card, renders nothing unless pay is fully set up. */}
             <EstimatedPayCard reportData={reportData} />
+            {/* Day details (Dana, Dec 25 2026): lunch taken out, the No lunch taken switch, and the short-day leave marks. Standalone card. */}
+            <DayDetailsCard reportData={reportData} />
 
             {/* Today's timeline (Dana, Dec 24 2026): every timer block
                 the day ran, in order, so a forgotten Back Out or any

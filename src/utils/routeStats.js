@@ -85,6 +85,25 @@ export function hasAssistance(day) {
   return !!(day?.auxiliaryAssistance ?? day?.auxiliary_assistance) || num(day?.assistanceMinutes ?? day?.assistance_minutes) > 0;
 }
 
+/**
+ * Best Performance (Stats): the fastest raw street day, but never a
+ * day with assistance received (Dana, Dec 25, 2026). A help day's low
+ * street time is partly the helper's work, not the carrier's own
+ * performance: Dec 2, 2026 "won" at 143 street minutes because 300
+ * minutes of the route had been handed off. Assistance days are
+ * skipped entirely, the same markers hasAssistance reads. Returns
+ * null when no clean day exists; the Stats card then does not render.
+ */
+export function bestPerformanceDay(days) {
+  const eligible = (days || []).filter((day) => day && !hasAssistance(day));
+  if (!eligible.length) return null;
+  return eligible.reduce((best, day) => {
+    const streetTime = day.streetTime || day.street_time || 999999;
+    const bestTime = best.streetTime || best.street_time || 999999;
+    return streetTime < bestTime ? day : best;
+  }, eligible[0]);
+}
+
 /** Usable completed days, newest first. */
 export function usableDays(history, today = new Date()) {
   const todayKey = dateKeyOf(today);

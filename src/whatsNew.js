@@ -10,6 +10,25 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.22',
+    date: 'December 25, 2026',
+    bullets: [
+      'Day totals now read the way carriers think about a day: lunch is out. On any day over six hours, your route\u2019s lunch comes out of the day total in History and Stats, because lunch is not paid time. A day of six hours or less never has a lunch taken out of it.',
+      'Did not take a lunch on a longer day? Mark it. The End of Day Review has a new Day details card with a No lunch taken switch, and you can change the mark later from the day in History. With the mark set, nothing comes out of that day\u2019s total.',
+      'Short days get a card too. When a day comes in under eight hours, the End of Day Review says so and lets you mark why: annual leave, sick leave, LWOP, or left early. Sick leave has room for a short note, like a doctor\u2019s appointment, and the note saves with your day notes.',
+      'Leave marks keep short days out of your averages on their own, so a sick day or a leave day no longer drags your numbers around. Your marks and notes stay on your account only.',
+    ],
+  },
+  {
+    id: '2026.12.21',
+    date: 'December 25, 2026',
+    bullets: [
+      'Fixed: Best Performance on the Stats page no longer counts days where you had assistance. A day with help is not your own fastest day, so those days are skipped now, and Best Performance shows your quickest street day on your own.',
+      'Nothing else on the Stats page changed. Your averages, your overtime, and your day history all read the same as before.',
+      'If every day in your history had help, the Best Performance card does not show at all, rather than pointing at a day that was not yours alone.',
+    ],
+  },
+  {
     id: '2026.12.20',
     date: 'December 24, 2026',
     bullets: [

@@ -2,6 +2,7 @@ import { supabase } from '../lib/supabase';
 import { fetchRestJSON, getAccessTokenFromStorage, withTimeout } from './supabaseRestFallback';
 import { deriveOfficeTimeMinutes, findFirst721 } from '../utils/deriveOfficeTime';
 import { mergeHistoryDays } from '../utils/historySummary';
+import { lunchDeduction } from '../utils/dayMarks';
 
 /**
  * Street Time History Service
@@ -29,12 +30,14 @@ export async function getStreetTimeSummaryByDate(currentRouteId) {
   const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
   const token = getAccessTokenFromStorage();
   let routeStartTime = '07:30';
+  let routeLunchDuration = 30;
   try {
     const { data } = await withTimeout(
-      supabase.from('routes').select('start_time').eq('id', currentRouteId).maybeSingle(),
+      supabase.from('routes').select('start_time, lunch_duration').eq('id', currentRouteId).maybeSingle(),
       6000, 'routes start_time query');
     if (data?.start_time) routeStartTime = data.start_time;
-  } catch { /* default is fine */ }
+    if (Number.isFinite(Number(data?.lunch_duration))) routeLunchDuration = Number(data.lunch_duration);
+  } catch { /* defaults are fine */ }
 
   const rest = (path, query, label) => fetchRestJSON({
     supabaseUrl, anonKey, token, path, timeoutMs: 20000, label, query });
@@ -45,7 +48,7 @@ export async function getStreetTimeSummaryByDate(currentRouteId) {
   // Optional columns (boxholder etc.) were added later, so if the full
   // select fails, retry core -- volumes must never blank History again.
   const RH_CORE = 'date,street_time,office_time,actual_office_time,office_722_time,pm_office_time,exclude_from_averages,exclusion_reason,auxiliary_assistance,assistance_minutes,dps,flats,letters,parcels,spurs,day_type';
-  const RH = RH_CORE + ',has_boxholder,cased_boxholder,curtailed_letters,curtailed_flats';
+  const RH = RH_CORE + ',has_boxholder,cased_boxholder,curtailed_letters,curtailed_flats,daily_log';
   const queryRH = async (cols) => {
     const { data, error } = await withTimeout(
       supabase.from('route_history').select(cols).eq('route_id', currentRouteId)
@@ -96,13 +99,22 @@ export async function getStreetTimeSummaryByDate(currentRouteId) {
     throw rhRes.reason || codeRes.reason;
   }
 
-  let result = mergeHistoryDays({ operationCodes, routeHistory, routeId: currentRouteId });
+  let result = mergeHistoryDays({ operationCodes, routeHistory, routeId: currentRouteId,
+    lunchByRoute: { [currentRouteId]: routeLunchDuration } });
   result = result.map((r) => {
     if ((r.codes['722'] || 0) <= 0 && r.first_721_start) {
       const derived = deriveOfficeTimeMinutes(routeStartTime, r.first_721_start);
       if (derived > 0) {
-        return { ...r, codes: { ...r.codes, '722': derived },
-                 total_minutes: r.total_minutes + derived };
+        // The derived office minutes are part of the day's gross, so
+        // the lunch rule runs again on the new gross (a day can cross
+        // the 6-hour floor on these minutes). Same single subtraction.
+        const codes = { ...r.codes, '722': derived };
+        const gross = Object.entries(codes)
+          .filter(([code]) => !String(code).startsWith('BRK_'))
+          .reduce((s, [, m]) => s + (Number(m) || 0), 0);
+        const lunch = lunchDeduction({ grossMinutes: gross, lunchMinutes: routeLunchDuration, noLunch: r.no_lunch });
+        return { ...r, codes, gross_minutes: gross, lunch_minutes: lunch,
+                 total_minutes: gross - lunch };
       }
     }
     return r;

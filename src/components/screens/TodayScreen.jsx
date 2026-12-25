@@ -1669,6 +1669,18 @@ export default function TodayScreen() {
         notes: historyData.notes || null,
         weekTotal: 0,
         timeline: dayTimeline,
+        // Day details card (Dana, Dec 25 2026): the gross is the day as
+        // saved (722 + 721 + 744, the History spine's own three), the
+        // lunch is this route's, and the log carries any marks already
+        // set today. The card does the lunch math and the saving.
+        dayDetails: {
+          routeId: currentRouteId,
+          routeLabel: currentRoute?.routeNumber || null,
+          date: historyData.date,
+          grossMinutes: (historyData.officeTime || 0) + (historyData.streetTime || 0) + (historyData.pmOfficeTime || 0),
+          lunchMinutes: currentRoute?.lunchDuration ?? 30,
+          dailyLog: historyData.dailyLog || null,
+        },
         // End of Day insight cards (Dec 17 2026), each removable
         // on its own. Morning pieces prefer the frozen snapshot;
         // the live prediction at completion is the fallback.
