@@ -338,9 +338,12 @@ export default function StatsScreen() {
 
   // 3996 / workweek cards (Dec 17, 2026): history only in the deps —
   // currentTime ticks every second and these do not need to.
-  const overEight = useMemo(() => overEightByWeekday(history || []), [history]);
-  const weekHours = useMemo(() => workweekHours(hoursHistory || history || [], new Date(), offRouteMap), [hoursHistory, history, offRouteMap]);
-  const hoursByWeek = useMemo(() => recentWorkweeks(hoursHistory || history || [], new Date(), 10, offRouteMap), [hoursHistory, history, offRouteMap]);
+  // Paid hours follow the one lunch rule (utils/dayMarks.js) at this
+  // route's own lunch length, same as the History totals (Dec 25, 2026).
+  const statsLunchMinutes = Number(getCurrentRouteConfig()?.lunchDuration ?? 30) || 0;
+  const overEight = useMemo(() => overEightByWeekday(history || [], new Date(), undefined, statsLunchMinutes), [history, statsLunchMinutes]);
+  const weekHours = useMemo(() => workweekHours(hoursHistory || history || [], new Date(), offRouteMap, statsLunchMinutes), [hoursHistory, history, offRouteMap, statsLunchMinutes]);
+  const hoursByWeek = useMemo(() => recentWorkweeks(hoursHistory || history || [], new Date(), 10, offRouteMap, statsLunchMinutes), [hoursHistory, history, offRouteMap, statsLunchMinutes]);
 
   const stats = useMemo(() => {
     try {
@@ -836,9 +839,10 @@ export default function StatsScreen() {
             ))}
           </div>
           <p className="text-xs text-gray-500 mt-3">
-            Paid time = 722 + 721 + 744 minus the 30-min lunch, from your logged timers.
+            Paid time = 722 + 721 + 744 minus lunch, from your logged timers. Lunch comes out
+            only on days over six hours, and not at all on a day marked No lunch taken.
             {overEight.assistanceLeftOut > 0 ? ` ${overEight.assistanceLeftOut} assistance day(s) left out of this paid-hours count — this card is hours you actually worked; the model and street averages include those days help-adjusted.` : ''}
-            {' '}A no-lunch day reads 30 min low. Your route's days only; nobody is being scored.
+            {' '}Your route's days only; nobody is being scored.
           </p>
         </Card>
       )}
@@ -881,7 +885,7 @@ export default function StatsScreen() {
           <p className="text-sm text-gray-700">No completed days logged on this route yet this week.</p>
         )}
         <p className="text-xs text-gray-500 mt-3">
-          From this route's logged timers (722 + 721 + 744 minus lunch), plus recorded helping/collections time. NS-day work, other routes,
+          From this route's logged timers (722 + 721 + 744 minus lunch on days over six hours), plus recorded helping/collections time. NS-day work, other routes,
           leave and training are not in this log, so payroll can differ. Pay-period totals need one
           known pay period start date, so no period total is guessed here.
         </p>
@@ -908,11 +912,12 @@ export default function StatsScreen() {
           ))}
         </div>
         <p className="text-xs text-gray-500 mt-3">
-          Paid hours are this route's completed logged days: 722 + 721 + 744 minus the 30-min lunch,
-          plus recorded helping another route and collections, because you worked that time. Helping
-          time is never counted as this route's street time. Overtime here is past 8 paid hours in a day.
-          Excluded or incomplete days, NS-day work, other routes, leave and training are not in this log,
-          so payroll can differ. A no-lunch day reads 30 min low.
+          Paid hours are this route's completed logged days: 722 + 721 + 744 minus lunch on days
+          over six hours, plus recorded helping another route and collections, because you worked
+          that time. Helping time is never counted as this route's street time. Overtime here is
+          past 8 paid hours in a day. Excluded or incomplete days, NS-day work, other routes, leave
+          and training are not in this log, so payroll can differ. A day marked No lunch taken
+          keeps its full time.
         </p>
       </Card>
 

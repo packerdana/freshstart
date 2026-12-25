@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.23',
+    date: 'December 25, 2026',
+    bullets: [
+      'Your paid hours on the Stats page now follow the same lunch rule as everything else. The paid-hours count, the workweek card, and Hours by week take lunch out only on days over six hours, using your route\u2019s lunch, the same way your History totals already do.',
+      'A day you marked No lunch taken now keeps its full time in those numbers too. Before, those cards always took 30 minutes out, so a no-lunch day read low and a short day lost time it never owed.',
+      'Nothing else about those cards changed: the same days are counted, and the regular, overtime, and past-10 splits work the same. Only the lunch math caught up.',
+    ],
+  },
+  {
     id: '2026.12.22',
     date: 'December 25, 2026',
     bullets: [

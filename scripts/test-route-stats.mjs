@@ -10,7 +10,10 @@ import {
 
 /**
  * 3996 / workweek stats tests (Dana, Dec 17, 2026).
- * Paid = 722 + raw 721 + 744 - 30 lunch. Week = Sat-Fri service week.
+ * Paid = 722 + raw 721 + 744 minus lunch under the one rule
+ * (utils/dayMarks.js): every day built below runs over six hours at
+ * the default 30-minute lunch, so each reads gross minus 30.
+ * Week = Sat-Fri service week.
  * No pay period anywhere: there is no anchor in the data to test.
  */
 
