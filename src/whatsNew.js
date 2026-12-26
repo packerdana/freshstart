@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.26',
+    date: 'December 26, 2026',
+    bullets: [
+      'The app now spots a time between stops that looks wrong. If one stretch today took way longer, or way less time, than that stretch usually takes, the End of Day Review flags it for you instead of letting it quietly bend your averages.',
+      'You decide what happens to it. Each flagged stretch shows today next to its usual time, with a button that reads: That one\u2019s wrong, toss it. Nothing is ever tossed on its own. A hard day that really happened stays in your numbers unless you say otherwise.',
+      'Tossing a stretch also leaves out the one right after it, because that one started from the same tap. Everything you toss is listed in History, and you can put any of it back whenever you want.',
+    ],
+  },
+  {
     id: '2026.12.25',
     date: 'December 26, 2026',
     bullets: [
