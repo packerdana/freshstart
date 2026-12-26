@@ -73,7 +73,7 @@ export default function TodayScreen() {
   // drum wheel: the carrier counts buckets, the panel converts to
   // footage, and the commit rides the same handleInputChange a
   // typed value uses. Flats fields only: letters come in trays,
-  // not buckets, so the letters fields keep Roll and typing alone
+  // not buckets, so the letters fields keep Wheel and typing alone
   // (Dana's catch, Dec 23, 2026).
   const [bucketField, setBucketField] = useState(null);
   // Office-time basis (board decision, Dec 23, 2026): 'standard'
@@ -2342,10 +2342,10 @@ export default function TodayScreen() {
               <button
                 type="button"
                 className="btn-secondary flex-1"
-                aria-label="Roll to a flats footage value"
+                aria-label="Pick a flats footage value with the wheel"
                 onClick={() => setWheelField('flats')}
               >
-                Roll
+                Wheel
               </button>
               <button
                 type="button"
@@ -2370,10 +2370,10 @@ export default function TodayScreen() {
               <button
                 type="button"
                 className="btn-secondary flex-1"
-                aria-label="Roll to a letters footage value"
+                aria-label="Pick a letters footage value with the wheel"
                 onClick={() => setWheelField('letters')}
               >
-                Roll
+                Wheel
               </button>
             </div>
           </div>
@@ -2390,10 +2390,10 @@ export default function TodayScreen() {
               <button
                 type="button"
                 className="btn-secondary flex-1"
-                aria-label="Roll to a curtailed flats footage value"
+                aria-label="Pick a curtailed flats footage value with the wheel"
                 onClick={() => setWheelField('curtailedFlats')}
               >
-                Roll
+                Wheel
               </button>
               <button
                 type="button"
@@ -2418,10 +2418,10 @@ export default function TodayScreen() {
               <button
                 type="button"
                 className="btn-secondary flex-1"
-                aria-label="Roll to a curtailed letters footage value"
+                aria-label="Pick a curtailed letters footage value with the wheel"
                 onClick={() => setWheelField('curtailedLetters')}
               >
-                Roll
+                Wheel
               </button>
             </div>
           </div>

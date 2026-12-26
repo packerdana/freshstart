@@ -9,7 +9,7 @@ import {
 
 // Drum wheel for the Today footage fields (Dana, Dec 22, 2026;
 // design: volume-wheel-design-2026-12-22.md). Tap a footage field's
-// Roll button and this opens: the current value centered and huge,
+// Wheel button and this opens: the current value centered and huge,
 // roll or flick in quarter-foot steps, it snaps to the quarter, and
 // closing it IS the entry — the parent commits through the exact same
 // handler a typed value uses, so autosave behavior is identical.
@@ -137,7 +137,7 @@ export default function VolumeWheel({ label, currentValue, averageValue, onCommi
           Done
         </button>
         <p className="text-xs text-gray-500 text-center mt-2">
-          Roll to the quarter foot. Closing without rolling changes nothing.
+          Turn the wheel to the quarter foot. Closing without turning changes nothing.
         </p>
       </div>
     </div>

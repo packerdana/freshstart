@@ -24,7 +24,7 @@ import { formatFeet } from '../../utils/volumeWheel.js';
 //
 // Steppers are a fixed 56px, the Glove Mode minimum touch height.
 // Sunlight Mode's global rules (white bg, black bold text) apply to
-// the panel as-is. Typing and the Roll drum are untouched; this is
+// the panel as-is. Typing and the Wheel drum are untouched; this is
 // an addition, not a replacement.
 export default function BucketCounter({ label, currentValue, onCommit, onClose }) {
   const [counts, setCounts] = useState(() => feetToBucketCounts(currentValue));
