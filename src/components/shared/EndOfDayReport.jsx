@@ -9,6 +9,7 @@ import MorningNumberScoreboardCard from './eod/MorningNumberScoreboardCard';
 import SlowestStretchCard from './eod/SlowestStretchCard';
 import EstimatedPayCard from './eod/EstimatedPayCard';
 import DayDetailsCard from './eod/DayDetailsCard';
+import SegmentFlagsCard from './eod/SegmentFlagsCard';
 
 export default function EndOfDayReport({ reportData, onClose }) {
   const {
@@ -298,6 +299,8 @@ export default function EndOfDayReport({ reportData, onClose }) {
             <EstimatedPayCard reportData={reportData} />
             {/* Day details (Dana, Dec 25 2026): lunch taken out, the No lunch taken switch, and the short-day leave marks. Standalone card. */}
             <DayDetailsCard reportData={reportData} />
+            {/* Segment times that look off (Dana, Dec 26 2026): today's wild segment samples, flagged only, carrier taps to toss. Standalone card. */}
+            <SegmentFlagsCard reportData={reportData} />
 
             {/* Today's timeline (Dana, Dec 24 2026): every timer block
                 the day ran, in order, so a forgotten Back Out or any

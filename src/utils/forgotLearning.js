@@ -9,10 +9,10 @@
  *   time: the estimate the app had for that segment from real history
  *   (a recent-average or similar-days segment). The expected-time
  *   Forgot writes exactly that chain time, so it learns as written.
- * - If the segment had NO planned estimate yet (its expected time was
- *   built on the flat 6-minute stand-in, segmentSource 'none'), the
- *   mark teaches nothing. A Forgot mark must never teach the flat
- *   6-minute default into the averages.
+ * - If the segment had NO planned estimate yet (segmentSource
+ *   'none': the app shows no prediction for it at all, per Dana's
+ *   Dec 23/26, 2026 rule), the mark teaches nothing. A Forgot mark
+ *   must never teach a guessed time into the averages.
  *
  * The write side (WaypointsScreen's Forgot actions) stamps which case
  * a mark is into the waypoint notes tag; the read side
@@ -38,9 +38,9 @@ export function isNoEstimateForgot(notes) {
 
 /**
  * Did the app have a planned estimate for this segment — an estimate
- * from real history, not the flat stand-in? Predictions carry the
- * segment's source: 'none' (or a missing source/minutes) means the
- * expected time leaned on the stand-in for this segment.
+ * from real history? Predictions carry the segment's source: 'none'
+ * (or a missing source/minutes) means the app had no estimate for
+ * this segment and showed no prediction for it.
  */
 export function segmentHasPlannedEstimate(prediction) {
   if (!prediction) return false;

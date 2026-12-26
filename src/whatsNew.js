@@ -10,6 +10,33 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.27',
+    date: 'December 26, 2026',
+    bullets: [
+      'Fixed day labels in your history. A day after a holiday is now recorded as a day after a holiday. Some of those days were quietly saved as normal days, and a wrong label can throw off the averages that learn from that day later on.',
+      'Every day is now stamped with the right label the moment it is saved, figured from the date itself, so new history starts out correct.',
+      'The app also re-checks your saved labels on its own and repairs any that are wrong, so your history stays honest without you having to do anything.',
+    ],
+  },
+  {
+    id: '2026.12.26',
+    date: 'December 26, 2026',
+    bullets: [
+      'The app now spots a time between stops that looks wrong. If one stretch today took way longer, or way less time, than that stretch usually takes, the End of Day Review flags it for you instead of letting it quietly bend your averages.',
+      'You decide what happens to it. Each flagged stretch shows today next to its usual time, with a button that reads: That one\u2019s wrong, toss it. Nothing is ever tossed on its own. A hard day that really happened stays in your numbers unless you say otherwise.',
+      'Tossing a stretch also leaves out the one right after it, because that one started from the same tap. Everything you toss is listed in History, and you can put any of it back whenever you want.',
+    ],
+  },
+  {
+    id: '2026.12.25',
+    date: 'December 26, 2026',
+    bullets: [
+      'Waypoint estimates are honest now. If a stop on your route does not have enough timed days behind it yet, the app says so, in plain words: Not enough information yet, with how many more days it needs. No guessed time stands in for it.',
+      'Stops after a stop like that show no expected time either, until you complete a stop and the times pick back up from your real delivery time. One stop with no history no longer drags a made-up number down the rest of your route.',
+      'Stops with real history behind them estimate the same as before, from your closest similar days. Only the stops that were quietly getting a flat guess changed.',
+    ],
+  },
+  {
     id: '2026.12.24',
     date: 'December 25, 2026',
     bullets: [

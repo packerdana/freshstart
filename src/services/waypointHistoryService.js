@@ -4,6 +4,7 @@ import { toLocalDateKey } from '../utils/dateKey';
 import { getDayType, getDayTypeLabel, isSameDecemberPool } from '../utils/holidays';
 import { offRouteByDate, offRouteOverlapMinutes, OFF_ROUTE_CODES } from '../utils/offRoute';
 import { isNoEstimateForgot } from '../utils/forgotLearning';
+import { isTossedSegment, segmentSampleExcluded } from '../utils/segmentToss';
 import { isSidewaysDay } from '../utils/sideways';
 import { isSplitDay } from '../utils/splitDay';
 
@@ -202,10 +203,21 @@ function groupDeliveriesByDate(deliveries, offRouteMap = {}) {
     // sample from this day either. The chain clock still advances
     // through the mark so later stops keep true cumulative times.
     let previousWasNoEstimate = false;
+    // Tossed segment samples (Dana, Dec 26, 2026, see
+    // utils/segmentToss.js): when the carrier tosses a wild segment
+    // at End of Day, the tag rides that stop's notes. The stop's own
+    // entry stays (its arrival really happened, cumulative times
+    // stay true) but its durationFromPrevious is null, so no
+    // learning or averaging path counts it, and the NEXT stop's
+    // segment is null too: it started from the same bad tap. The
+    // would-be duration rides along as tossedMinutes so the review
+    // screens can still show the number the carrier tossed.
+    let previousWasTossed = false;
 
     completedDeliveries.forEach((delivery, index) => {
       const deliveryTime = new Date(delivery.delivery_time);
       const noEstimate = isNoEstimateForgot(delivery.notes);
+      const tossed = isTossedSegment(delivery.notes);
 
       // Calculate duration from PREVIOUS waypoint (not from start!)
       const durationFromPreviousMs = deliveryTime - previousTime;
@@ -225,17 +237,24 @@ function groupDeliveriesByDate(deliveries, offRouteMap = {}) {
       const safeSegment = Math.max(0, Math.min(SAFE_MAX_SEGMENT_MINUTES, durationFromPreviousMinutes));
 
       if (!noEstimate) {
+        const excluded = segmentSampleExcluded({
+          tossed,
+          previousTossed: previousWasTossed,
+          previousNoEstimate: previousWasNoEstimate,
+        });
         waypoint_timings.push({
           name: delivery.address,
-          durationFromPrevious: previousWasNoEstimate ? null : safeSegment, // ← DURATION!
+          durationFromPrevious: excluded ? null : safeSegment, // ← DURATION!
           cumulativeFromStart: Math.max(0, cumulativeMinutes), // ← For reference
           timestamp: delivery.delivery_time,
           sequence: delivery.sequence_number,
-          isStart: index === 0
+          isStart: index === 0,
+          ...(tossed ? { tossed: true, tossedMinutes: safeSegment } : {})
         });
       }
 
       previousWasNoEstimate = noEstimate;
+      previousWasTossed = tossed;
 
       // Update previous time for next waypoint
       previousTime = deliveryTime;

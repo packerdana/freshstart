@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { withShortDayReason, markExcludesFromAverages, SHORT_DAY_MARKS } from '../utils/dayMarks';
+import { getDayType } from '../utils/holidays';
 
 /**
  * Mark a day as excluded/included for averages.
@@ -42,6 +43,9 @@ export async function setExcludeFromAverages({ routeId, date, exclude, reason = 
     .insert({
       route_id: routeId,
       date,
+      // Day type is a pure function of the date; stamp it computed so
+      // a row created here is not left at the database default.
+      day_type: getDayType(date),
       exclude_from_averages: !!exclude,
       exclusion_reason: finalReason,
     })

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { History, Calendar, Clock, ChevronDown, ChevronUp, Search, TrendingUp, Trash2, AlertCircle, Check, Ban, Users, NotebookPen, LifeBuoy } from 'lucide-react';
+import { History, Calendar, Clock, ChevronDown, ChevronUp, Search, TrendingUp, Trash2, AlertCircle, Check, Ban, Users, NotebookPen, LifeBuoy, Flag } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import ExclusionReasonModal from '../shared/ExclusionReasonModal';
@@ -17,6 +17,7 @@ import { format, parseISO, differenceInDays } from 'date-fns';
 import { DayNotesBlock, NotesTimelineView } from '../shared/DayNotes';
 import { listDayNotes } from '../../services/dayNotesService';
 import { listStuckFlags } from '../../services/stuckFlagService';
+import { getTossedSegmentsForDate, restoreSegmentSampleById, getTossedCountsByDate } from '../../services/segmentTossService';
 import { stuckFlagsByDate, stuckFlagFromOpCode, STUCK_CODE } from '../../utils/stuckFlags';
 import { notesByDate } from '../../utils/dayNotes';
 import { getLocalDateString } from '../../utils/time';
@@ -27,6 +28,12 @@ export default function StreetTimeHistoryScreen() {
   const [historySummary, setHistorySummary] = useState([]);
   const [expandedDate, setExpandedDate] = useState(null);
   const [expandedCodes, setExpandedCodes] = useState([]);
+  // Tossed segment samples on the expanded day (Dana, Dec 26, 2026),
+  // with Put it back. See utils/segmentToss.js for the rules.
+  const [expandedTossed, setExpandedTossed] = useState([]);
+  const [tossSaving, setTossSaving] = useState(false);
+  // Tossed counts per date, for the day-card badge.
+  const [tossedByDate, setTossedByDate] = useState(new Map());
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [dateFilter, setDateFilter] = useState('all');
@@ -111,6 +118,13 @@ export default function StreetTimeHistoryScreen() {
 
   useEffect(() => { loadStuckFlags(); }, [currentRouteId]);
 
+  const loadTossedCounts = async () => {
+    if (!currentRouteId) { setTossedByDate(new Map()); return; }
+    setTossedByDate(await getTossedCountsByDate(currentRouteId));
+  };
+
+  useEffect(() => { loadTossedCounts(); }, [currentRouteId]);
+
   const routeNotesByDate = useMemo(
     () => notesByDate(dayNotes.filter((n) => !n.route_id || n.route_id === currentRouteId)),
     [dayNotes, currentRouteId]
@@ -135,6 +149,7 @@ export default function StreetTimeHistoryScreen() {
     if (expandedDate === date) {
       setExpandedDate(null);
       setExpandedCodes([]);
+      setExpandedTossed([]);
       return;
     }
 
@@ -148,6 +163,15 @@ export default function StreetTimeHistoryScreen() {
       setExpandedCodes([]);
     } finally {
       setLoadingDetails(false);
+    }
+    // Tossed segment samples for this day (Dana, Dec 26, 2026):
+    // listed under the day with a way to put each one back. A
+    // failed read just leaves the day without the list.
+    try {
+      setExpandedTossed(await getTossedSegmentsForDate(currentRouteId, date));
+    } catch (error) {
+      console.warn('Failed to load tossed segment samples:', error);
+      setExpandedTossed([]);
     }
   };
 
@@ -205,6 +229,22 @@ export default function StreetTimeHistoryScreen() {
       other: 'Other',
     };
     return reasonLabels[reason] || reason;
+  };
+
+  // Tossed segment samples (Dana, Dec 26, 2026): putting one back
+  // re-includes its sample, and the next stretch's, in the averages.
+  const handleRestoreTossed = async (tossed) => {
+    if (!currentRouteId || tossSaving || !tossed?.waypointId) return;
+    try {
+      setTossSaving(true);
+      await restoreSegmentSampleById(tossed.waypointId, tossed.notes);
+      setExpandedTossed(await getTossedSegmentsForDate(currentRouteId, expandedDate));
+      loadTossedCounts();
+    } catch (error) {
+      console.error('Failed to restore tossed segment sample:', error);
+    } finally {
+      setTossSaving(false);
+    }
   };
 
   // Day details (Dana, Dec 25, 2026): the No lunch taken mark and the
@@ -633,6 +673,12 @@ export default function StreetTimeHistoryScreen() {
     {(stuckByDate.get(item.date) || []).length} stuck flag{(stuckByDate.get(item.date) || []).length === 1 ? '' : 's'} — tap day to see
   </p>
 )}
+{(tossedByDate.get(item.date) || 0) > 0 && (
+  <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-gray-700 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded">
+    <Flag className="w-3 h-3" />
+    {(tossedByDate.get(item.date) || 0)} tossed segment sample{(tossedByDate.get(item.date) || 0) === 1 ? '' : 's'} — tap day to see
+  </p>
+)}
                     </div>
                     <div className="flex items-center gap-2">
                       <div className="text-right">
@@ -864,6 +910,39 @@ export default function StreetTimeHistoryScreen() {
                         Annual leave, sick leave, and LWOP also keep the day out of your averages. Tap a mark again to clear it.
                       </p>
                     </div>
+                    {/* Tossed segment samples (Dana, Dec 26, 2026):
+                        times between stops the carrier tossed at End
+                        of Day, listed so nothing vanishes silently.
+                        Putting one back counts it, and the stretch
+                        after it, again. */}
+                    {expandedTossed.length > 0 && (
+                      <div className="mb-3 p-3 rounded-lg border border-gray-200 bg-gray-50">
+                        <p className="text-sm font-bold text-gray-900">Tossed segment samples</p>
+                        <p className="text-xs text-gray-600 mt-0.5">
+                          You tossed these times between stops, so they stay out of your averages,
+                          along with the stretch right after each one. Put one back and both count again.
+                        </p>
+                        <div className="mt-2 space-y-2">
+                          {expandedTossed.map((t) => (
+                            <div key={t.waypointId} className="flex items-center justify-between gap-3">
+                              <p className="text-sm text-gray-800 min-w-0">
+                                <span className="font-semibold">{t.name}</span>
+                                {typeof t.minutes === 'number' && (
+                                  <span className="text-gray-500"> · {t.minutes} min</span>
+                                )}
+                              </p>
+                              <button
+                                onClick={(e) => { e.stopPropagation(); handleRestoreTossed(t); }}
+                                disabled={tossSaving}
+                                className="px-3 py-2 rounded-lg border border-gray-300 bg-white text-sm font-semibold text-gray-800 hover:border-blue-400 transition-colors disabled:opacity-50 shrink-0"
+                              >
+                                Put it back
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                     <DayNotesBlock
                       date={item.date}
                       notes={routeNotesByDate.get(item.date) || []}

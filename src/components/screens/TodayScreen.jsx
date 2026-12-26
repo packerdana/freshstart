@@ -43,6 +43,7 @@ import { stuckFlagsByDate } from '../../utils/stuckFlags';
 import { DayNoteModal } from '../shared/DayNotes';
 import { decemberNumbersLine } from '../../services/perRouteModelService';
 import { listDayFlags, createDayFlag } from '../../services/dayFlagsService';
+import { getSegmentReviewForDate } from '../../services/segmentTossService';
 import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { activeDayFlags, canAddDayFlag, isUsuallyOn, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX } from '../../utils/dayFlags';
 
@@ -1640,6 +1641,22 @@ export default function TodayScreen() {
         console.warn('[TodayScreen] Could not load day timeline for EOD review:', e?.message || e);
       }
 
+      // Segment sample review (Dana, Dec 26 2026): today's times
+      // between stops that look wild against those stretches' own
+      // history, plus any already tossed today, for the End of Day
+      // Review's flag-and-toss card. Flagging only here; the card
+      // writes the carrier's toss decisions. A failed read just
+      // leaves the review without the card.
+      let segmentReview = null;
+      try {
+        const review = await getSegmentReviewForDate(currentRouteId, historyData.date);
+        if (review && (review.flags.length > 0 || review.tossed.length > 0)) {
+          segmentReview = { routeId: currentRouteId, date: historyData.date, ...review };
+        }
+      } catch (e) {
+        console.warn('[TodayScreen] Could not load segment review for EOD review:', e?.message || e);
+      }
+
       const reportData = {
         date: historyData.date,
         routeNumber: currentRoute?.routeNumber || 'Unknown',
@@ -1675,6 +1692,7 @@ export default function TodayScreen() {
         notes: historyData.notes || null,
         weekTotal: 0,
         timeline: dayTimeline,
+        segmentReview,
         // Day details card (Dana, Dec 25 2026): the gross is the day as
         // saved (722 + 721 + 744, the History spine's own three), the
         // lunch is this route's, and the log carries any marks already

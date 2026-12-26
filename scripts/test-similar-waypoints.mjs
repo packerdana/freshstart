@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {
   rankSimilarDays,
   buildSegmentDurations,
+  buildPredictionChain,
+  daysNeededForEstimate,
+  notEnoughInfoLine,
   computeLivePace,
   describeSimilarWaypointInfo,
   sanitizeMatchingWeights,
@@ -270,6 +273,87 @@ const today = { dps: 2000, parcels: 100, sprs: 50, flats: 4, letters: 2, hasBoxh
   const noLunch = paidHourCrossings({ startMs: at(7,30), stops: chain(at(15,10)), pmOfficeMinutes: 15, breakEvents: [], nowMs: at(10) });
   assert.equal(noLunch.underEightHeadsUp, true);
   assert.ok(describePaidCrossings(noLunch, fmt)[1].includes('assumes your 30-minute lunch'));
+}
+
+// 6. The chain's honesty rule (Dana, Dec 23/26, 2026): a segment with
+// no history gets NO prediction, the gap stops the chain, and only an
+// actual completion re-anchors it. No stand-in number anywhere.
+{
+  const at = (h, m = 0) => new Date(2026, 11, 17, h, m);
+  const input = [
+    { id: 'w0', address: 'Leave Post Office' },
+    { id: 'w1', address: 'Oak' },
+    { id: 'w2', address: 'Pine' },
+    { id: 'w3', address: 'Return to PO' },
+  ];
+  const segments = [
+    { name: 'Leave Post Office', minutes: 0, source: 'similar-days', sampleSize: 8 },
+    { name: 'Oak', minutes: 20, source: 'similar-days', sampleSize: 6 },
+    { name: 'Pine', minutes: null, source: 'none', sampleSize: 0 },
+    { name: 'Return to PO', minutes: 10, source: 'similar-days', sampleSize: 4 },
+  ];
+  const none = [null, null, null, null];
+
+  const chain = buildPredictionChain({
+    input, segments, actualMs: none, baseStartTime: at(9), paceFactor: 1, pauseMs: 0,
+  });
+  assert.equal(chain[0].predictedTime.getTime(), at(9).getTime(), 'anchor is 0 minutes, never a default');
+  assert.equal(chain[1].predictedTime.getTime(), at(9, 20).getTime(), 'a similar-days segment still predicts');
+  assert.equal(chain[1].confidence, 'high');
+  assert.equal(chain[2].predictedTime, null, 'no-history segment: no predicted time');
+  assert.equal(chain[2].predictedMinutes, null);
+  assert.equal(chain[2].confidence, 'none');
+  assert.equal(chain[2].segmentSource, 'none');
+  assert.equal(chain[3].predictedTime, null, 'the chain does not fabricate past a gap');
+  assert.equal(chain[3].confidence, 'none');
+  assert.equal(chain[3].segmentSource, 'similar-days',
+    'a stop past the gap keeps its own source, so the screen does not blame its history');
+
+  // An actual completion at the gap stop re-anchors the chain.
+  const reanchored = buildPredictionChain({
+    input, segments,
+    actualMs: [at(9).getTime(), null, at(10, 5).getTime(), null],
+    baseStartTime: at(9), paceFactor: 1, pauseMs: 0,
+  });
+  assert.equal(reanchored[2].confidence, 'actual');
+  assert.equal(reanchored[3].predictedTime.getTime(), at(10, 15).getTime(),
+    'after a real completion the chain predicts again from the real time');
+  assert.equal(reanchored[3].confidence, 'medium');
+
+  // The recorded pause still shifts shown times only, never the chain
+  // (Dec 17, 2026 verbatim restore; pinned so nobody "fixes" it here).
+  const paused = buildPredictionChain({
+    input, segments: [
+      { name: 'Leave Post Office', minutes: 0, source: 'similar-days', sampleSize: 8 },
+      { name: 'Oak', minutes: 20, source: 'similar-days', sampleSize: 6 },
+      { name: 'Pine', minutes: 30, source: 'similar-days', sampleSize: 4 },
+      { name: 'Return to PO', minutes: 10, source: 'similar-days', sampleSize: 4 },
+    ],
+    actualMs: none, baseStartTime: at(9), paceFactor: 1, pauseMs: 30 * 60 * 1000,
+  });
+  assert.equal(paused[1].predictedTime.getTime(), at(9, 50).getTime(), 'pause shifts the shown time');
+  assert.equal(paused[2].predictedTime.getTime(), at(10, 20).getTime(),
+    'the next stop chains from the unpaused time, pause applied once');
+
+  // Dana's wording for a stop with no estimate yet.
+  assert.equal(daysNeededForEstimate(0), 3);
+  assert.equal(daysNeededForEstimate(2), 1);
+  assert.equal(daysNeededForEstimate(9), 1, 'never less than 1');
+  assert.equal(notEnoughInfoLine(0),
+    'Not enough information yet. Need 3 more days to give you a good estimate.');
+  assert.equal(notEnoughInfoLine(2),
+    'Not enough information yet. Need 1 more day to give you a good estimate.');
+
+  // The aggregate info line says the same, and no line anywhere still
+  // claims a stand-in exists.
+  const infoLines = describeSimilarWaypointInfo({
+    method: 'similar-days', poolInfo: { usingDecember: false },
+    daysUsed: [{ date: '2026-11-20', distance: 5 }], broaderSegments: 0,
+    missingSegments: 2, pace: null,
+  });
+  assert.ok(infoLines.some((l) => l.includes("don't have enough information yet, so no estimate is shown for them")));
+  assert.ok(!infoLines.some((l) => l.includes('standing in') || l.includes('flat 6')),
+    'no stand-in language survives');
 }
 
 console.log('test-similar-waypoints: ok');
