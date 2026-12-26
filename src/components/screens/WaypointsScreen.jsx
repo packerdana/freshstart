@@ -20,6 +20,7 @@ import { syncTemplateAfterDailyAdd, syncTemplateAfterDailyEdit, syncTemplateAfte
 import { isAnchorsOnly } from '../../utils/waypointTemplateSync';
 import useBreakStore from '../../stores/breakStore';
 import { predictWaypointTimesDetailed } from '../../services/waypointPredictionService';
+import { notEnoughInfoLine } from '../../services/similarWaypointService';
 import { calculateFullDayPrediction } from '../../services/predictionService';
 import useAuthStore from '../../stores/authStore';
 import { loadSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
@@ -443,6 +444,14 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
     }
   }, [nextPendingWaypoint, waypointPredictions, scheduleOffset, expectedTimeSanityEnabled]);
 
+  // The next stop's raw prediction, for the no-estimate wording: when
+  // the stop's own segment has no history (segmentSource 'none') the
+  // card says so in Dana's words instead of showing any time.
+  const nextStopPrediction = useMemo(() => {
+    if (!nextPendingWaypoint) return null;
+    return (waypointPredictions || []).find((p) => p.id === nextPendingWaypoint.id) || null;
+  }, [nextPendingWaypoint, waypointPredictions]);
+
   // Eight-hour crossing (Dana, Dec 17, 2026): where the paid day
   // gets to 8 hours on the current chain — similar-day segments at
   // today's pace when available — plus 10 and 12 only when the
@@ -807,9 +816,10 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
       await markWaypointCompleted(forgotWaypoint.id, expectedTime.toISOString());
       // Learning rule (Dec 23, 2026): this mark may teach the segment
       // only if the expected time rests on a planned estimate from
-      // real history. On a no-history segment the chain time leans on
-      // the flat 6-minute stand-in, so the tag says "no estimate" and
-      // history building leaves the segment out (forgotLearning.js).
+      // real history. On a no-history segment the app shows no
+      // prediction at all (Dana's rule, Dec 23/26, 2026), so the tag
+      // says "no estimate" and history building leaves the segment
+      // out (forgotLearning.js).
       const tag = forgotTag('expected', segmentHasPlannedEstimate(forgotPrediction));
       const newNotes = forgotWaypoint.notes ? `${forgotWaypoint.notes} • ${tag}` : tag;
       await updateWaypoint(forgotWaypoint.id, { notes: newNotes });
@@ -1395,6 +1405,8 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
                 <span className="text-base font-semibold text-blue-700">(live)</span>
               )}
             </div>
+          ) : nextStopPrediction?.confidence === 'none' && nextStopPrediction?.segmentSource === 'none' ? (
+            <p className="text-base font-semibold text-gray-700 mt-2">{notEnoughInfoLine(nextStopPrediction.sampleSize)}</p>
           ) : (
             <p className="text-base font-semibold text-gray-700 mt-2">No expected time yet for this stop</p>
           )}
@@ -1831,6 +1843,18 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
                               return null;
                             }
                           })()}
+
+                          {/* No history for this stop's segment: no time is
+                              shown at all (Dana's rule, Dec 23/26, 2026);
+                              the stop says what it needs instead. Stops
+                              past a gap keep their own segment's source,
+                              so they stay silent here, not mislabeled. */}
+                          {!hasPrediction && !hasActualTime && waypoint.status !== 'completed' &&
+                            prediction?.confidence === 'none' && prediction?.segmentSource === 'none' && (
+                            <p className="text-sm font-semibold text-gray-600 mt-2">
+                              {notEnoughInfoLine(prediction.sampleSize)}
+                            </p>
+                          )}
 
                           {waypoint.notes && (
                             <p className="text-sm text-gray-400 mt-1">{waypoint.notes}</p>

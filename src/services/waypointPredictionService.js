@@ -1,9 +1,9 @@
-import { timeDifference } from '../utils/time';
 import { toLocalDateKey } from '../utils/dateKey';
 import { fetchWaypointHistory, calculateWaypointAveragesFromDeliveries } from './waypointHistoryService';
 import {
   rankSimilarDays,
   buildSegmentDurations,
+  buildPredictionChain,
   computeLivePace,
   describeSimilarWaypointInfo,
   volumesOf,
@@ -190,47 +190,14 @@ export async function predictWaypointTimesDetailed(waypoints, startTime, routeId
   // too. Do not "fix" this without Dana.
   const pauseMs = Math.max(0, Math.round(Number(waypointPauseMinutes) || 0)) * 60 * 1000;
 
-  let previousWaypointTime = baseStartTime;
-  const predictions = input.map((waypoint, index) => {
-    if (actualMs[index]) {
-      const deliveryTime = new Date(actualMs[index]);
-      previousWaypointTime = deliveryTime;
-      const elapsed = timeDifference(baseStartTime, deliveryTime);
-      return {
-        ...waypoint,
-        predictedTime: deliveryTime,
-        predictedMinutes: elapsed,
-        actualMinutes: elapsed,
-        confidence: 'actual',
-        variance: 0,
-      };
-    }
-
-    const segment = segments[index];
-    // No history for this stop at all: the old flat 6 minutes, now
-    // counted in info so the screen can say a stand-in is in there.
-    // A 0-minute segment IS data (waypoint #0 is the anchor itself;
-    // Dec 17, 2026 anchor audit) and never gets the default.
-    const baseMinutes = segment?.minutes ?? 6;
-    const durationFromPrevious = baseMinutes * pace.factor;
-    const unpaused = new Date(previousWaypointTime.getTime() + durationFromPrevious * 60 * 1000);
-    const predictedTime = pauseMs > 0 ? new Date(unpaused.getTime() + pauseMs) : unpaused;
-    previousWaypointTime = unpaused;
-
-    return {
-      ...waypoint,
-      predictedTime,
-      predictedMinutes: timeDifference(baseStartTime, predictedTime),
-      durationFromPrevious,
-      segmentSource: segment?.source || 'none',
-      confidence:
-        segment?.source === 'similar-days' && segment.sampleSize >= 5
-          ? 'high'
-          : segment?.minutes != null && segment.sampleSize >= 3
-            ? 'medium'
-            : 'low',
-      sampleSize: segment?.sampleSize || 0,
-    };
+  // The chain itself is pure logic in similarWaypointService
+  // (buildPredictionChain): a segment with no history gets NO
+  // prediction and stops the chain until an actual completion
+  // re-anchors it (Dana's rule, Dec 23/26, 2026 — better silent
+  // than wrong; there is no stand-in number).
+  const predictions = buildPredictionChain({
+    input, segments, actualMs, baseStartTime,
+    paceFactor: pace.factor, pauseMs,
   });
 
   return { predictions, info };

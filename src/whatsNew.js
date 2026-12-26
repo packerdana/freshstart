@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.25',
+    date: 'December 26, 2026',
+    bullets: [
+      'Waypoint estimates are honest now. If a stop on your route does not have enough timed days behind it yet, the app says so, in plain words: Not enough information yet, with how many more days it needs. No guessed time stands in for it.',
+      'Stops after a stop like that show no expected time either, until you complete a stop and the times pick back up from your real delivery time. One stop with no history no longer drags a made-up number down the rest of your route.',
+      'Stops with real history behind them estimate the same as before, from your closest similar days. Only the stops that were quietly getting a flat guess changed.',
+    ],
+  },
+  {
     id: '2026.12.24',
     date: 'December 25, 2026',
     bullets: [

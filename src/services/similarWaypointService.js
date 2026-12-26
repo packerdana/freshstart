@@ -1,4 +1,5 @@
 import { getDayType, isDecemberDate } from '../utils/holidays.js';
+import { timeDifference } from '../utils/time.js';
 import {
   cleanHistoryForModel,
   fitRouteModel,
@@ -304,6 +305,98 @@ export function buildSegmentDurations(names, selected, broader = []) {
   });
 }
 
+/** Timed samples a segment needs before the app will estimate it:
+ *  the same bar that earns a segment 'medium' confidence. */
+export const ESTIMATE_MIN_SAMPLES = 3;
+
+/** Days still needed for a segment to reach the estimate bar. */
+export function daysNeededForEstimate(sampleSize) {
+  return Math.max(1, ESTIMATE_MIN_SAMPLES - (Number(sampleSize) || 0));
+}
+
+/**
+ * Dana's wording (dictated Dec 26, 2026) for a stop the app cannot
+ * estimate yet: say so plainly, never show a guessed time.
+ */
+export function notEnoughInfoLine(sampleSize) {
+  const days = daysNeededForEstimate(sampleSize);
+  return `Not enough information yet. Need ${days} more ${days === 1 ? 'day' : 'days'} to give you a good estimate.`;
+}
+
+/**
+ * Chain segment durations into per-waypoint predictions.
+ *
+ * The honesty rule (board meeting Dec 23, 2026, reaffirmed Dec 26):
+ * a segment with no timed history gets NO prediction — no stand-in
+ * number, ever. Better silent than wrong. The gap also stops the
+ * chain: later pending stops get no predicted time either, until an
+ * actual completion re-anchors the chain at a real delivery time
+ * (actuals always reset the chain, exactly as they did before).
+ * A stop past a gap keeps its own segment's source and sample size,
+ * so the screen can tell "this segment has no history" (source
+ * 'none', the stop that carries the explanation) from "this stop is
+ * waiting on an earlier gap" (real source, still no time shown).
+ *
+ * The recorded-pause shift is the caller's whole-day pause, applied
+ * to displayed times only; the chain itself advances on unpaused
+ * times. That pairing is the Dec 17, 2026 verbatim restore at Dana's
+ * direction ("not mess with the lunch") — do not change it here.
+ */
+export function buildPredictionChain({ input, segments, actualMs, baseStartTime, paceFactor = 1, pauseMs = 0 }) {
+  let previousWaypointTime = baseStartTime;
+  let chainBroken = false;
+  return (input || []).map((waypoint, index) => {
+    if (actualMs?.[index]) {
+      const deliveryTime = new Date(actualMs[index]);
+      previousWaypointTime = deliveryTime;
+      chainBroken = false;
+      const elapsed = timeDifference(baseStartTime, deliveryTime);
+      return {
+        ...waypoint,
+        predictedTime: deliveryTime,
+        predictedMinutes: elapsed,
+        actualMinutes: elapsed,
+        confidence: 'actual',
+        variance: 0,
+      };
+    }
+
+    const segment = segments?.[index];
+    if (chainBroken || segment?.minutes == null) {
+      chainBroken = true;
+      return {
+        ...waypoint,
+        predictedTime: null,
+        predictedMinutes: null,
+        durationFromPrevious: null,
+        segmentSource: segment?.minutes == null ? 'none' : (segment?.source || 'none'),
+        confidence: 'none',
+        sampleSize: segment?.sampleSize || 0,
+      };
+    }
+
+    const durationFromPrevious = segment.minutes * paceFactor;
+    const unpaused = new Date(previousWaypointTime.getTime() + durationFromPrevious * 60 * 1000);
+    const predictedTime = pauseMs > 0 ? new Date(unpaused.getTime() + pauseMs) : unpaused;
+    previousWaypointTime = unpaused;
+
+    return {
+      ...waypoint,
+      predictedTime,
+      predictedMinutes: timeDifference(baseStartTime, predictedTime),
+      durationFromPrevious,
+      segmentSource: segment?.source || 'none',
+      confidence:
+        segment?.source === 'similar-days' && segment.sampleSize >= 5
+          ? 'high'
+          : segment.sampleSize >= ESTIMATE_MIN_SAMPLES
+            ? 'medium'
+            : 'low',
+      sampleSize: segment?.sampleSize || 0,
+    };
+  });
+}
+
 function breakOverlapMinutes(startMs, endMs, breakEvents) {
   let total = 0;
   for (const ev of breakEvents || []) {
@@ -443,7 +536,7 @@ export function describeSimilarWaypointInfo(info) {
     }
     if (missingSegments > 0) {
       lines.push(
-        `${missingSegments} stop${missingSegments === 1 ? ' has' : 's have'} no history at all yet, so a flat 6 minutes is standing in there.`
+        `${missingSegments} stop${missingSegments === 1 ? " doesn't have" : "s don't have"} enough information yet, so no estimate is shown for ${missingSegments === 1 ? 'it' : 'them'}.`
       );
     }
   } else if (info.method === 'recent-average') {
