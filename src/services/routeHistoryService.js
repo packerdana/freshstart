@@ -3,6 +3,7 @@ import { fetchRestJSON, getAccessTokenFromStorage, restUpsert, restWrite, safeGe
 
 import { calculatePenaltyOT, getWorkweekStart, getWorkweekEnd } from '../utils/uspsConstants';
 import { toLocalDateKey } from '../utils/dateKey';
+import { getDayType } from '../utils/holidays';
 
 /**
  * Convert snake_case database fields to camelCase for prediction service
@@ -146,7 +147,12 @@ export async function saveRouteHistory(routeId, historyData, waypoints = null) {
     street_time: Math.round(historyData.streetTime || 0),
     street_time_normalized: historyData.streetTimeNormalized ? Math.round(historyData.streetTimeNormalized) : null,
     office_time: Math.round(historyData.officeTime || 0),
-    day_type: historyData.dayType || 'normal',
+    // Day type is a pure function of the date (utils/holidays), so it
+    // is always stamped computed here. A caller-passed dayType must
+    // never be able to record a wrong label: a save path that passed
+    // none used to stamp 'normal', which is how 2026-12-26 (a
+    // day-after-holiday) got recorded as a normal day.
+    day_type: getDayType(historyData.date),
     overtime: Math.round(historyData.overtime || 0),
     auxiliary_assistance: historyData.auxiliaryAssistance || false,
     mail_not_delivered: historyData.mailNotDelivered || false,
@@ -423,6 +429,9 @@ export async function moveDayToRoute({ fromRouteId, toRouteId, date, overwrite =
   const destPayload = { ...src };
   delete destPayload.id;
   destPayload.route_id = toRouteId;
+  // Same date, so the computed type is the same; stamping it also
+  // repairs a wrong stored label the source row may carry.
+  destPayload.day_type = getDayType(date);
   destPayload.updated_at = new Date().toISOString();
 
   // Overwrite destination if needed
@@ -656,6 +665,7 @@ export async function ensureRouteHistoryDay(routeId, date) {
           {
             route_id: routeId,
             date,
+            day_type: getDayType(date),
           },
           { onConflict: 'route_id,date' }
         )
@@ -678,7 +688,7 @@ export async function ensureRouteHistoryDay(routeId, date) {
       token,
       path: '/rest/v1/route_history',
       onConflict: 'route_id,date',
-      body: [{ route_id: routeId, date }],
+      body: [{ route_id: routeId, date, day_type: getDayType(date) }],
       timeoutMs: 12000,
       label: 'REST ensureRouteHistoryDay',
     });

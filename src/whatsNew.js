@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.27',
+    date: 'December 26, 2026',
+    bullets: [
+      'Fixed day labels in your history. A day after a holiday is now recorded as a day after a holiday. Some of those days were quietly saved as normal days, and a wrong label can throw off the averages that learn from that day later on.',
+      'Every day is now stamped with the right label the moment it is saved, figured from the date itself, so new history starts out correct.',
+      'The app also re-checks your saved labels on its own and repairs any that are wrong, so your history stays honest without you having to do anything.',
+    ],
+  },
+  {
     id: '2026.12.26',
     date: 'December 26, 2026',
     bullets: [

@@ -1,6 +1,11 @@
 import { supabase } from '../lib/supabase';
 import { getDayType } from '../utils/holidays';
 import { toLocalDateKey } from '../utils/dateKey';
+import {
+  dayTypeBackfillStampKey,
+  parseDayTypeBackfillStamp,
+  shouldRunDayTypeBackfill,
+} from '../utils/dayTypeBackfill';
 
 function ymd(dateLike) {
   // route_history.date comes back as YYYY-MM-DD string
@@ -8,24 +13,49 @@ function ymd(dateLike) {
   return toLocalDateKey(dateLike);
 }
 
+function readStamp(key) {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    return parseDayTypeBackfillStamp(localStorage.getItem(key));
+  } catch {
+    return null;
+  }
+}
+
+function writeStamp(key) {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(key, String(Date.now()));
+    }
+  } catch {
+    // ignore localStorage failures; worst case the check runs again
+  }
+}
+
 /**
  * Backfill route_history.day_type using our deterministic getDayType(date).
+ *
+ * Self-healing, not one-time: the check re-runs on later loads, gated
+ * to at most once per DAY_TYPE_BACKFILL_INTERVAL_MS per route (see
+ * utils/dayTypeBackfill.js). The old v1 gate ran once per device and
+ * never again, so a bad label written afterwards (Dana's 2026-12-26
+ * row, stamped 'normal' on a day-after-holiday) stayed wrong. Saves
+ * now stamp the computed type at write time too; this scan is the
+ * safety net for rows written any other way.
  *
  * Safe:
  * - only updates rows where the computed type differs from stored day_type
  * - uses RLS-protected updates (only affects the signed-in user's routes)
+ * - the gate stamp is written only after a scan completes, so a
+ *   failed read retries on the next load instead of waiting out the
+ *   interval
  */
 export async function backfillDayTypesForRoute(routeId, daysBack = 365) {
   if (!routeId) return { updated: 0 };
 
-  // One-time per route per device (avoids doing work every load)
-  const key = `rw_daytype_backfill_v1:${routeId}`;
-  try {
-    if (typeof localStorage !== 'undefined' && localStorage.getItem(key) === 'done') {
-      return { updated: 0, skipped: true };
-    }
-  } catch {
-    // ignore localStorage failures
+  const key = dayTypeBackfillStampKey(routeId);
+  if (!shouldRunDayTypeBackfill(readStamp(key), Date.now())) {
+    return { updated: 0, skipped: true };
   }
 
   const cutoff = new Date();
@@ -40,28 +70,15 @@ export async function backfillDayTypesForRoute(routeId, daysBack = 365) {
     .order('date', { ascending: false });
 
   if (error) throw error;
-  if (!rows || rows.length === 0) {
-    try {
-      if (typeof localStorage !== 'undefined') localStorage.setItem(key, 'done');
-    } catch {}
-    return { updated: 0 };
-  }
 
   const updates = [];
-  for (const r of rows) {
+  for (const r of rows || []) {
     const dateStr = ymd(r.date);
     const computed = getDayType(dateStr);
     const stored = r.day_type || 'normal';
     if (computed !== stored) {
       updates.push({ date: dateStr, day_type: computed, from: stored });
     }
-  }
-
-  if (updates.length === 0) {
-    try {
-      if (typeof localStorage !== 'undefined') localStorage.setItem(key, 'done');
-    } catch {}
-    return { updated: 0 };
   }
 
   // Apply updates sequentially to stay friendly to Supabase + mobile networks.
@@ -77,9 +94,9 @@ export async function backfillDayTypesForRoute(routeId, daysBack = 365) {
     updated += 1;
   }
 
-  try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(key, 'done');
-  } catch {}
+  // Scan completed (even when there was nothing to fix): stamp it so
+  // the next run waits out the interval.
+  writeStamp(key);
 
   return { updated };
 }

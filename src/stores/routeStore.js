@@ -229,8 +229,8 @@ const useRouteStore = create(
         try {
           let history = await getRouteHistory(routeId, 90);
 
-          // One-time backfill: ensure day_type is correct in Supabase (day-after-holiday, saturday, monday, etc.)
-          // This runs only when needed and only updates rows that differ from our computed day type.
+          // Periodic self-healing backfill: ensure day_type is correct in Supabase (day-after-holiday, saturday, monday, etc.)
+          // Gated to about once per interval per route (see dayTypeBackfillService); only updates rows that differ from our computed day type.
           try {
             const backfill = await backfillDayTypesForRoute(routeId, 365);
             if (backfill?.updated > 0) {
