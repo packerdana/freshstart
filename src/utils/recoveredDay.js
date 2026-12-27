@@ -233,3 +233,21 @@ export function orphanSnoozeKey(routeId, date) {
 export function isOrphanSnoozed(snoozedOnKey, todayKey) {
   return !!snoozedOnKey && snoozedOnKey === todayKey;
 }
+
+/**
+ * The delete path's words (Dana's follow-up, Dec 27, 2026, after
+ * using the card live that morning): a carrier who does not know
+ * when the day ended cannot honestly close it, so the card offers
+ * a way to remove the day instead. The link names the carrier's
+ * situation, not the action; the action is named on the
+ * confirmation step, where the cost is stated plainly first.
+ * Deleting is always two steps: the link only opens the
+ * confirmation, and nothing is removed until the carrier
+ * confirms there. `dayLabel` is the card's own label for the
+ * day ("yesterday", or a long date like "Friday, December 25").
+ */
+export const ORPHAN_DELETE_LINK_TEXT = "I don't know when I finished";
+
+export function orphanDeleteConfirmText(dayLabel) {
+  return `Deleting ${dayLabel} removes the whole day for good. It will not appear in your History, it will not count in your pay, and there is no way to bring it back.`;
+}

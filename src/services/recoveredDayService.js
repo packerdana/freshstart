@@ -9,9 +9,9 @@ import {
   RECOVERED_EXCLUSION_REASON,
 } from '../utils/recoveredDay';
 import { getOperationCodeRowsForDate } from './streetTimeHistoryService';
-import { getWaypointsForRoute } from './waypointsService';
+import { getWaypointsForRoute, deleteAllWaypoints } from './waypointsService';
 import { pmOfficeService } from './pmOfficeService';
-import { saveRouteHistory, getTodayRouteHistory } from './routeHistoryService';
+import { saveRouteHistory, getTodayRouteHistory, deleteRouteHistory } from './routeHistoryService';
 import { setExcludeFromAverages } from './dataQualityService';
 
 /**
@@ -313,4 +313,98 @@ export async function closeOrphanedDay({ orphan, endMs, evidence }) {
   });
 
   return saved;
+}
+
+/**
+ * Delete an orphaned day outright (Dana's follow-up, Dec 27,
+ * 2026, asked for after he used the close card live that
+ * morning): the carrier who does not know when the day ended
+ * cannot honestly close it, so the day goes away instead. This
+ * exists ONLY for a never-completed orphaned day; completed
+ * days and History entries have no delete anywhere near here.
+ *
+ * What is removed, all for the orphan's route and date:
+ *  - the day's waypoint rows (waypoints), completions included;
+ *  - the day's route_history row, which carries the day's
+ *    volumes and its daily_log with them;
+ *  - the day's operation_codes rows, every timer row that day,
+ *    including the open 721 segments that made the day an
+ *    orphan.
+ * With those gone the day produces no history row, counts in no
+ * pay total, average, or learning pool, and can never be
+ * offered by detection again. Records that are not the day's
+ * own stay untouched: PM office sessions are the carrier's
+ * timer sessions keyed by start time, not route-and-date
+ * records, and the weather table is a derived cache the
+ * backfill rebuilds from History days.
+ *
+ * Order is deliberate: waypoints and the history row go first
+ * and the timer rows go LAST, because detection keys on the
+ * open 721. If any step fails, the day is still an orphan, the
+ * card returns, and the carrier can try again; nothing can
+ * strand the day out of the card's reach with pieces left
+ * behind in History. Two guards keep the delete honest: it
+ * refuses a day that is no longer orphaned (closed elsewhere
+ * since the card loaded), and it verifies afterward that the
+ * timer rows and the history row are actually gone, so a
+ * delete the database quietly declined surfaces as an error
+ * instead of a false success.
+ */
+export async function deleteOrphanedDay(orphan) {
+  if (!orphan?.routeId || !orphan?.date) throw new Error('Missing orphaned day');
+  const { routeId, date } = orphan;
+
+  // The day's timer rows, read first: the delete has to account
+  // for every one of them, and the day must still be orphaned
+  // (an open 721 among them) or there is nothing to delete.
+  const { data: timerRows, error: readError } = await supabase
+    .from('operation_codes')
+    .select('id, code, end_time')
+    .eq('route_id', routeId)
+    .eq('date', date);
+  if (readError) throw readError;
+  const rows = timerRows || [];
+  const stillOrphaned = rows.some((r) => r.code === '721' && !r.end_time);
+  if (!stillOrphaned) {
+    throw new Error('This day is no longer open, so there is nothing to delete.');
+  }
+
+  await deleteAllWaypoints(routeId, date);
+
+  const existing = await getTodayRouteHistory(routeId, date).catch(() => null);
+  if (existing?.id) {
+    await deleteRouteHistory(existing.id);
+  } else {
+    const { error } = await supabase
+      .from('route_history')
+      .delete()
+      .eq('route_id', routeId)
+      .eq('date', date);
+    if (error) throw error;
+  }
+
+  const { data: removed, error: deleteError } = await supabase
+    .from('operation_codes')
+    .delete()
+    .eq('route_id', routeId)
+    .eq('date', date)
+    .select('id');
+  if (deleteError) throw deleteError;
+  if ((removed || []).length !== rows.length) {
+    throw new Error('The day could not be fully removed. Try again, or close it with a finish time instead.');
+  }
+
+  // The history row went before the timer rows, so it should
+  // already be gone; if it is somehow still there, one retry by
+  // id, then say so plainly rather than claim a clean delete.
+  let historyAfter = await getTodayRouteHistory(routeId, date).catch(() => null);
+  if (historyAfter?.id) {
+    await deleteRouteHistory(historyAfter.id).catch(() => {});
+    historyAfter = await getTodayRouteHistory(routeId, date).catch(() => null);
+  }
+  if (historyAfter) {
+    throw new Error('The day\'s timer rows are gone, but its history record could not be removed. It may still show in your History.');
+  }
+
+  return true;
 }

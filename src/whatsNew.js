@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.43',
+    date: 'December 27, 2026',
+    bullets: [
+      'Forgot to hit End Tour and cannot remember when you finished? The Close yesterday card now offers a way out: tap "I don\'t know when I finished" and you can delete that day instead of guessing a finish time.',
+      'Deleting is a two-step: the card first tells you plainly that the day will not appear in your History, will not count in your pay, and cannot be brought back, and nothing is removed until you confirm.',
+      'Closing the day with a finish time works exactly as before. Delete is only for a day you cannot account for, and it only exists on that card, never on a finished day.',
+    ],
+  },
+  {
     id: '2026.12.42',
     date: 'December 27, 2026',
     bullets: [

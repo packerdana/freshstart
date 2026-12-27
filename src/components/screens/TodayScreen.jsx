@@ -2217,6 +2217,7 @@ export default function TodayScreen() {
           orphan={orphanDays[0]}
           routeLabel={routes?.[orphanDays[0].routeId]?.routeNumber || null}
           onClosed={handleOrphanClosed}
+          onDeleted={handleOrphanClosed}
           onSnooze={handleOrphanSnooze}
         />
       ) : null}

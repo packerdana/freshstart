@@ -4,11 +4,12 @@ import Card from './Card';
 import Button from './Button';
 import { formatTimeAMPM, parseLocalDate } from '../../utils/time';
 import { getLocalYesterdayKey } from '../../utils/dateKey';
-import { evidenceSentence } from '../../utils/recoveredDay';
+import { evidenceSentence, ORPHAN_DELETE_LINK_TEXT, orphanDeleteConfirmText } from '../../utils/recoveredDay';
 import {
   getOrphanEvidence,
   previewOrphanClose,
   closeOrphanedDay,
+  deleteOrphanedDay,
 } from '../../services/recoveredDayService';
 
 /**
@@ -29,11 +30,21 @@ import {
  *
  * The same sanity warnings End Tour shows apply to the saved
  * totals: an unusual recovered day asks before it saves.
+ *
+ * The delete path (Dana's follow-up, Dec 27, 2026, after he used
+ * this card live that morning): a carrier who does not know when
+ * the day ended cannot honestly close it, so a quiet link,
+ * "I don't know when I finished," opens a confirmation that
+ * names what deleting means (no History, no pay, no way back)
+ * before anything is removed. Two steps, always: the link alone
+ * deletes nothing. It exists only here, on a never-completed
+ * day; there is no delete for completed days or History entries.
  */
-export default function CloseYesterdayCard({ orphan, routeLabel, onClosed, onSnooze }) {
+export default function CloseYesterdayCard({ orphan, routeLabel, onClosed, onDeleted, onSnooze }) {
   const [evidence, setEvidence] = useState(null);
   const [evidenceLoaded, setEvidenceLoaded] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [timeValue, setTimeValue] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -83,6 +94,7 @@ export default function CloseYesterdayCard({ orphan, routeLabel, onClosed, onSno
     return d.getTime();
   })();
   const chosenLabel = chosenMs != null ? formatTimeAMPM(new Date(chosenMs)) : '';
+  const deleteDayLabel = isYesterday ? 'yesterday' : longDate;
 
   const handleConfirm = async () => {
     if (chosenMs == null) {
@@ -129,6 +141,23 @@ export default function CloseYesterdayCard({ orphan, routeLabel, onClosed, onSno
     }
   };
 
+  const handleDelete = async () => {
+    try {
+      setBusy(true);
+      setError(null);
+      await deleteOrphanedDay(orphan);
+      if (onDeleted) {
+        onDeleted(orphan);
+      } else {
+        onClosed?.(orphan);
+      }
+    } catch (e) {
+      console.error('[CloseYesterdayCard] Delete failed:', e);
+      setError(`That did not delete: ${e?.message || 'unknown error'}. The day is still open; try again.`);
+      setBusy(false);
+    }
+  };
+
   return (
     <Card className="border-2 border-amber-500 bg-amber-50 shadow-md">
       <h3 className="text-lg font-bold text-gray-900">
@@ -166,33 +195,63 @@ export default function CloseYesterdayCard({ orphan, routeLabel, onClosed, onSno
         <p className="text-sm text-red-700 font-medium mt-3">{error}</p>
       ) : null}
 
-      <div className="flex flex-col gap-2 mt-4">
-        <Button onClick={handleConfirm} disabled={busy || !evidenceLoaded || chosenMs == null} className="w-full">
-          {busy ? 'Closing...' : `Close ${isYesterday ? 'yesterday' : shortDate} at ${chosenLabel}`}
-        </Button>
-        <div className="flex gap-2">
-          <Button
-            variant="secondary"
-            onClick={() => setShowPicker((v) => !v)}
-            disabled={busy}
-            className="flex-1"
-          >
-            Pick a different time
-          </Button>
-          <Button
-            variant="secondary"
-            onClick={() => onSnooze?.(orphan)}
-            disabled={busy}
-            className="flex-1"
-          >
-            Not now
-          </Button>
+      {confirmingDelete ? (
+        <div className="mt-4 rounded-lg border border-red-300 bg-white p-3">
+          <p className="text-sm font-bold text-gray-900">Delete {deleteDayLabel}?</p>
+          <p className="text-sm text-gray-800 mt-1">{orphanDeleteConfirmText(deleteDayLabel)}</p>
+          <div className="flex gap-2 mt-3">
+            <Button variant="danger" onClick={handleDelete} disabled={busy} className="flex-1">
+              {busy ? 'Deleting...' : 'Delete this day'}
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => { setConfirmingDelete(false); setError(null); }}
+              disabled={busy}
+              className="flex-1"
+            >
+              Go back
+            </Button>
+          </div>
         </div>
-      </div>
-      <p className="text-xs text-gray-600 mt-3">
-        Closing it runs the day through the same save as End Tour. The day is marked recovered:
-        it counts in your pay, and it stays out of your averages.
-      </p>
+      ) : (
+        <>
+          <div className="flex flex-col gap-2 mt-4">
+            <Button onClick={handleConfirm} disabled={busy || !evidenceLoaded || chosenMs == null} className="w-full">
+              {busy ? 'Closing...' : `Close ${isYesterday ? 'yesterday' : shortDate} at ${chosenLabel}`}
+            </Button>
+            <div className="flex gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => setShowPicker((v) => !v)}
+                disabled={busy}
+                className="flex-1"
+              >
+                Pick a different time
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => onSnooze?.(orphan)}
+                disabled={busy}
+                className="flex-1"
+              >
+                Not now
+              </Button>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => { setError(null); setConfirmingDelete(true); }}
+            disabled={busy}
+            className="mt-3 w-full text-center text-sm font-medium text-gray-600 underline disabled:opacity-50"
+          >
+            {ORPHAN_DELETE_LINK_TEXT}
+          </button>
+          <p className="text-xs text-gray-600 mt-3">
+            Closing it runs the day through the same save as End Tour. The day is marked recovered:
+            it counts in your pay, and it stays out of your averages.
+          </p>
+        </>
+      )}
     </Card>
   );
 }
