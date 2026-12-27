@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.31',
+    date: 'December 26, 2026',
+    bullets: [
+      'The Cased boxholder option now shows up on every route. Before, it only appeared when the route had a total stops count entered. A carrier on a route without one could case a boxholder, get no credit for the work, and never be told why.',
+      'No total stops on file? Tapping Cased boxholder now explains the stand-in: do a footage count of the boxholder and enter the feet, and you get a rough casing credit from that footage, figured as an estimate.',
+      'Entering your total stops in setup still gives the more accurate count, figured by the piece. On routes with stops on file, cased boxholder credit works exactly as it did before.',
+    ],
+  },
+  {
     id: '2026.12.30',
     date: 'December 26, 2026',
     bullets: [

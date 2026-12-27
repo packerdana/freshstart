@@ -34,6 +34,7 @@ import { deriveOfficeTimeMinutes } from '../../utils/deriveOfficeTime';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate, helpingRoutesOf } from '../../utils/offRoute';
 import { grossDayMinutes } from '../../utils/dayMarks';
+import { casedBoxholderUsesFootage } from '../../utils/casedBoxholder';
 import { DEFAULT_ROUTE_CONFIG } from '../../utils/constants';
 import { getLocalDateString, formatTimeAMPM, parseLocalDate } from '../../utils/time';
 import { supabase } from '../../lib/supabase';
@@ -545,6 +546,11 @@ export default function TodayScreen() {
         hasBoxholder: todayInputs.hasBoxholder || false,
         casedBoxholder: todayInputs.casedBoxholder || false,
         casedBoxholderType: todayInputs.casedBoxholderType || '',
+        // Footage stand-in for the cased boxholder piece count on
+        // routes with no total stops on file (Dana, Dec 26, 2026).
+        // It rides daily_log, the day's existing JSON store, so the
+        // volumes autosave carries it and hydration restores it.
+        casedBoxholderFeet: todayInputs.dailyLog?.casedBoxholderFeet || 0,
         // Day flags: today's checks plus this route's definitions, so
         // the per-route model can fit and apply learned flag costs.
         dayFlags: todayInputs.dayFlags || [],
@@ -789,6 +795,30 @@ export default function TodayScreen() {
       console.warn('[TodayScreen] Volume flush failed:', e?.message || e);
       setVolumesSaveError(e?.message || String(e));
     }
+  };
+
+  // Cased boxholder footage (Dana, Dec 26, 2026): on a route with
+  // no total stops on file, the carrier enters the boxholder's
+  // footage and the credit is estimated from it. The value lives in
+  // daily_log, so the volumes autosave below carries it to the
+  // day's history row and the morning hydration brings it back,
+  // same as the morning prediction snapshot and the split-day mark.
+  const handleCasedBoxholderFeetChange = (raw) => {
+    const feet = Math.max(0, Number(raw) || 0);
+    const nextLog = { ...(todayInputs.dailyLog || {}), casedBoxholderFeet: feet };
+    updateTodayInputs({ dailyLog: nextLog });
+    scheduleVolumesAutosave({ ...todayInputs, dailyLog: nextLog });
+  };
+
+  // Unchecking Cased boxholder clears the day's footage with it, the
+  // same way it clears the boxholder size: the day no longer carries
+  // a count for a boxholder that was not cased.
+  const clearCasedBoxholderFeet = (inputs) => {
+    const log = inputs.dailyLog;
+    if (!log || log.casedBoxholderFeet == null) return null;
+    const nextLog = { ...log };
+    delete nextLog.casedBoxholderFeet;
+    return nextLog;
   };
 
   // Day flag check-off: same motion as the boxholder — update today's
@@ -2532,60 +2562,92 @@ export default function TodayScreen() {
             Average street time uses last X Boxholder days (with fallback to overall average if needed).
           </p>
 
-          {Number(getCurrentRouteConfig()?.stops || 0) > 0 ? (
-            <div className="pl-6">
-              <label className="flex items-center gap-3 cursor-pointer py-1">
-                <input
-                  type="checkbox"
-                  checked={todayInputs.casedBoxholder || false}
+          {/* Cased boxholder row: always shown (Dana, Dec 26, 2026;
+              team review Top 5 item 4). Setup promises a cased
+              boxholder gets office credit either way, but this row
+              used to render only when the route had total stops on
+              file, so a carrier on a route without them cased the
+              boxholder, got no credit, and was never told why. With
+              stops on file, the credit figures by the piece as
+              always. Without them, checking the box explains the
+              footage stand-in Dana specified and takes the feet
+              right here. */}
+          <div className="pl-6">
+            <label className="flex items-center gap-3 cursor-pointer py-1">
+              <input
+                type="checkbox"
+                checked={todayInputs.casedBoxholder || false}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  const patch = {
+                    casedBoxholder: checked,
+                    // If you cased it, you definitely had one.
+                    hasBoxholder: checked ? true : (todayInputs.hasBoxholder || false),
+                    casedBoxholderType: checked ? (todayInputs.casedBoxholderType || 'flats') : '',
+                  };
+                  if (!checked) {
+                    const clearedLog = clearCasedBoxholderFeet(todayInputs);
+                    if (clearedLog) patch.dailyLog = clearedLog;
+                  }
+                  const nextInputs = { ...todayInputs, ...patch };
+                  updateTodayInputs(patch);
+                  scheduleVolumesAutosave(nextInputs);
+                }}
+                className="w-5 h-5 shrink-0 text-blue-600"
+              />
+              <span className="text-sm text-gray-700">Cased boxholder?</span>
+            </label>
+
+            {todayInputs.hasBoxholder && !casedBoxholderUsesFootage(getCurrentRouteConfig()?.stops) && (
+              <p className="text-xs text-blue-600 mt-1 leading-relaxed">
+                💡 Route stop boxholder: {todayInputs.casedBoxholder 
+                  ? `You will get full coverage casing credit. No need to count in with the flats or letters volume.`
+                  : `App will average your last 10 door to door days.`}
+              </p>
+            )}
+
+            {todayInputs.casedBoxholder ? (
+              <div className="mt-2">
+                <label className="block text-xs font-semibold text-gray-600 mb-1">Boxholder size</label>
+                <select
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                  value={(todayInputs.casedBoxholderType || 'flats')}
                   onChange={(e) => {
-                    const checked = e.target.checked;
-                    const patch = {
-                      casedBoxholder: checked,
-                      // If you cased it, you definitely had one.
-                      hasBoxholder: checked ? true : (todayInputs.hasBoxholder || false),
-                      casedBoxholderType: checked ? (todayInputs.casedBoxholderType || 'flats') : '',
-                    };
+                    const patch = { casedBoxholderType: e.target.value };
                     const nextInputs = { ...todayInputs, ...patch };
                     updateTodayInputs(patch);
                     scheduleVolumesAutosave(nextInputs);
                   }}
-                  className="w-5 h-5 shrink-0 text-blue-600"
-                />
-                <span className="text-sm text-gray-700">Cased boxholder?</span>
-              </label>
-
-              {todayInputs.hasBoxholder && (
-                <p className="text-xs text-blue-600 mt-1 leading-relaxed">
-                  💡 Route stop boxholder: {todayInputs.casedBoxholder 
-                    ? `You will get full coverage casing credit. No need to count in with the flats or letters volume.`
-                    : `App will average your last 10 door to door days.`}
-                </p>
-              )}
-
-              {todayInputs.casedBoxholder ? (
-                <div className="mt-2">
-                  <label className="block text-xs font-semibold text-gray-600 mb-1">Boxholder size</label>
-                  <select
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
-                    value={(todayInputs.casedBoxholderType || 'flats')}
-                    onChange={(e) => {
-                      const patch = { casedBoxholderType: e.target.value };
-                      const nextInputs = { ...todayInputs, ...patch };
-                      updateTodayInputs(patch);
-                      scheduleVolumesAutosave(nextInputs);
-                    }}
-                  >
-                    <option value="letters">Letter size</option>
-                    <option value="flats">Flat size</option>
-                  </select>
+                >
+                  <option value="letters">Letter size</option>
+                  <option value="flats">Flat size</option>
+                </select>
+                {casedBoxholderUsesFootage(getCurrentRouteConfig()?.stops) ? (
+                  <div className="mt-2">
+                    <p className="text-xs text-blue-700 leading-relaxed">
+                      No total stops on file for this route, so RouteWise cannot count this boxholder by the piece. Do a footage count of the boxholder and enter the feet below. You will get a rough casing credit from that footage today, figured as an estimate. Entering your total stops in setup gives a more accurate count, because the credit then figures by the piece.
+                    </p>
+                    <div className="mt-2">
+                      <Input
+                        label="Boxholder footage (feet)"
+                        type="number"
+                        value={todayInputs.dailyLog?.casedBoxholderFeet || ''}
+                        onChange={(e) => handleCasedBoxholderFeetChange(e.target.value)}
+                        placeholder="0"
+                      />
+                    </div>
+                    <p className="text-[11px] text-gray-500 mt-1">
+                      Estimate only: the feet are turned into pieces at the same per-foot counts the app uses for flats and letters.
+                    </p>
+                  </div>
+                ) : (
                   <p className="text-[11px] text-gray-500 mt-1">
                     Credits 1 piece per stop into Letters or Flats casing totals.
                   </p>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+                )}
+              </div>
+            ) : null}
+          </div>
 
           {/* Day flags (Dana, Dec 22, 2026): the carrier's own named
               day markers, in the same checkbox family as the boxholder
