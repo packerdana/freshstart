@@ -1,0 +1,100 @@
+/**
+ * morningCapture: the immutable morning prediction record
+ * (prediction study recommendation 7, Dec 27, 2026; Dana
+ * authorized it the same night).
+ *
+ * The problem the study found is a measurement problem. The
+ * prediction a day ended up judged against was whatever estimate
+ * happened to be live when the day was saved, not the number the
+ * carrier was given in the morning: the stored predicted_clock_out
+ * is a later saved prediction (on the December days where a
+ * genuine morning snapshot survives in daily_log, the stored value
+ * matches neither the snapshot point nor its headline), and only
+ * 11 days in a year of history held a true morning pair, so the
+ * headline's calibration could not be scored honestly at all.
+ *
+ * The Dec 17, 2026 snapshot (dailyLog.morningPrediction) already
+ * froze a morning number, but it kept updating while the morning's
+ * inputs were still changing, and it never recorded the inputs
+ * that produced the number. This module makes the capture
+ * write-once and complete:
+ *
+ *  - buildMorningCapture freezes the point estimate, the safe
+ *    headline, the projected depart, and the component minutes,
+ *    in the same field shape the Dec 17 snapshot used, plus an
+ *    `inputs` record of the mail volumes and start time that
+ *    produced them, so the record explains itself and every
+ *    existing reader (End of Day cards, insights, the
+ *    recovered-day close) keeps working unchanged.
+ *  - applyMorningCapture installs a capture only when the day's
+ *    log holds none for that date. First capture wins: no later
+ *    recompute, save, or screen revisit can overwrite the morning
+ *    number or its inputs. A capture left over from a different
+ *    date is stale and is replaced.
+ *
+ * The prediction itself is untouched: same computation, same
+ * numbers on screen, all day. This module only decides what gets
+ * RECORDED as the morning number, and it records the first one.
+ */
+
+const hhmm = (d) => (d instanceof Date && Number.isFinite(d.getTime()))
+  ? d.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' })
+  : null;
+
+/**
+ * Build the morning capture from a computed prediction and the
+ * mail inputs that produced it. Returns null when the prediction
+ * carries no usable clock-out (nothing worth recording).
+ *
+ * `mail` is the TodayScreen todayMail object; only the recorded
+ * subset is kept, so the capture stays a plain JSON record.
+ */
+export function buildMorningCapture({ prediction, mail, startTime, date, capturedAt } = {}) {
+  if (!prediction || !(prediction.clockOutTime instanceof Date) || !Number.isFinite(prediction.clockOutTime.getTime())) {
+    return null;
+  }
+  const m = mail || {};
+  return {
+    clockOut: hhmm(prediction.clockOutTime),
+    pointClockOut: hhmm(prediction.pointClockOutTime),
+    depart: hhmm(prediction.projectedDepartTime),
+    officeMinutes: Math.round(prediction.officeTime || 0) || null,
+    streetMinutes: Math.round(prediction.streetTime || 0) || null,
+    estimatedLoadMinutes: prediction.estimatedLoadMinutes || null,
+    pmOfficeMinutes: prediction.pmOfficeTime || null,
+    inputs: {
+      dps: m.dps || 0,
+      flats: m.flats || 0,
+      letters: m.letters || 0,
+      parcels: m.parcels || 0,
+      sprs: m.sprs || 0,
+      curtailedLetters: m.curtailedLetters || 0,
+      curtailedFlats: m.curtailedFlats || 0,
+      safetyTalk: m.safetyTalk || 0,
+      hasBoxholder: !!m.hasBoxholder,
+      casedBoxholder: !!m.casedBoxholder,
+      casedBoxholderType: m.casedBoxholderType || '',
+      casedBoxholderFeet: m.casedBoxholderFeet || 0,
+      routeStops: m.routeStops || 0,
+      startTime: startTime || null,
+      dayFlags: Array.isArray(m.dayFlags) ? [...m.dayFlags] : [],
+    },
+    date: date || null,
+    capturedAt: capturedAt || new Date().toISOString(),
+  };
+}
+
+/**
+ * Install a capture into a day's daily_log, write-once per date.
+ * Returns the SAME dailyLog reference when a capture for the
+ * capture's date already exists (first capture wins, nothing to
+ * write), a new dailyLog object when the capture is installed,
+ * and the input unchanged when the capture is unusable.
+ */
+export function applyMorningCapture(dailyLog, capture) {
+  if (!capture || !capture.date || !capture.clockOut) return dailyLog;
+  const log = dailyLog && typeof dailyLog === 'object' ? dailyLog : {};
+  const existing = log.morningPrediction;
+  if (existing && existing.date === capture.date) return dailyLog;
+  return { ...log, morningPrediction: capture };
+}

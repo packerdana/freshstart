@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { listInbox, subscribeToAllMessages } from '../services/messagingService';
 import useMessageAlertStore from '../stores/messageAlertStore';
+import { MESSAGE_ALERT_PREF_EVENT, messageAlertsEnabled } from '../utils/messageAlertPrefs.js';
 import {
   mergeArrivals,
   summarizeArrivals,
@@ -44,6 +45,17 @@ export default function useMessageAlerts(user) {
   const refresh = useCallback(async () => {
     const current = userRef.current;
     if (!current?.id) return;
+    // Settings > Notifications switch (item 18): off means no banner
+    // and no badge. The unread counts themselves are untouched; the
+    // inbox still shows them when the carrier opens Texts.
+    if (!messageAlertsEnabled()) {
+      const store = useMessageAlertStore.getState();
+      store.setUnreadTotal(0);
+      store.setPendingArrivals([]);
+      store.dismissBanner();
+      snapshotRef.current = {};
+      return;
+    }
     const inbox = await listInbox(current);
     const store = useMessageAlertStore.getState();
     if (!inbox.available) {
@@ -93,6 +105,15 @@ export default function useMessageAlerts(user) {
       if (debounceRef.current) clearTimeout(debounceRef.current);
       unsubscribe();
     };
+  }, [userId, refresh]);
+
+  // The Notifications switch flipped: recompute right away, so off
+  // clears a showing banner and on restores the badge without a
+  // reload or a new message having to land first.
+  useEffect(() => {
+    const onPref = () => { if (userId) refresh(); };
+    window.addEventListener(MESSAGE_ALERT_PREF_EVENT, onPref);
+    return () => window.removeEventListener(MESSAGE_ALERT_PREF_EVENT, onPref);
   }, [userId, refresh]);
 
   // The Messages screen marked something read (or sent): recompute.

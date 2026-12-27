@@ -31,6 +31,17 @@
  * not, it is still a worked day. Marks and notes are the carrier's
  * private record, on their account only, never sent anywhere.
  *
+ * Gross minutes have ONE definition everywhere (Dana, Dec 26, 2026):
+ * the whole worked day. grossDayMinutes below is the only place it
+ * is computed: every worked operation-code minute in the day,
+ * helping time (732/736) included, break rows (BRK_*) out. Before
+ * this, History summed the codes that way, but the paid-hours cards
+ * and the End of Day day-details card counted only 722 + 721 + 744,
+ * so a day at 350 own minutes plus 60 helping read gross 410 in
+ * History (lunch out) and gross 350 on the cards (no lunch out).
+ * Lunch came out of the whole day or not at all; the floor test now
+ * sees the whole day on every screen.
+ *
  * There is deliberately NO leave-balance tracking here. Dana
  * considered and rejected it the same day: balances accrue every pay
  * period, so a running total kept by the app would drift wrong.
@@ -78,6 +89,22 @@ export function lunchDeduction({ grossMinutes, lunchMinutes, noLunch } = {}) {
 export function netDayMinutes({ grossMinutes, lunchMinutes, noLunch } = {}) {
   const gross = num(grossMinutes);
   return gross - lunchDeduction({ grossMinutes: gross, lunchMinutes, noLunch });
+}
+
+/**
+ * The day's gross minutes, the one definition every screen uses
+ * (Dana, Dec 26, 2026): all worked operation-code minutes for the
+ * day, helping codes (732, 736) included because lunch came out of
+ * the whole worked day, break rows (BRK_*) excluded because a break
+ * is not worked time. Takes the day's code-to-minutes map, the shape
+ * History builds from operation_codes rows; a caller holding the
+ * day as separate fields passes those fields under their codes.
+ */
+export function grossDayMinutes(codes) {
+  if (!codes) return 0;
+  return Object.entries(codes)
+    .filter(([code]) => !String(code).startsWith('BRK_'))
+    .reduce((sum, [, minutes]) => sum + num(minutes), 0);
 }
 
 /** A worked day under a straight eight, net of lunch. */

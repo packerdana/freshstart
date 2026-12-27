@@ -1,10 +1,11 @@
-import { getDayType, isDecemberDate } from '../utils/holidays.js';
+import { getDayType } from '../utils/holidays.js';
 import { timeDifference } from '../utils/time.js';
+import { isBeforeRouteChange } from '../utils/routeChange.js';
 import {
   cleanHistoryForModel,
   fitRouteModel,
   POOLED_WEIGHTS,
-  MIN_DECEMBER_DAYS,
+  selectDecemberPool,
 } from './perRouteModelService.js';
 
 /**
@@ -38,7 +39,10 @@ import {
  *
  * December: same rule as the street model — December days only once
  * this route has MIN_DECEMBER_DAYS of its own December days, then
- * December only; before that, previous months. The one honest
+ * December only; before that, previous months. The selection itself
+ * is selectDecemberPool in perRouteModelService, the ONE place the
+ * rule lives, shared with the street model and the segment flagging.
+ * The one honest
  * exception: if the pool has too few days WITH waypoint times to build
  * segments from, the pool widens and the UI says so plainly instead
  * of pretending.
@@ -49,7 +53,12 @@ import {
  * still to come. A segment a break or lunch fell inside is dropped
  * from the pace evidence entirely, both sides: breaks are not slow
  * pace, and the historical segment may itself contain that day's
- * lunch, so neither side of it is clean evidence.
+ * lunch, so neither side of it is clean evidence. A segment holding
+ * one of the carrier's USUAL pauses (the anchored marks in
+ * utils/usualPauses, Dec 27, 2026) is dropped the same way: the
+ * anchor supplies the overlap knowledge without a timer tap, and it
+ * never adds a minute anywhere, because the pause is already inside
+ * the learned segment times.
  */
 
 export const MAX_SIMILAR_DAYS = 8; // closest days segments are built from
@@ -155,10 +164,15 @@ export function volumeDistance(todayMail, todayDayType, day, weights) {
  * an empty route). Flats/letters are joined back from the raw history,
  * which the model cleaning strips.
  */
-export function cleanDaysForMatching(history, targetDateStr) {
+export function cleanDaysForMatching(history, targetDateStr, streetResetDate = null) {
   const rawByDate = new Map((history || []).map((d) => [d?.date, d]));
   return cleanHistoryForModel(history, { includeAssistance: false })
     .filter((d) => d.date !== targetDateStr && (d.dps > 0 || d.pieces > 0))
+    // Route change (checklist item 52): days on the old territory
+    // never teach segments on the changed route. The filter sits
+    // here, before any pool selection or widening, so a widened
+    // search widens only within the post-change days.
+    .filter((d) => !isBeforeRouteChange(d.date, streetResetDate))
     .map((d) => ({
       ...d,
       flats: num(rawByDate.get(d.date)?.flats),
@@ -183,16 +197,17 @@ export function rankSimilarDays({
   targetDateStr,
   weights = null,
   forceWiden = false,
+  streetResetDate = null,
 }) {
-  const clean = cleanDaysForMatching(history, targetDateStr);
+  const clean = cleanDaysForMatching(history, targetDateStr, streetResetDate);
   if (!clean.length) return null;
 
-  const targetIsDecember = isDecemberDate(targetDateStr);
-  const decemberDays = clean.filter((d) => d.isDecember);
-  const previousMonthsDays = clean.filter((d) => !d.isDecember);
-  const usingDecember =
-    targetIsDecember && decemberDays.length >= MIN_DECEMBER_DAYS;
-  const pool = usingDecember ? decemberDays : previousMonthsDays;
+  // The pool is the shared selection (selectDecemberPool, the one
+  // place the December rule lives): December days once this route
+  // has MIN_DECEMBER_DAYS of its own, previous months otherwise.
+  const selection = selectDecemberPool(clean, targetDateStr);
+  const pool = selection.daysUsed;
+  const usingDecember = selection.usingDecember;
 
   // A pool with nothing in it (e.g. December target, December minimum
   // not met, and no previous-months days either) widens rather than
@@ -200,8 +215,11 @@ export function rankSimilarDays({
   const widened = forceWiden || pool.length === 0;
   const candidates = widened ? clean : pool;
 
+  // Same fit the street model would run for this pool, target date
+  // included, so the fallback weights carry the same recency weighting
+  // as the morning fit instead of quietly being a different fit.
   const fitWeights =
-    weights || fitRouteModel(pool.length ? pool : clean)?.weights || null;
+    weights || fitRouteModel(pool.length ? pool : clean, [], targetDateStr)?.weights || null;
   const matchingWeights = sanitizeMatchingWeights(fitWeights);
   const todayDayType = getDayType(targetDateStr);
 
@@ -218,11 +236,11 @@ export function rankSimilarDays({
     ranked,
     matchingWeights,
     poolInfo: {
-      poolName: usingDecember ? 'December' : 'previous-months',
+      poolName: selection.poolInfo.poolName,
       usingDecember,
-      decemberDays: decemberDays.length,
-      minDecemberDays: MIN_DECEMBER_DAYS,
-      decemberFallback: targetIsDecember && !usingDecember,
+      decemberDays: selection.decemberDays.length,
+      minDecemberDays: selection.poolInfo.minDecemberDays,
+      decemberFallback: selection.poolInfo.decemberFallback,
       widened,
       candidateDays: candidates.length,
     },
@@ -421,14 +439,22 @@ function breakOverlapMinutes(startMs, endMs, breakEvents) {
  *        only when there are no timestamped break events (older data):
  *        subtracted from actual time so breaks still never read as
  *        slow pace.
+ * @param {Array} anchorSegmentEnds  Optional: endIndex values of
+ *        completed segments that hold a USUAL break or lunch (the
+ *        carrier's anchored marks, utils/usualPauses). Those
+ *        segments are dropped from the evidence exactly like a
+ *        recorded pause, whether or not any pause was recorded
+ *        today. Positions only: an anchor never adds minutes and
+ *        never feeds the prediction chain's pause shift.
  * @returns { applied, factor, rawRatio, percent, segmentsUsed,
- *            segmentsDroppedForBreaks, predictedMinutes,
- *            actualMinutes } — factor is 1 when not applied.
+ *            segmentsDroppedForBreaks, segmentsDroppedForAnchors,
+ *            predictedMinutes, actualMinutes } — factor is 1 when
+ *            not applied.
  */
-export function computeLivePace(completedSegments, breakEvents = [], pauseMinutesFallback = 0) {
+export function computeLivePace(completedSegments, breakEvents = [], pauseMinutesFallback = 0, anchorSegmentEnds = []) {
   const none = {
     applied: false, factor: 1, rawRatio: null, percent: 0,
-    segmentsUsed: 0, segmentsDroppedForBreaks: 0,
+    segmentsUsed: 0, segmentsDroppedForBreaks: 0, segmentsDroppedForAnchors: 0,
     predictedMinutes: 0, actualMinutes: 0,
   };
   const segments = (completedSegments || []).filter(
@@ -442,8 +468,14 @@ export function computeLivePace(completedSegments, breakEvents = [], pauseMinute
     (ev) => Number.isFinite(Number(ev?.startTime)) && Number.isFinite(Number(ev?.endTime))
   );
 
+  const anchorEnds = new Set(anchorSegmentEnds || []);
   let dropped = 0;
+  let droppedForAnchors = 0;
   const usable = segments.filter((s) => {
+    if (anchorEnds.size && s.endIndex != null && anchorEnds.has(s.endIndex)) {
+      droppedForAnchors += 1;
+      return false;
+    }
     if (hasEvents && breakOverlapMinutes(s.startMs, s.endMs, breakEvents) > 2) {
       dropped += 1;
       return false;
@@ -465,6 +497,7 @@ export function computeLivePace(completedSegments, breakEvents = [], pauseMinute
       ...none,
       segmentsUsed: usable.length,
       segmentsDroppedForBreaks: dropped,
+      segmentsDroppedForAnchors: droppedForAnchors,
       predictedMinutes: Math.round(predicted),
       actualMinutes: Math.round(actual),
     };
@@ -487,6 +520,7 @@ export function computeLivePace(completedSegments, breakEvents = [], pauseMinute
     percent: Math.round((factor - 1) * 100),
     segmentsUsed: usable.length,
     segmentsDroppedForBreaks: dropped,
+    segmentsDroppedForAnchors: droppedForAnchors,
     predictedMinutes: Math.round(predicted),
     actualMinutes: Math.round(actual),
   };

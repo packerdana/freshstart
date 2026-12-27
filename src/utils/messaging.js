@@ -7,8 +7,13 @@
 //   visible to, or shareable with, management, ever.
 // - Messaging never exposes a carrier's times, history, or numbers.
 //   A profile is a display name and a station ZIP, nothing else.
-// - The directory is OPT-IN. Default is not visible. A carrier shows
-//   up only at their own station, only after they turn it on.
+// - The directory covers the carrier's whole OFFICE (tier 1, Dec 27,
+//   2026): an office can span several ZIPs, and the curated
+//   station_groups table says which ZIPs form one office. Inside the
+//   office a carrier is listed by default; an explicit opt-out still
+//   stands. The Hide switch is the absolute way out: a hidden carrier
+//   is in no directory, and their direct threads freeze. The database
+//   half is migration 20261227010000_add_station_groups_and_hide.sql.
 //
 // Group texting (Dana ordered it Dec 23, 2026, the same day) adds
 // kind 'group': several carriers in one thread, membership in
@@ -51,8 +56,12 @@ export function normalizeDisplayName(v) {
 /**
  * Normalize one carrier profile, wherever it came from (the
  * carrier_profiles table, the setup profile's name/officeZip, a form).
- * Returns null without a user id. directoryVisible defaults to FALSE:
- * nobody is listed until they opt in themselves.
+ * Returns null without a user id. directoryVisible defaults to FALSE
+ * here on purpose: a missing field on a fetched row must never read
+ * as listed. The listed-by-default rule for new carriers lives at
+ * creation (the database default and the setup blank), not in this
+ * normalizer. hidden defaults to FALSE: a row from before the Hide
+ * switch existed is simply not hidden.
  */
 export function normalizeCarrierProfile(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -63,6 +72,7 @@ export function normalizeCarrierProfile(raw) {
     displayName: normalizeDisplayName(raw.displayName ?? raw.display_name ?? raw.name ?? ''),
     stationZip: normalizeStationZip(raw.stationZip ?? raw.station_zip ?? raw.officeZip ?? ''),
     directoryVisible: !!(raw.directoryVisible ?? raw.directory_visible ?? false),
+    hidden: !!(raw.hidden ?? raw.is_hidden ?? false),
     updatedAt: raw.updatedAt ?? raw.updated_at ?? null,
   };
 }
@@ -80,34 +90,47 @@ export function normalizeCarrierProfiles(list) {
 }
 
 // A profile can be listed (and can browse the directory) only when it
-// has a name, a station ZIP, and the carrier's own opt-in.
+// has a name, a station ZIP, and is listed, and the carrier has not
+// hidden: Hide beats every other answer, always.
 export function isDirectoryEligible(profile) {
-  return !!(profile && profile.directoryVisible && profile.displayName && profile.stationZip);
+  return !!(profile && profile.directoryVisible && !profile.hidden && profile.displayName && profile.stationZip);
 }
 
 /* ---------- Directory ---------- */
 
 /**
- * The station directory as one carrier sees it: other carriers at the
- * SAME station ZIP who opted in, minus anyone blocked in either
- * direction (you do not see carriers you blocked, and a carrier who
- * blocked you does not see you — and you do not see them, so a block
- * can never be probed from the directory). Sorted by display name.
+ * The office directory as one carrier sees it: other listed carriers
+ * at any ZIP in the carrier's office, minus hidden carriers (Hide is
+ * absolute: they are in no roster, ever), minus anyone blocked in
+ * either direction (you do not see carriers you blocked, and a
+ * carrier who blocked you does not see you — and you do not see them,
+ * so a block can never be probed from the directory). Sorted by
+ * display name.
  *
+ * myStationZips: the office ZIP set (from station_groups). When it
+ * is absent, myStationZip alone forms a set of one, which is both
+ * the pre-tier-1 behavior and exactly how an ungrouped ZIP behaves.
  * blockedIds: ids this carrier blocked. blockedByIds: ids that
  * blocked this carrier. Both are plain iterables of user ids.
  */
-export function filterDirectory(profiles, { myUserId, myStationZip, blockedIds, blockedByIds } = {}) {
-  const zip = normalizeStationZip(myStationZip);
-  if (!zip || !myUserId) return [];
+export function filterDirectory(profiles, { myUserId, myStationZip, myStationZips, blockedIds, blockedByIds } = {}) {
+  const zipSet = new Set();
+  for (const z of myStationZips || []) {
+    const n = normalizeStationZip(z);
+    if (n) zipSet.add(n);
+  }
+  const single = normalizeStationZip(myStationZip);
+  if (single) zipSet.add(single);
+  if (zipSet.size === 0 || !myUserId) return [];
   const blocked = new Set(blockedIds || []);
   const blockedBy = new Set(blockedByIds || []);
   return normalizeCarrierProfiles(profiles)
     .filter((p) =>
       p.userId !== myUserId &&
       p.directoryVisible &&
+      !p.hidden &&
       p.displayName &&
-      p.stationZip === zip &&
+      zipSet.has(p.stationZip) &&
       !blocked.has(p.userId) &&
       !blockedBy.has(p.userId))
     .sort((a, b) => a.displayName.localeCompare(b.displayName) || a.userId.localeCompare(b.userId));
@@ -288,6 +311,125 @@ export function lastMessageByConversation(messages) {
     }
   }
   return out;
+}
+
+/* ---------- Thread display (Texts facelift, Concept 1 "Clean Modern") ---------- */
+
+// Dana asked for Texts to look modern (Dec 27, 2026) and picked
+// Design's Concept 1, Clean Modern: soft bubbles, initials avatars,
+// timestamps out of the bubbles, messages grouped by sender, a day
+// divider, and a read mark under your last message. The pure display
+// math lives here so it can be unit-tested; MessagesScreen.jsx only
+// styles what these helpers hand it. Nothing here changes what is
+// stored or sent, only how a thread is drawn.
+
+// Up to two initials: the first letters of the first and last words
+// of a display name. One word gives one letter; no usable name
+// gives '?', in the same spirit as UNKNOWN_PEER_NAME.
+export function initialsForName(name) {
+  const words = String(name ?? '').trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return '?';
+  const first = words[0].charAt(0);
+  const last = words.length > 1 ? words[words.length - 1].charAt(0) : '';
+  return (first + last).toUpperCase();
+}
+
+// A pause longer than this between two messages from the same
+// carrier starts a new group (and earns the new group its own time
+// stamp). Back to back messages inside the gap share one stamp.
+export const THREAD_GROUP_GAP_MS = 60 * 60 * 1000;
+
+function localDayKey(iso) {
+  const d = new Date(iso || '');
+  if (isNaN(d)) return '';
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+// The pill at the top of a day in a thread: Today, Yesterday, or
+// the date itself ("Sat, Dec 26").
+export function dayDividerLabel(iso, now = new Date()) {
+  const d = new Date(iso || '');
+  if (isNaN(d)) return '';
+  if (localDayKey(iso) === localDayKey(now.toISOString())) return 'Today';
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (localDayKey(iso) === localDayKey(yesterday.toISOString())) return 'Yesterday';
+  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
+// The time at the right of an inbox row: the time today, the word
+// Yesterday, or the date for anything older.
+export function inboxWhenLabel(iso, now = new Date()) {
+  const d = new Date(iso || '');
+  if (isNaN(d)) return '';
+  if (localDayKey(iso) === localDayKey(now.toISOString())) {
+    return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  }
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (localDayKey(iso) === localDayKey(yesterday.toISOString())) return 'Yesterday';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+/**
+ * Lay a thread's messages out for the Clean Modern view: a day
+ * divider before the first group of each day, then groups of
+ * consecutive messages from one sender (a sender change, a new
+ * day, or a gap past THREAD_GROUP_GAP_MS starts a new group). Each
+ * group carries stampAt, the time of its last message, which the
+ * screen prints as a quiet stamp under the group.
+ *
+ * The read mark: in a one-reader thread (direct or App Help), when
+ * the LAST group is mine and its last message has been read, that
+ * group carries readAt and the screen prints "Read ..." under it.
+ * Group threads never carry a read mark here: their read state is
+ * per member (lastReadAt on each membership row), so no single
+ * read_at on a message could say who read it.
+ *
+ * Expects messages oldest first, the order listMessages returns.
+ */
+export function buildThreadBlocks(messages, { myUserId, isGroup = false, now = new Date() } = {}) {
+  const blocks = [];
+  let lastDay = null;
+  let group = null;
+  const flush = () => { if (group) { blocks.push(group); group = null; } };
+  for (const m of messages || []) {
+    const day = localDayKey(m.createdAt);
+    const ts = Date.parse(m.createdAt || '') || 0;
+    const continues = !!group && day === lastDay && group.senderId === m.senderId &&
+      ts - group.lastTs <= THREAD_GROUP_GAP_MS;
+    if (!continues) {
+      flush();
+      if (day !== lastDay) {
+        blocks.push({ type: 'day', key: `day-${day || m.id}`, label: dayDividerLabel(m.createdAt, now) });
+        lastDay = day;
+      }
+      group = {
+        type: 'group',
+        key: `grp-${m.id}`,
+        senderId: m.senderId,
+        mine: m.senderId === myUserId,
+        messages: [],
+        stampAt: m.createdAt,
+        lastTs: ts,
+        readAt: null,
+      };
+    }
+    group.messages.push(m);
+    group.stampAt = m.createdAt;
+    group.lastTs = ts;
+  }
+  flush();
+  if (!isGroup) {
+    for (let i = blocks.length - 1; i >= 0; i--) {
+      const b = blocks[i];
+      if (b.type !== 'group') continue;
+      if (b.mine) {
+        const last = b.messages[b.messages.length - 1];
+        if (last && last.readAt) b.readAt = last.readAt;
+      }
+      break;
+    }
+  }
+  return blocks;
 }
 
 /* ---------- Group membership (Dana ordered group texting Dec 23, 2026) ---------- */

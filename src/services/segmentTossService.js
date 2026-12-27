@@ -2,6 +2,7 @@ import { supabase } from '../lib/supabase';
 import { withTimeout } from './supabaseRestFallback';
 import { fetchWaypointHistory } from './waypointHistoryService';
 import { getWaypointsForRoute, updateWaypoint } from './waypointsService';
+import { selectDecemberPool } from './perRouteModelService';
 import {
   TOSSED_SEGMENT_TAG,
   isTossedSegment,
@@ -11,6 +12,7 @@ import {
   tossedSegmentsFromRows,
   tossedCountsByDateFromRows,
 } from '../utils/segmentToss';
+import { isBeforeRouteChange } from '../utils/routeChange';
 
 /**
  * Segment-sample toss (Dana, Dec 26, 2026; rules in
@@ -26,18 +28,35 @@ import {
  * tosses by date and route through the waypoint rows themselves,
  * which is reliable because the tag is ON the row for that date.
  *
- * Flagging judges today against the same 30-day window the
- * waypoint averages use (fetchWaypointHistory's default), so the
- * "usual" a flag quotes is the pool the averages come from.
+ * Flagging judges today against the priors the December pool rule
+ * selects for this date (selectDecemberPool in
+ * perRouteModelService, the same selection the predictions use):
+ * December days only once the route has MIN_DECEMBER_DAYS of its
+ * own December days, previous months before that and for the rest
+ * of the year. The 30-day window is only where the days come from;
+ * the pool rule decides which of them count as "usual", so the
+ * median a flag quotes is the pool the model predicts from.
  */
 
-export async function getSegmentReviewForDate(routeId, date) {
+export async function getSegmentReviewForDate(routeId, date, streetResetDate = null) {
   const history = await fetchWaypointHistory(routeId, 30);
   const days = Array.isArray(history) ? history : [];
   const today = days.find((d) => d.date === date) || null;
-  const priors = days.filter((d) => d.date !== date);
+  // Route change (checklist item 52): priors stop at the route's
+  // street_reset_date stamp, so flagging judges a day on the
+  // changed route against the same post-change pool the
+  // predictions use, never against the old territory's segments.
+  const priors = days.filter(
+    (d) => d.date !== date && !isBeforeRouteChange(d.date, streetResetDate)
+  );
 
-  const flags = today ? flagWildSegments(today, priors) : [];
+  // Same pool the predictions use for this date, so the 5-sample
+  // minimum and the median are figured from that pool only. The raw
+  // 30-day mix judged December stretches against November medians
+  // and let January bad taps hide behind heavy December days.
+  const poolDays = selectDecemberPool(priors, date).daysUsed;
+
+  const flags = today ? flagWildSegments(today, poolDays) : [];
   const tossed = (today?.waypoint_timings || [])
     .filter((t) => t && t.tossed)
     .map((t) => ({ name: t.name, sequence: t.sequence, minutes: t.tossedMinutes }));

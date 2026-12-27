@@ -41,20 +41,33 @@
 // times the base rate year-round, December included (Article
 // 8.4.G). The split below is date-aware for exactly this reason.
 //
-// Day hours come from the app's own recorded totals, the same sum
-// the End Tour sanity check uses: 722 AM office + 721 street + 744
-// PM office minutes on the day's route_history row. The street
-// figure already excludes the unpaid lunch (lunch is never part of
-// those three totals) and includes paid breaks, which is how the
-// app itself totals a day. No new time source is invented here.
-// One correction (Dana, Dec 23, 2026): on a day the carrier got
-// assistance, the recorded street total includes the helper's
-// minutes (it is the route's whole street day, the figure Day
-// History shows), so the logged assistance minutes come back off
-// the street figure before pay is figured. The carrier is never
-// paid for time somebody else worked.
+// Day hours come from the app's own recorded totals on the day's
+// route_history row (722 AM office + 721 street + 744 PM office),
+// figured into PAID minutes by the one paid computation the whole
+// app uses, routeStats.paidHoursMinutesOfDay (see dayPaidMinutes
+// below): lunch out under the one lunch rule (utils/dayMarks.js),
+// and a day marked annual or sick leave filled to a full paid
+// 480. No second counting rule lives in this module.
+//
+// The pay alignment (Dana, Dec 27, 2026: "Every one should
+// agree") retired two Dec 23, 2026 positions this module used to
+// hold. First, the old dayPaidMinutes took no lunch out of the
+// recorded totals, on the theory that lunch was never part of
+// them; the unified gross rule (Dec 26, 2026) settled that the
+// recorded totals are gross and lunch comes out at the total
+// step, which is what the Stats hours cards already did. Second,
+// the old count backed the day's logged assistance minutes out
+// of the street figure, on the theory that the recorded street
+// total includes the helper's minutes. It does not: the street
+// figure is the carrier's own street session clock (the save
+// path ends the carrier's own session), the helper's minutes run
+// in parallel and were never inside it, and routeStats has
+// always counted raw street as time actually worked. Backing
+// assistance out paid the carrier less than they worked. Raw
+// street counts in full now, here exactly as in Stats.
 
 import { getWorkweekStart } from './uspsConstants.js';
+import { paidHoursMinutesOfDay, LUNCH_MINUTES } from './routeStats.js';
 
 // Date keys: history rows carry their date as a YYYY-MM-DD string
 // already, so week membership is string comparison on local keys.
@@ -269,31 +282,44 @@ export function estimateWeekPay(dayHoursList, rate) {
   return roundCents(gross);
 }
 
-// Street minutes that count as the carrier's own paid time: the
-// recorded street total minus any assistance received that day.
-// Plain logged minutes, 1:1, floored at 0 so a bad row can never
-// go negative. The 1.15x factor in utils/assistance.js is a
-// route-demand modeling adjustment and must never leak into pay.
-// No assistance (or none logged) returns the street figure
-// untouched.
-export function paidStreetMinutes(street, assistance) {
-  const s = Number(street) || 0;
-  const a = Number(assistance) || 0;
-  return a > 0 ? Math.max(0, s - a) : s;
-}
-
-// Paid minutes for one recorded day, from the app's own history
-// shape (route_history row as routeHistoryService maps it):
-// 722 AM office + 744 PM office + street, with the normalized
-// street figure preferred exactly the way the service's own week
-// total prefers it, and the day's assistance minutes taken back
-// off the street figure (see paidStreetMinutes).
-export function dayPaidMinutes(entry) {
+// Paid minutes for one recorded day, under the ONE paid rule
+// every pay surface in the app now shares (Dana's pay alignment,
+// Dec 27, 2026: "Every one should agree"): the rule that already
+// fed the Stats workweek totals and Hours by week, and the 3996
+// card, routeStats.paidHoursMinutesOfDay. This function is only
+// the translation point between the history-shaped entries this
+// module's consumers hold (route_history rows as
+// routeHistoryService maps them, camelCase or raw snake_case) and
+// that shared computation: the shared function already reads both
+// spellings, the day's daily_log marks, and the exclusion fields,
+// so the entry passes through as it stands and the null it
+// returns for a day that does not count (unusable, excluded for
+// another cause, a forgotten-timer shape) reads as 0 here, which
+// is what the estimator and the pay export have always skipped
+// on. What the shared rule figures, in its own words: raw 722 +
+// raw 721 + 744, lunch out under the one lunch rule (no lunch out
+// of a day at or under six hours, the No lunch taken mark cancels
+// it), a day marked annual or sick leave filled to a full paid
+// 480, LWOP and left early at the hours worked, recovered and
+// salvaged days at their own rulings. Raw street counts in full:
+// it is the carrier's own session clock, and the day's logged
+// assistance minutes (help received, worked in parallel by
+// somebody else) are not inside it and do not come off it. The
+// streetTimeNormalized figure is never read here: it is the
+// help-adjusted modeling figure, not time worked.
+//
+// lunchMinutes is the route's own lunch length (routes
+// .lunch_duration), the same value Stats passes for the same
+// days; the shared default (30) stands in when a caller does not
+// hold it. Helping minutes (732/736, help GIVEN) are not part of
+// a route day's history row; they ride their own off-route
+// records and are paid there, so they are not passed in here.
+// Their only possible effect inside the shared rule would be the
+// lunch floor test on a day whose own gross sits under six
+// hours, and no pay surface may invent them from a history row.
+export function dayPaidMinutes(entry, lunchMinutes = LUNCH_MINUTES) {
   if (!entry) return 0;
-  const office = (Number(entry.officeTime) || 0) + (Number(entry.pmOfficeTime) || 0);
-  const street = Number(entry.streetTimeNormalized) || Number(entry.streetTime) || 0;
-  const assistance = entry.assistanceMinutes ?? entry.assistance_minutes;
-  return office + paidStreetMinutes(street, assistance);
+  return paidHoursMinutesOfDay(entry, lunchMinutes) ?? 0;
 }
 
 // Today's estimated pay for a setup profile, or null when pay is
@@ -307,10 +333,16 @@ export function estimateDayForProfile(profile, minutes, dateKey) {
 // (Saturday to Friday) that contains todayKey: today's minutes
 // plus every recorded day in the same week from weekEntries
 // (history-shaped rows; today's own row is excluded there and
-// counted once, from todayMinutes). Returns null when pay is not
-// configured; otherwise { today, weekGross, daysCounted } where
-// today is the estimateDayPay result for today.
-export function estimateWeekSoFar(profile, todayKey, todayMinutes, weekEntries) {
+// counted once, from todayMinutes). todayMinutes must already be
+// a PAID figure under the shared rule (dayPaidMinutes on today's
+// own totals, the way EstimatedPayCard now passes it): this
+// function splits and sums, it does not recount the day.
+// lunchMinutes is the route's own lunch length, passed through
+// to dayPaidMinutes for the week's history days. Returns null
+// when pay is not configured; otherwise { today, weekGross,
+// daysCounted } where today is the estimateDayPay result for
+// today.
+export function estimateWeekSoFar(profile, todayKey, todayMinutes, weekEntries, lunchMinutes = LUNCH_MINUTES) {
   if (!isPayConfigured(profile)) return null;
   const rate = hourlyRateFor(profile);
   const today = estimateDayPay((Number(todayMinutes) || 0) / 60, rate, todayKey);
@@ -328,7 +360,7 @@ export function estimateWeekSoFar(profile, todayKey, todayMinutes, weekEntries) 
   for (const entry of Array.isArray(weekEntries) ? weekEntries : []) {
     const key = entryDateKey(entry);
     if (!key || key === todayKey || key < startKey || key > endKey) continue;
-    const minutes = dayPaidMinutes(entry);
+    const minutes = dayPaidMinutes(entry, lunchMinutes);
     if (minutes > 0) { dayHours.push({ hours: minutes / 60, dateKey: key }); daysCounted += 1; }
   }
   return { today, weekGross: estimateWeekPay(dayHours, rate), daysCounted };

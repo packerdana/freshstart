@@ -1,9 +1,11 @@
 import {
   MAX_DAY_FLAGS_PER_ROUTE,
   canAddDayFlag,
+  countDaysWithFlag,
   makeDayFlagId,
   normalizeDayFlag,
   normalizeDayFlags,
+  stripFlagFromHistoryRow,
 } from '../utils/dayFlags.js';
 
 /**
@@ -23,6 +25,11 @@ import {
  * The per-day marks themselves do NOT live here: they ride the day's
  * route_history row as `day_flags` (an array of flag ids), saved and
  * loaded with the rest of the day's volumes.
+ *
+ * Dec 27, 2026: a flag definition also carries the boxholder answer
+ * (is_boxholder, asked once at creation; null = never answered), and
+ * deleteDayFlag removes a flag for good, rolling a boxholder kind's
+ * days into normal boxholder days on the way out.
  */
 
 const mirrorKey = (routeId) => `rw-day-flags:${routeId || 'none'}`;
@@ -52,8 +59,22 @@ async function getSupabase() {
   return supabase;
 }
 
-function toRow(flag, routeId) {
-  return {
+// The is_boxholder column arrives with migration
+// 20261227030000_add_is_boxholder_to_day_flags.sql, which Dana applies
+// by hand. Until it lands, reads and writes retry without the column
+// (the has_boxholder / daily_log pattern from route_history): a flag
+// read from an unmigrated table simply has no answer yet, and a new
+// answer lives in the device mirror until the column exists.
+const FLAG_COLS = 'id, route_id, name, usual_weekday, archived, created_at, is_boxholder';
+const FLAG_COLS_LEGACY = 'id, route_id, name, usual_weekday, archived, created_at';
+
+function isMissingBoxholderColumn(error) {
+  const msg = String(error?.message || error || '');
+  return msg.includes('is_boxholder') && (msg.includes('does not exist') || msg.includes('Could not find'));
+}
+
+function toRow(flag, routeId, { includeBoxholder = true } = {}) {
+  const row = {
     id: flag.id,
     route_id: routeId,
     name: flag.name,
@@ -61,6 +82,8 @@ function toRow(flag, routeId) {
     archived: !!flag.archived,
     updated_at: new Date().toISOString(),
   };
+  if (includeBoxholder) row.is_boxholder = flag.isBoxholder ?? null;
+  return row;
 }
 
 /**
@@ -73,11 +96,15 @@ export async function listDayFlags(routeId) {
   try {
     const supabase = await getSupabase();
     if (supabase) {
-      const { data, error } = await supabase
+      const read = (cols) => supabase
         .from('route_day_flags')
-        .select('id, route_id, name, usual_weekday, archived, created_at')
+        .select(cols)
         .eq('route_id', routeId)
         .order('created_at', { ascending: true });
+      let { data, error } = await read(FLAG_COLS);
+      if (error && isMissingBoxholderColumn(error)) {
+        ({ data, error } = await read(FLAG_COLS_LEGACY));
+      }
       if (!error && Array.isArray(data)) {
         const flags = normalizeDayFlags(data);
         writeMirror(routeId, flags);
@@ -93,7 +120,7 @@ export async function listDayFlags(routeId) {
  * the per-route cap on ACTIVE flags. Returns the created flag, or null
  * when the cap is reached or the name is blank.
  */
-export async function createDayFlag(routeId, { name, usualWeekday = null } = {}) {
+export async function createDayFlag(routeId, { name, usualWeekday = null, isBoxholder = null } = {}) {
   if (!routeId) return null;
   const existing = await listDayFlags(routeId);
   if (!canAddDayFlag(existing)) return null;
@@ -102,6 +129,7 @@ export async function createDayFlag(routeId, { name, usualWeekday = null } = {})
     routeId,
     name,
     usualWeekday,
+    isBoxholder,
     archived: false,
     createdAt: new Date().toISOString(),
   });
@@ -112,7 +140,12 @@ export async function createDayFlag(routeId, { name, usualWeekday = null } = {})
   try {
     const supabase = await getSupabase();
     if (supabase) {
-      const { error } = await supabase.from('route_day_flags').insert(toRow(flag, routeId));
+      let { error } = await supabase.from('route_day_flags').insert(toRow(flag, routeId));
+      if (error && isMissingBoxholderColumn(error)) {
+        ({ error } = await supabase
+          .from('route_day_flags')
+          .insert(toRow(flag, routeId, { includeBoxholder: false })));
+      }
       if (error) console.warn('[dayFlags] Server create failed, mirror holds it:', error.message || error);
     }
   } catch (e) {
@@ -139,17 +172,97 @@ export async function updateDayFlag(routeId, flagId, patch = {}) {
   try {
     const supabase = await getSupabase();
     if (supabase) {
-      const { error } = await supabase
+      const write = (row) => supabase
         .from('route_day_flags')
-        .update(toRow(updated, routeId))
+        .update(row)
         .eq('id', flagId)
         .eq('route_id', routeId);
+      let { error } = await write(toRow(updated, routeId));
+      if (error && isMissingBoxholderColumn(error)) {
+        ({ error } = await write(toRow(updated, routeId, { includeBoxholder: false })));
+      }
       if (error) console.warn('[dayFlags] Server update failed, mirror holds it:', error.message || error);
     }
   } catch (e) {
     console.warn('[dayFlags] Server update failed, mirror holds it:', e?.message || e);
   }
   return updated;
+}
+
+// The route's history rows in the raw column shape the delete flow
+// works on. A failure reads as no rows: the delete confirmation then
+// counts zero days rather than blocking the delete on a read error.
+async function fetchFlagHistoryRows(routeId) {
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return [];
+    const { data, error } = await supabase
+      .from('route_history')
+      .select('id, date, day_flags, has_boxholder')
+      .eq('route_id', routeId)
+      .limit(5000);
+    if (error) throw error;
+    return Array.isArray(data) ? data : [];
+  } catch (e) {
+    console.warn('[dayFlags] History read for flag delete failed:', e?.message || e);
+    return [];
+  }
+}
+
+/** How many of the route's history days carry this flag. */
+export async function countFlagDays(routeId, flagId) {
+  if (!routeId || !flagId) return 0;
+  const rows = await fetchFlagHistoryRows(routeId);
+  return countDaysWithFlag(rows, flagId);
+}
+
+/**
+ * Delete a flag for good (Dana, Dec 27, 2026), the permanent sibling
+ * of Archive. The flag id comes off every history day that carries
+ * it; when the flag was a boxholder kind (rollIntoBoxholder), those
+ * days become normal boxholder days, otherwise they become plain
+ * days. Then the definition itself is deleted, server and mirror.
+ * A flag is never volume: the roll-in only flips has_boxholder.
+ * Returns { daysUpdated } or null when the flag is not found.
+ */
+export async function deleteDayFlag(routeId, flagId, { rollIntoBoxholder = false } = {}) {
+  if (!routeId || !flagId) return null;
+  const existing = await listDayFlags(routeId);
+  const current = existing.find((f) => f.id === flagId);
+  if (!current) return null;
+
+  writeMirror(routeId, existing.filter((f) => f.id !== flagId));
+
+  let daysUpdated = 0;
+  try {
+    const supabase = await getSupabase();
+    if (supabase) {
+      const rows = await fetchFlagHistoryRows(routeId);
+      for (const row of rows) {
+        const values = stripFlagFromHistoryRow(row, flagId, rollIntoBoxholder);
+        if (!values) continue;
+        const { error } = await supabase
+          .from('route_history')
+          .update(values)
+          .eq('id', row.id)
+          .eq('route_id', routeId);
+        if (error) {
+          console.warn('[dayFlags] History day update during delete failed:', error.message || error);
+        } else {
+          daysUpdated += 1;
+        }
+      }
+      const { error } = await supabase
+        .from('route_day_flags')
+        .delete()
+        .eq('id', flagId)
+        .eq('route_id', routeId);
+      if (error) console.warn('[dayFlags] Server delete failed, mirror holds it:', error.message || error);
+    }
+  } catch (e) {
+    console.warn('[dayFlags] Server delete failed, mirror holds it:', e?.message || e);
+  }
+  return { daysUpdated };
 }
 
 export { MAX_DAY_FLAGS_PER_ROUTE };

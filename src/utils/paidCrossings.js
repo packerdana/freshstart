@@ -43,22 +43,37 @@ export const UNDER_EIGHT_HEADS_UP_MINUTES = 15;
 export const PAID_BREAK_MINUTES = 20; // 2 x 10, same total End of Tour uses
 
 /**
- * Typical PM office (744) minutes from this route's history: average
- * of the recent plausible samples, capped at their P85 so "helping
- * others" outliers do not inflate it. Shared by predictionService and
- * the waypoint crossing so both use the same number.
+ * Typical PM office (744) minutes from this route's history.
+ *
+ * The estimate is the route MEDIAN of the recent plausible samples
+ * (prediction study recommendation 3, Dec 27, 2026: on the study's
+ * backtest the median's median absolute error was 2.0 minutes
+ * against 5.5 for the P85 figure, which overpredicts a typical day
+ * by about 4 to 5). `used` is that median, the number every
+ * point-estimate consumer shares (predictionService's point
+ * clock-out, the waypoint crossings). P85 is still returned, but
+ * only as the labeled cushion inside the safe clock-out headline:
+ * predictionService adds it to the headline instead of `used`, so
+ * the supervisor number never reads P85 as the expected 744 and
+ * never moves earlier through the split. Shared by
+ * predictionService and the waypoint crossing so both draw from
+ * the same samples.
  */
 export function typicalPmOfficeMinutes(history) {
   const samples = (history || [])
     .map((d) => Number(d?.pmOfficeTime ?? d?.pm_office_time ?? 0) || 0)
     .filter((v) => v > 0 && v <= 60)
     .slice(0, 30);
-  if (!samples.length) return { used: 0, avg: 0, p85: 0 };
+  if (!samples.length) return { used: 0, median: 0, avg: 0, p85: 0 };
   const sorted = [...samples].sort((a, b) => a - b);
   const avg = Math.round(sorted.reduce((s, n) => s + n, 0) / sorted.length);
+  const mid = Math.floor(sorted.length / 2);
+  const median = Math.round(
+    sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+  );
   const idx = Math.max(0, Math.min(sorted.length - 1, Math.ceil(0.85 * sorted.length) - 1));
   const p85 = Math.round(sorted[idx]);
-  return { used: Math.min(avg, p85), avg, p85 };
+  return { used: median, median, avg, p85 };
 }
 
 function lunchIntervals(breakEvents) {

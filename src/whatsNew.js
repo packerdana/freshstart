@@ -10,6 +10,310 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.60',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your morning parcel split is learned from your own route now. RouteWise used to split your scanner total at 56 percent SPRs for every route. Now it figures the split from your route\u2019s own saved days, and until you type the real parcel count in, the two lines say Estimated parcels and Estimated SPRs, because that is what they are.',
+      'Route setup asks one new question: do you case your SPRs, or load them straight to the truck? If you load them straight, RouteWise stops giving office casing time for SPRs, in the morning estimate and in Percent to Standard alike. Routes that never answered count as casing them, same as before. You can change the answer any time in Edit Route.',
+      'Your scanner total is saved with the day now. History and Stats show what the scanner actually said, next to the parcels and SPRs you ran, instead of a blank where that number should be.',
+    ],
+  },
+  {
+    id: '2026.12.59',
+    date: 'December 27, 2026',
+    bullets: [
+      'The Leave Office card on the Office screen now agrees with itself. Its variance line is figured against the projected leave time printed right on the card, so if you do the subtraction from the two times in front of you, you get the same number it shows.',
+      'Before, that line was quietly figured against a different estimate the card never showed, so it could read minutes off from what the printed times said.',
+      'The labels on that card say Projected leave and Actual leave now. Nothing about your times or your predictions changed, just the counting on that one line.',
+    ],
+  },
+  {
+    id: '2026.12.58',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your pay numbers now agree with each other. The Estimated Pay card on your End of Day Report, and the pay file in Export Data, figure your paid time the same way Hours by Week does.',
+      'That means lunch comes out the same way everywhere, and a day you marked annual leave or sick leave counts a full paid eight hours in the dollar figures too, not just in the hours totals.',
+      'Days marked LWOP or left early still count only the hours you worked, everywhere. Nothing about your recorded times changed, just the counting, so it is the same on every screen.',
+    ],
+  },
+  {
+    id: '2026.12.57',
+    date: 'December 27, 2026',
+    bullets: [
+      'The Report a problem link in the header is gone. It was an old leftover from before Texts existed, and anything sent through it landed in a place nobody works out of.',
+      'If something is wrong, write to App Help in Texts instead. That is the channel that gets answered, by a person, as RouteWise Support.',
+      'Nothing else in the header changed. Your signed in email still sits in the same spot.',
+    ],
+  },
+  {
+    id: '2026.12.56',
+    date: 'December 27, 2026',
+    bullets: [
+      'History day details got quieter. The Annual leave, Sick leave, LWOP, and Left early marks now show only on a day that came in under eight hours. On a full day they just sat there, and it read like RouteWise was asking you to pick leave you did not take.',
+      'A day you already marked keeps its buttons, so you can always tap the mark again to clear it.',
+      'The No lunch taken button is right where it was, on every day. Nothing about your totals or your pay figures changed.',
+    ],
+  },
+  {
+    id: '2026.12.55',
+    date: 'December 27, 2026',
+    bullets: [
+      'A day flag can now be a boxholder flag. When you add a flag, RouteWise asks if it is a boxholder. Say yes, and checking that flag on Today checks the day\'s boxholder for you, so the second check cannot be missed. It is a default, not a lock: you can still uncheck the boxholder by hand on a day it does not belong.',
+      'Flags can now be deleted for good, next to Archive in Settings, under your route\'s day flags. Deleting tells you how many days carry the flag before anything happens. Days on a boxholder flag become normal boxholder days; days on any other flag become plain days. A flag you made before this update asks the boxholder question when you delete it.',
+      'Settings Data Summary now says Days Tracked, and the number is your true total for the route, the same count your History summary shows. Before, it only counted the recent days the app had loaded, so it read low.',
+      'The boxholder answer on a flag is kept on this phone right away. Saving it to your account takes a one-time update on our side that goes with this release.',
+    ],
+  },
+  {
+    id: '2026.12.54',
+    date: 'December 27, 2026',
+    bullets: [
+      'A usual pause can now sit before your first stop. If your first break is right after loading, before you head out, there was no way to mark it: the marks only went after a stop. The waypoint list for your route now starts with a "Before your first stop" row. Set it to first break, lunch, or second break, the same as any stop.',
+      'Nothing about your times changes. That stretch is before your first stop, so it never counted in your pace between stops. RouteWise just knows that slot is your usual one, so the day reads right.',
+      'A day you record that pause somewhere else, the recorded one counts for that slot that day and the before-your-first-stop mark sits out, the same replacement rule as your other marks. Nothing doubles up.',
+    ],
+  },
+  {
+    id: '2026.12.53',
+    date: 'December 27, 2026',
+    bullets: [
+      'Take your breaks and lunch at the same stops most days? Mark them once and skip the timer. In Settings, open your route\'s waypoints, edit a stop, and set its usual pause: first break, lunch, or second break. Leave Post Office and Last Stop are stops on that list too, so a break right after loading, or after your last delivery, marks the same way.',
+      'RouteWise then knows that stretch holds your pause, so it does not read that stretch as slow going when it figures your pace for the rest of the route. Nothing is added to your times: your pause is already inside your times between stops, so the app adds nothing on top of it.',
+      'A day you take a break or lunch somewhere else, just record it the way you always could. The recorded one counts for that slot that day, and your usual mark sits that day out. Nothing doubles up.',
+      'The Day details card on your End of Day report now states your lunch as a fact, "Lunch: taken", instead of leading with the no-lunch question. The mark for a day you really did not take one is still there, one tap, same as before.',
+      'Saving a usual pause mark needs a one-time update on our side that goes with this release. If a mark will not save yet, that is why, and your stops themselves always save fine.',
+    ],
+  },
+  {
+    id: '2026.12.52',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your Stats averages now figure lunch the same way your History totals do on days you helped on another route. Before, a day that passed six hours only because helping time counted could keep its lunch in the Stats averages while History took it out. Now both use your whole worked day.',
+      'The 744 PM Office figure in Average Times is now your typical day, the middle value of your last 30 days, the same number your prediction uses. The P85 figure still shows, labeled as the cushion the safe headline adds, instead of quietly capping the average.',
+      'The 3996 card now counts a day you marked annual or sick leave as a full paid day, the same as your workweek totals, instead of leaving that day out. Days marked LWOP or left early count the hours you worked.',
+    ],
+  },
+  {
+    id: '2026.12.51',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your End of Day report now shows a Fixed tasks row in the Office Performance table. Letters, flats, and pull-down are the casing standards. Fixed tasks is the rest of the standard used: the fixed office work inside your predicted office time, like the vehicle check, the hot case, and accountables, that does not grow with the mail.',
+      'The rows add up now. Letters, flats, pull-down, and Fixed tasks together equal the standard total your percent to standard is figured against.',
+      'Nothing about the math changed. Your predicted office time, your percent to standard, and your totals are figured exactly as before. This only names a piece that was already inside the number.',
+    ],
+  },
+  {
+    id: '2026.12.50',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your End of Day report shows your helping time in one place now. The old Work Off Route row in the time table is gone. The same minutes still show once, as "Helping other routes", in the Special Conditions card.',
+      'Nothing about the math changed. Helping minutes still count in your hours and overtime exactly as before, and they still stay out of your own route\'s street time, averages, and morning number.',
+      'Recording help works the same way it always did: the Work Off Route button on the street screen is still where you enter it.',
+    ],
+  },
+  {
+    id: '2026.12.49',
+    date: 'December 27, 2026',
+    bullets: [
+      'Three Settings rows that used to say Coming Soon are real pages now. Notifications, Export Data, and Privacy & Security, all under Preferences in Settings, all working.',
+      'Notifications has the one alert the app really has: the new text message banner and the count on the Texts tab. It is on unless you turn it off. The page also says plainly that alerts that buzz your lock screen come with the store version.',
+      'Export Data builds spreadsheet files of your own days on your phone: your history, your day notes, and your pay estimates with ESTIMATED written into the file itself. Pick the dates and the route. Your text messages are never in an export, and your stop-by-stop times stay out unless you check that box yourself.',
+      'Privacy & Security shows the email you are signed in with, lets you change your password, and prints the rule in plain words: your numbers are yours, and RouteWise never sends anything to management. Passwords now follow one rule everywhere, at least 8 characters, at sign-up, at reset, and here.',
+    ],
+  },
+  {
+    id: '2026.12.48',
+    date: 'December 27, 2026',
+    bullets: [
+      'Adding a route is now the same guided setup new carriers get. Tap Add route on the Routes screen or in Settings and it walks you through three short steps, instead of the old short form.',
+      'Step one is the route itself: the number, the type with CBU included, and your deliveries, because deliveries are how RouteWise knows what a cased boxholder is worth. Step two is the numbers that pay off: base parcels with a "Don\'t know" answer, evaluated office and street times if you know them, and the route ZIP, already filled in from your office ZIP. Everything but the route number can be skipped.',
+      'When the route is created, you choose what happens next: switch to it, or stay on the route you are on. Adding a route no longer pulls you off the one you are working, and if today is already started on another route, staying is the suggested choice. The last step also tells you what the new route still needs and where to add it later.',
+    ],
+  },
+  {
+    id: '2026.12.47',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your Texts directory is now your whole office. If your office has more than one ZIP, like a north side and a south side or a satellite station, you will see the listed carriers from every ZIP in your office, and group texts can include them too. Each name shows the ZIP of the side that carrier works out of.',
+      'You are listed in your office directory by default now, so carriers in your office can find you and text you. Do not want to be? Turn the listing off in Settings, under Station Messages. An office ZIP you enter is still just the side you work out of.',
+      'New: Hide me from all carriers, at the top of Station Messages in Settings. Turn it on and nobody can find you or text you, not your office, not anybody, and your group texts end. Threads you already have pause for both sides. App Help still works while you are hidden, and you can turn Hide off any time.',
+    ],
+  },
+  {
+    id: '2026.12.46',
+    date: 'December 27, 2026',
+    bullets: [
+      'Did your route change? If territory was added or taken away, tap "My route changed" on your route in Settings. Your office history, your pace, and your pay setup stay exactly as they are. Only your street learning starts over, from the day the change took effect.',
+      'The flow asks for your new total stops, because boxholder credit is figured from that count. Have not counted them yet? Say so in the flow, and your boxholders are figured from the feet you measure instead, the way routes with no stop count on file already work.',
+      'Your old days stay in your History, marked "before the change", and they stop feeding your street number. In December, your December pool earns its days again from the changed route: four December days after the change and your December numbers are yours again.',
+    ],
+  },
+  {
+    id: '2026.12.45',
+    date: 'December 27, 2026',
+    bullets: [
+      'Deleting a route works now. The trash button on the Routes screen, and Delete in Settings, open one clear confirmation that says exactly what will be removed: the route, all of its history, its waypoints, its templates, and its day flags. Your day notes stay saved.',
+      'The confirmation asks you to type the route number, right in the app, and it waits for you. No more tap that quietly expires, and no more prompt that can vanish without a word.',
+      'Two protections come with it. You cannot delete the route you are on; switch to another route first. And a route with a day still open cannot be deleted until that day is finished or closed. If you delete your only route, the confirmation says up front that your account will have no routes until you create a new one.',
+    ],
+  },
+  {
+    id: '2026.12.44',
+    date: 'December 27, 2026',
+    bullets: [
+      'Forgot to hit End Tour and cannot remember when you finished? The Close yesterday card can now save what is finished instead: tap "I don\'t know when I finished" and your office time, mail counts, and finished stops stay. Only the street time comes out, because nobody knows when it ended.',
+      'A day saved that way still pays you for the office work you really did, and its office and stop times still teach your route\'s numbers. It stays out of your street averages, because its street time is not recorded.',
+      'Deleting the whole day is still there, one step deeper, for a day that should not exist at all, and closing with a finish time works exactly as before.',
+    ],
+  },
+  {
+    id: '2026.12.43',
+    date: 'December 27, 2026',
+    bullets: [
+      'Forgot to hit End Tour and cannot remember when you finished? The Close yesterday card now offers a way out: tap "I don\'t know when I finished" and you can delete that day instead of guessing a finish time.',
+      'Deleting is a two-step: the card first tells you plainly that the day will not appear in your History, will not count in your pay, and cannot be brought back, and nothing is removed until you confirm.',
+      'Closing the day with a finish time works exactly as before. Delete is only for a day you cannot account for, and it only exists on that card, never on a finished day.',
+    ],
+  },
+  {
+    id: '2026.12.42',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your morning number is now kept exactly as it was given. The first prediction of the day, the point estimate and the supervisor headline together, is saved with the mail volumes it was figured from, and nothing later in the day can rewrite it, so your day is judged against the real morning number.',
+      'End Tour now always records your clock-out time. If the clock-out field in the End Tour form comes back blank, the time you tap End Tour is what gets saved, so a finished day no longer lands in your history without a finish time.',
+      'The predictions themselves have not changed. This only makes the record of them honest, so accuracy checks from here on measure the number you actually got in the morning.',
+    ],
+  },
+  {
+    id: '2026.12.41',
+    date: 'December 27, 2026',
+    bullets: [
+      'New to RouteWise? Your first load estimates just got more honest. Until you have recorded loads of your own, the app prices your morning load at about 0.2 minutes a package, the rate carriers with history actually run, instead of the old stand-in of 0.4 that ran about twice the real thing.',
+      'On a typical package count that takes about 15 minutes of padding out of a new carrier\'s morning, so the leave and finish times start closer to real life from the first week.',
+      'Once you have load history of your own, nothing changes. Your estimate already comes from your own recorded loads, and it still does.',
+    ],
+  },
+  {
+    id: '2026.12.40',
+    date: 'December 27, 2026',
+    bullets: [
+      'Mondays and the day after a holiday run long in the office, and your morning office estimate now allows for it: about 8 extra minutes on a Monday and about 15 on the day after a holiday, figured into the office time before your leave and clock-out times are set.',
+      'The team found this in a year of route history: those mornings genuinely take longer at the same mail volume, and allowing for the day brought the office estimate closer on the days tested.',
+      'It applies whichever office basis you run, the standard or your own average, and nothing else about your predictions changed.',
+    ],
+  },
+  {
+    id: '2026.12.39',
+    date: 'December 27, 2026',
+    bullets: [
+      'New routes get a more honest first number. In your first days on a route, your street estimate is now your own running average, the average of the days you have actually run, instead of a number matched to other days that merely look like yours.',
+      'The team backtested the first weeks of routes over the year\'s history before making the change: at five days, a route\'s own average missed by about 24 minutes, the look-alike matching by about 26. The matching never won at any point, so it is gone.',
+      'The full per-route model now takes over at 10 days of history instead of 15, because the backtest showed it is already the better number by then. Routes past their first days see no change.',
+    ],
+  },
+  {
+    id: '2026.12.38',
+    date: 'December 27, 2026',
+    bullets: [
+      'The PM office time (744) in your estimate now uses your route\'s typical day, the middle value of your recent days, instead of a high-end figure. The team backtested it over the year\'s route history first: the middle value missed by about 2 minutes where the high-end figure missed by about 5 and a half, because the high end was padding every day for the worst ones.',
+      'The number that changed is your point estimate, the expected finish. It should sit closer to how your days usually end.',
+      'The later play-it-safe clock-out keeps its cushion on purpose, so the number you quote your supervisor does not move earlier. Nothing else about your predictions changed.',
+    ],
+  },
+  {
+    id: '2026.12.37',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your morning street number now leans on your recent days more than your old ones. In the fit behind the number, a day from 75 days ago counts half as much as yesterday, and a day from 150 days ago counts a quarter, because routes change over a season and the old fit kept answering for the route as it was months ago.',
+      'The team backtested the change over almost a year of route history before it shipped: the typical street time miss trimmed from about 15 minutes to about 14, and every route tested got a little better, including the steady ones.',
+      'Nothing else moved. December still figures from December days only, the office estimate is untouched, and your averages and learning work the same as before.',
+    ],
+  },
+  {
+    id: '2026.12.36',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your finish time is now figured from the real Return to Office stop, every time. Two parts of the app used to look for that stop two different ways, and the looser one could grab a mid-route stop with "return" in its name, like a return-to-sender stop, and anchor your clock-out to it.',
+      'The Office headline and the Street screen now share one way of finding that stop: the stop numbered 99, or the one named Return to Post Office. They can no longer point at two different ends of your day.',
+      'Nothing else about your predictions changed. When no stop matches, the app still shows no return estimate rather than guessing, same as before.',
+    ],
+  },
+  {
+    id: '2026.12.35',
+    date: 'December 27, 2026',
+    bullets: [
+      'The typing box in Texts is always on the screen now. It used to sit too low in a thread, and you had to scroll down to find it, worst of all in App Help, where you land when something is already wrong.',
+      'The box stays pinned at the bottom of the thread while the messages scroll above it, the way the messaging apps on your own phone work. It stays in reach when the keyboard opens, too.',
+      'Nothing about how texting works changed. Same threads, same buttons, same dictation. Just no more hunting for the box.',
+    ],
+  },
+  {
+    id: '2026.12.34',
+    date: 'December 27, 2026',
+    bullets: [
+      'Forgot to hit End Tour? The next morning, a Close yesterday card waits at the top of the Office screen, so the day you worked no longer goes missing from your history and your pay totals.',
+      'The card fills in the finish time from the last sign of that day, a PM office start, a Return to Office tap, or your last stop, and names which one it used. A last-stop time does not include the drive back, and the card says so.',
+      'Nothing closes on its own. You check the time, change it if it is off, and tap once to close the day. Not now puts the card away until tomorrow.',
+      'A day closed this way is marked recovered. It counts in your pay in full, and it stays out of your averages, because a rebuilt finish time should not teach the model.',
+    ],
+  },
+  {
+    id: '2026.12.33',
+    date: 'December 27, 2026',
+    bullets: [
+      'A short day you marked no longer vanishes from your paid-hours totals. Before, a day with under two hours of street time was thrown out of the workweek count completely, even when you had marked exactly why it was short.',
+      'Marked annual or sick leave now counts a full paid 8 in the workweek totals, because the leave fills the rest of the day. Marked LWOP or left early counts the hours you worked, and that is all.',
+      'A short day with no mark on it is still left out. That guard is what catches a forgotten timer, and it keeps its job.',
+      'The leave fill is a pay figure only. Your averages and the model never see it; they keep learning from the hours you actually worked.',
+    ],
+  },
+  {
+    id: '2026.12.32',
+    date: 'December 27, 2026',
+    bullets: [
+      'Texts has a new look, borrowed from the messaging apps on your own phone: soft round bubbles, blue for your messages and white for theirs, and the other carrier\u2019s initials beside what they send.',
+      'Message times moved out of the bubbles. They now sit in quiet stamps between groups of messages, under a marker for the day, and your last message shows Read once the other carrier has seen it.',
+      'App Help is pinned at the top of your inbox with a dark blue Support tag, so it never blends in with carrier threads.',
+      'Nothing about how texting works changed. Same threads, same group texts, same dictation, same buttons, just easier to read.',
+    ],
+  },
+  {
+    id: '2026.12.31',
+    date: 'December 26, 2026',
+    bullets: [
+      'The Cased boxholder option now shows up on every route. Before, it only appeared when the route had a total stops count entered. A carrier on a route without one could case a boxholder, get no credit for the work, and never be told why.',
+      'No total stops on file? Tapping Cased boxholder now explains the stand-in: do a footage count of the boxholder and enter the feet, and you get a rough casing credit from that footage, figured as an estimate.',
+      'Entering your total stops in setup still gives the more accurate count, figured by the piece. On routes with stops on file, cased boxholder credit works exactly as it did before.',
+    ],
+  },
+  {
+    id: '2026.12.30',
+    date: 'December 26, 2026',
+    bullets: [
+      'Every screen now measures your day the same way before lunch is figured. History, the paid-hours cards, and the End of Day day details all count the whole worked day, including time you spent helping another route.',
+      'Before, the screens used different rulers. A day could pass six hours in History and have lunch taken out, while the paid-hours cards counted only your own route, stayed under six hours, and left lunch in, so the same day read two different ways.',
+      'The lunch rule itself did not change: at six hours or less nothing comes out, over six hours your route\u2019s lunch comes out once, and a day marked No lunch taken keeps its full time.',
+    ],
+  },
+  {
+    id: '2026.12.29',
+    date: 'December 26, 2026',
+    bullets: [
+      'Your morning number can no longer be replaced by an older one. If you change a volume while the app is still figuring your finish time, the newest answer is the one that stays on the screen, and the one saved as your morning number for the day.',
+      'Before, a slower first pass could finish after a faster second one and quietly put its older clock-out back up, even though you had already moved on to the newer answer.',
+      'The same guard now covers the schedule times on the Street screen. Your estimates are figured exactly the same way as before; only the mix-up about which answer lands is fixed.',
+    ],
+  },
+  {
+    id: '2026.12.28',
+    date: 'December 26, 2026',
+    bullets: [
+      'The End of Day stretch check now judges your times against the right days. In December it compares a stretch to your other December days, and in January it leaves December out, the same pool your estimates already use.',
+      'Before, the check mixed the last 30 days together, so a normal December stretch could get flagged against easy November times, and a bad January tap could hide behind heavy December days.',
+      'Nothing else about the check changed: it still only flags, you still decide what gets tossed, and a stretch still needs five timed days behind it before anything can be flagged.',
+    ],
+  },
+  {
     id: '2026.12.27',
     date: 'December 26, 2026',
     bullets: [

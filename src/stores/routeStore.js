@@ -4,7 +4,13 @@ import { getUserRoutes, getRouteHistory } from '../services/routeHistoryService'
 import { backfillDayTypesForRoute } from '../services/dayTypeBackfillService';
 import { calculateRouteAverages } from '../services/routeAveragesService';
 import { getWaypointsForRoute, createWaypoint, updateWaypoint, deleteWaypoint, deleteAllWaypoints } from '../services/waypointsService';
-import { createRoute as createRouteService, updateRoute as updateRouteService, deleteRoute as deleteRouteService, setActiveRoute as setActiveRouteService } from '../services/routeManagementService';
+import { createRoute as createRouteService, updateRoute as updateRouteService, setActiveRoute as setActiveRouteService, updateRouteUsualPauses as updateRouteUsualPausesService } from '../services/routeManagementService';
+import { normalizeUsualPauses } from '../utils/usualPauses';
+import { normalizeSprHandling } from '../utils/sprSplit';
+import { deleteRouteEverywhere } from '../services/routeDeleteService';
+import { clearRouteLocalKeys } from '../utils/routeDelete';
+import { applyRouteChange as applyRouteChangeService } from '../services/routeChangeService';
+import { daysOnOrAfterRouteChange } from '../utils/routeChange';
 import { getTemplatesForRoute, saveCurrentWaypointsAsTemplate, instantiateTemplates, ensureRouteWaypointsForToday } from '../services/waypointTemplateService';
 import { getLocalDateString } from '../utils/time';
 
@@ -167,6 +173,9 @@ const useRouteStore = create(
                 lunchDuration: route.lunch_duration,
                 comfortStopDuration: route.comfort_stop_duration,
                 stops: route.stops ?? null,
+                streetResetDate: route.street_reset_date ?? null,
+                sprHandling: normalizeSprHandling(route.spr_handling),
+                usualPauses: normalizeUsualPauses(route.usual_pauses),
                 baseParcels: route.base_parcels ?? null,
                 manualStreetTime: route.manual_street_time,
                 evaluatedStreetTime: route.evaluated_street_time,
@@ -241,7 +250,13 @@ const useRouteStore = create(
             console.warn('Day-type backfill skipped/failed:', bfErr?.message || bfErr);
           }
 
-          const averages = calculateRouteAverages(history);
+          // The day-type street averages are street figures:
+          // on a route that has changed, they count post-change
+          // days only (checklist item 52). calculateRouteAverages
+          // itself stays stamp-agnostic; the filter lives here.
+          const averages = calculateRouteAverages(
+            daysOnOrAfterRouteChange(history, get().routes[routeId]?.streetResetDate ?? null)
+          );
 
           set((state) => ({
             history,
@@ -329,7 +344,9 @@ const useRouteStore = create(
       addHistoryEntry: (entry) => set((state) => {
         const currentRouteId = state.currentRouteId;
         const newHistory = [entry, ...state.history];
-        const newAverages = calculateRouteAverages(newHistory);
+        const newAverages = calculateRouteAverages(
+          daysOnOrAfterRouteChange(newHistory, state.routes[currentRouteId]?.streetResetDate ?? null)
+        );
 
         return {
           history: newHistory,
@@ -532,6 +549,9 @@ const useRouteStore = create(
           lunchDuration: 30,
           comfortStopDuration: 10,
           stops: null,
+          streetResetDate: null,
+          sprHandling: 'case',
+          usualPauses: null,
           baseParcels: null,
           manualStreetTime: null,
           evaluatedStreetTime: null,
@@ -540,7 +560,12 @@ const useRouteStore = create(
         };
       },
 
-      createRoute: async (routeData) => {
+      // makeCurrent (default true, the behavior every caller had):
+      // the new route becomes the current one. The add-a-route flow
+      // passes makeCurrent: false and lets the carrier choose on its
+      // Done card, so adding a route never silently pulls them off
+      // the route they are on (checklist item 55).
+      createRoute: async (routeData, { makeCurrent = true } = {}) => {
         try {
           const newRoute = await createRouteService(routeData);
 
@@ -553,6 +578,9 @@ const useRouteStore = create(
             lunchDuration: newRoute.lunch_duration,
             comfortStopDuration: newRoute.comfort_stop_duration,
             stops: newRoute.stops ?? null,
+            streetResetDate: newRoute.street_reset_date ?? null,
+            sprHandling: normalizeSprHandling(newRoute.spr_handling),
+            usualPauses: normalizeUsualPauses(newRoute.usual_pauses),
             baseParcels: newRoute.base_parcels ?? null,
             manualStreetTime: newRoute.manual_street_time,
             evaluatedStreetTime: newRoute.evaluated_street_time,
@@ -567,10 +595,12 @@ const useRouteStore = create(
               ...state.routes,
               [newRoute.id]: routeForStore,
             },
-            currentRouteId: newRoute.id,
-            currentRoute: newRoute.route_number,
-            history: [],
-            averages: {},
+            ...(makeCurrent ? {
+              currentRouteId: newRoute.id,
+              currentRoute: newRoute.route_number,
+              history: [],
+              averages: {},
+            } : {}),
           }));
 
           return newRoute;
@@ -596,6 +626,13 @@ const useRouteStore = create(
                 lunchDuration: updatedRoute.lunch_duration,
                 comfortStopDuration: updatedRoute.comfort_stop_duration,
                 stops: updatedRoute.stops ?? null,
+                streetResetDate: updatedRoute.street_reset_date ?? state.routes[routeId]?.streetResetDate ?? null,
+                sprHandling: updatedRoute.spr_handling != null
+                  ? normalizeSprHandling(updatedRoute.spr_handling)
+                  : (state.routes[routeId]?.sprHandling ?? 'case'),
+                usualPauses: updatedRoute.usual_pauses != null
+                  ? normalizeUsualPauses(updatedRoute.usual_pauses)
+                  : (state.routes[routeId]?.usualPauses ?? null),
                 baseParcels: updatedRoute.base_parcels ?? state.routes[routeId]?.baseParcels ?? null,
               },
             },
@@ -612,29 +649,87 @@ const useRouteStore = create(
         }
       },
 
-      deleteRoute: async (routeId) => {
+      // Usual breaks and lunch anchors (Dec 27, 2026): the waypoint
+      // setup modal saves the route's marks through here, so every
+      // screen reading the route config sees them without a reload.
+      setRouteUsualPauses: async (routeId, anchors) => {
+        const saved = await updateRouteUsualPausesService(routeId, anchors);
+        const normalized = normalizeUsualPauses(saved?.usual_pauses ?? anchors);
+        set((state) => ({
+          routes: {
+            ...state.routes,
+            [routeId]: {
+              ...state.routes[routeId],
+              usualPauses: normalized,
+            },
+          },
+        }));
+        return normalized;
+      },
+
+      applyRouteChange: async (routeId, change) => {
+        // "My route changed" (services/routeChangeService.js,
+        // checklist item 52): the service stamps street_reset_date
+        // and the re-asked total stops on the route record, and
+        // verifies the stamp read back. Here the route entry
+        // picks up the stamp and the count, and its day-type
+        // street averages recompute from the days the new stamp
+        // leaves standing. History itself is never rewritten.
         try {
-          await deleteRouteService(routeId);
+          const saved = await applyRouteChangeService(routeId, change);
 
-          const state = get();
-          const newRoutes = { ...state.routes };
-          delete newRoutes[routeId];
-
-          const remainingRoutes = Object.values(newRoutes);
-          const newCurrentRouteId = remainingRoutes.length > 0 ? remainingRoutes[0].id : null;
-          const newCurrentRoute = remainingRoutes.length > 0 ? remainingRoutes[0].routeNumber : null;
-
-          set({
-            routes: newRoutes,
-            currentRouteId: newCurrentRouteId,
-            currentRoute: newCurrentRoute,
-            history: remainingRoutes.length > 0 ? remainingRoutes[0].history || [] : [],
-            averages: remainingRoutes.length > 0 ? remainingRoutes[0].averages || {} : {},
+          set((state) => {
+            const existing = state.routes[routeId] || {};
+            const history = existing.history
+              || (state.currentRouteId === routeId ? state.history : [])
+              || [];
+            const averages = history.length
+              ? calculateRouteAverages(daysOnOrAfterRouteChange(history, saved.streetResetDate))
+              : (existing.averages || {});
+            const next = {
+              routes: {
+                ...state.routes,
+                [routeId]: {
+                  ...existing,
+                  streetResetDate: saved.streetResetDate,
+                  stops: saved.stops,
+                  averages,
+                },
+              },
+            };
+            if (state.currentRouteId === routeId) next.averages = averages;
+            return next;
           });
 
-          if (newCurrentRouteId && (!remainingRoutes[0].history || remainingRoutes[0].history.length === 0)) {
-            await get().loadRouteHistory(newCurrentRouteId);
-          }
+          return saved;
+        } catch (error) {
+          console.error('Error applying route change:', error);
+          throw error;
+        }
+      },
+
+      deleteRoute: async (routeId) => {
+        // The one shared delete (services/routeDeleteService.js,
+        // checklist item 51): it refuses the route the carrier
+        // is currently on and any route with a day still open,
+        // removes the enumerated record set with verification,
+        // and moves the server's active flag when the deleted
+        // route held it. The current route is never the deleted
+        // one (the service refuses it), so the device's current
+        // pointer is left exactly as it is; the old silent
+        // switch to the first remaining route is gone.
+        try {
+          const result = await deleteRouteEverywhere(routeId, {
+            currentRouteId: get().currentRouteId,
+          });
+
+          const newRoutes = { ...get().routes };
+          delete newRoutes[routeId];
+          set({ routes: newRoutes });
+
+          try { clearRouteLocalKeys(routeId); } catch { /* best effort */ }
+
+          return result;
         } catch (error) {
           console.error('Error deleting route:', error);
           throw error;

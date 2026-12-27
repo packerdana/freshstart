@@ -1,4 +1,6 @@
 import { toLocalDateKey } from '../utils/dateKey';
+import { isReturnToOfficeWaypoint } from '../utils/recoveredDay';
+import { activeAnchorSegments, recordedPauseSlots } from '../utils/usualPauses';
 import { fetchWaypointHistory, calculateWaypointAveragesFromDeliveries } from './waypointHistoryService';
 import {
   rankSimilarDays,
@@ -52,13 +54,17 @@ async function similarSegments(names, routeId, options) {
       .filter((d) => (d.waypoint_timings?.length || 0) >= 2);
   };
 
-  let ranking = rankSimilarDays({ todayMail, history, targetDateStr: target, weights });
+  // Route change (checklist item 52): the route's street_reset_date
+  // stamp rides in on the options; segment sampling never reaches
+  // across it, including on the widened retry below.
+  const streetResetDate = options?.streetResetDate ?? null;
+  let ranking = rankSimilarDays({ todayMail, history, targetDateStr: target, weights, streetResetDate });
   if (!ranking) return null;
   let days = await withTimings(ranking.ranked);
 
   if (days.length < MIN_POOL_DAYS_WITH_TIMINGS && !ranking.poolInfo.widened) {
     const widened = rankSimilarDays({
-      todayMail, history, targetDateStr: target, weights, forceWiden: true,
+      todayMail, history, targetDateStr: target, weights, forceWiden: true, streetResetDate,
     });
     if (widened) {
       const widenedDays = await withTimings(widened.ranked);
@@ -96,7 +102,10 @@ async function similarSegments(names, routeId, options) {
  * the pool widened, and the live pace — so screens can say it plainly
  * (describeSimilarWaypointInfo) instead of the number just moving.
  *
- * options: { todayMail, history, targetDateStr, breakEvents, weights }
+ * options: { todayMail, history, targetDateStr, breakEvents, weights,
+ *   usualPauses } — usualPauses is the route's anchored usual breaks
+ *   and lunch (utils/usualPauses); it only ever takes segments OUT
+ *   of the live pace evidence, never adds time.
  * Without today's volumes and the route's history the chain keeps the
  * old recent-average segments; every current caller passes them.
  */
@@ -170,16 +179,33 @@ export async function predictWaypointTimesDetailed(waypoints, startTime, routeId
     if (actualMs[i] && actualMs[i - 1] && segments[i]?.minutes != null) {
       completedSegments.push({
         name: names[i],
+        endIndex: i,
         predictedMinutes: segments[i].minutes,
         startMs: actualMs[i - 1],
         endMs: actualMs[i],
       });
     }
   }
+  // Usual breaks and lunch (Dec 27, 2026): the carrier's anchored
+  // marks resolve to segment positions whose pace evidence is set
+  // aside, the same as a recorded pause. A slot recorded with the
+  // timer today replaces its anchor (the recorded event's own
+  // timestamps do the work through breakEvents above). Anchors are
+  // positions only: nothing here touches waypointPauseMinutes, so an
+  // anchor can never stack a second pause on top of the one already
+  // inside the learned segment times. A mark before the first stop
+  // resolves to no segment end (that stretch is never pace evidence)
+  // and only shows up in the resolution's active/replaced slots.
+  const anchors = activeAnchorSegments({
+    anchors: options?.usualPauses ?? null,
+    recordedSlots: recordedPauseSlots(options?.breakEvents || []),
+    waypoints: input,
+  });
   const pace = computeLivePace(
-    completedSegments, options?.breakEvents || [], waypointPauseMinutes
+    completedSegments, options?.breakEvents || [], waypointPauseMinutes,
+    anchors.segmentEnds
   );
-  info = { ...info, pace, lines: null };
+  info = { ...info, pace, usualPauses: anchors, lines: null };
   info.lines = describeSimilarWaypointInfo(info);
 
   // Waypoint predictions should pause for breaks/lunch.
@@ -204,11 +230,14 @@ export async function predictWaypointTimesDetailed(waypoints, startTime, routeId
 }
 
 export function estimateReturnTime(waypoints, predictions, startTime) {
-  const returnWaypoint = predictions.find(p => {
-    const name = p.address || p.name;
-    const lower = name?.toLowerCase?.() || '';
-    return name === 'Return to PO' || name === 'Return to Post Office' || lower.includes('return');
-  });
+  // The one Return to Office finder (utils/recoveredDay, shared with
+  // the Street screen and the recovered-day close): sequence 99, or a
+  // name carrying both "return" and "post office". The loose
+  // name-contains-"return" match that used to live here could anchor
+  // the headline clock-out to a mid-route return-to-sender stop
+  // (checklist item 8, Dec 27, 2026). No match keeps the old answer:
+  // null, no return estimate, rather than a guess.
+  const returnWaypoint = predictions.find(p => isReturnToOfficeWaypoint(p));
 
   if (!returnWaypoint || !returnWaypoint.predictedTime) {
     return null;

@@ -20,6 +20,19 @@ import {
   findTodayMatch,
   nextFreeSequence,
 } from '../../utils/waypointTemplateSync';
+import {
+  USUAL_PAUSE_SLOTS,
+  USUAL_PAUSE_LABELS,
+  BEFORE_FIRST_STOP,
+  normalizeUsualPauses,
+  slotAfterSequence,
+  slotBeforeFirstStop,
+  usualPauseLine,
+  usualPauseBeforeFirstLine,
+  withUsualPause,
+  swapUsualPauseSequences,
+} from '../../utils/usualPauses';
+import useRouteStore from '../../stores/routeStore';
 import { getLocalDateString } from '../../utils/time';
 
 /**
@@ -41,9 +54,47 @@ export default function RouteWaypointSetupModal({ route, onClose }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [editing, setEditing] = useState(null); // template row or 'new'
-  const [form, setForm] = useState({ name: '', sequence_number: 2, notes: '' });
+  const [form, setForm] = useState({ name: '', sequence_number: 2, notes: '', usualPause: '' });
+  // Usual breaks and lunch (Dec 27, 2026): this route's anchored
+  // marks, { break1, lunch, break2 } of sequence numbers or null.
+  const [anchors, setAnchors] = useState(() => normalizeUsualPauses(route?.usualPauses));
 
   const routeId = route?.id;
+
+  // Save a new set of marks through the store, so the prediction
+  // screens see them without a reload. A failure (for example the
+  // database column is not there yet) is said plainly and never
+  // undoes the stop change that went with it.
+  const saveAnchors = async (next) => {
+    try {
+      const saved = await useRouteStore.getState().setRouteUsualPauses(routeId, next);
+      setAnchors(saved);
+      return true;
+    } catch (e) {
+      console.warn('[waypoint setup] usual pause save failed:', e?.message || e);
+      setMsg('Your stop saved, but the usual break and lunch marks did not. They need a small app update on our side first; your stops are fine.');
+      return false;
+    }
+  };
+
+  // The before-first-stop position (Dec 27, 2026): a pause that sits
+  // before the first stop on the list, like a break taken after
+  // loading and before leaving the office. It belongs to no stop, so
+  // it is set on its own row above the list. Picking a slot that is
+  // marked after a stop moves it here, the same takeover rule as
+  // everywhere else; picking "No usual pause" clears it.
+  const saveBeforeFirst = async (slot) => {
+    let next = anchors;
+    if (slot) {
+      next = withUsualPause(next, slot, BEFORE_FIRST_STOP);
+    } else {
+      const held = slotBeforeFirstStop(anchors);
+      if (held) next = withUsualPause(next, held, null);
+    }
+    if (JSON.stringify(next) === JSON.stringify(anchors)) return;
+    setBusy(true);
+    try { await saveAnchors(next); } finally { setBusy(false); }
+  };
 
   const reload = useCallback(async () => {
     if (!routeId) return;
@@ -75,13 +126,18 @@ export default function RouteWaypointSetupModal({ route, onClose }) {
 
   const startAdd = () => {
     setEditing('new');
-    setForm({ name: '', sequence_number: nextFreeSequence(templates), notes: '' });
+    setForm({ name: '', sequence_number: nextFreeSequence(templates), notes: '', usualPause: '' });
     setMsg('');
   };
 
   const startEdit = (t) => {
     setEditing(t);
-    setForm({ name: t.name || '', sequence_number: t.sequence_number, notes: t.notes || '' });
+    setForm({
+      name: t.name || '',
+      sequence_number: t.sequence_number,
+      notes: t.notes || '',
+      usualPause: slotAfterSequence(anchors, t.sequence_number) || '',
+    });
     setMsg('');
   };
 
@@ -124,6 +180,21 @@ export default function RouteWaypointSetupModal({ route, onClose }) {
           }
         });
       }
+      // Usual pause mark, per the form's answer. Editing first
+      // clears the mark this stop held, then sets the chosen one at
+      // the stop's (possibly new) number, so a mark follows its
+      // stop when the stop is renumbered.
+      let nextAnchors = anchors;
+      if (editing !== 'new') {
+        const held = slotAfterSequence(anchors, editing.sequence_number);
+        if (held) nextAnchors = withUsualPause(nextAnchors, held, null);
+      }
+      if (form.usualPause) {
+        nextAnchors = withUsualPause(nextAnchors, form.usualPause, fields.sequence_number);
+      }
+      if (JSON.stringify(nextAnchors) !== JSON.stringify(anchors)) {
+        await saveAnchors(nextAnchors);
+      }
       setEditing(null);
       await reload();
     } catch (e) {
@@ -138,6 +209,9 @@ export default function RouteWaypointSetupModal({ route, onClose }) {
     setBusy(true);
     try {
       await deleteTemplate(t.id);
+      // A usual pause mark on a stop that is gone goes with it.
+      const held = slotAfterSequence(anchors, t.sequence_number);
+      if (held) await saveAnchors(withUsualPause(anchors, held, null));
       await syncToday(async (today) => {
         const match = findTodayMatch(today, t);
         // A stop already tapped today is history. Leave it on today.
@@ -167,6 +241,11 @@ export default function RouteWaypointSetupModal({ route, onClose }) {
       // the numbers its history was recorded under.
       await updateTemplate(row.id, { sequence_number: other.sequence_number });
       await updateTemplate(other.id, { sequence_number: row.sequence_number });
+      // Usual pause marks follow their stops through the swap.
+      const swapped = swapUsualPauseSequences(anchors, row.sequence_number, other.sequence_number);
+      if (JSON.stringify(swapped) !== JSON.stringify(anchors)) {
+        await saveAnchors(swapped);
+      }
       await syncToday(async (today) => {
         const a = findTodayMatch(today, row);
         const b = findTodayMatch(today, other);
@@ -245,6 +324,36 @@ export default function RouteWaypointSetupModal({ route, onClose }) {
               </Button>
             </div>
           ) : (
+            <>
+            <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg mb-2">
+              <p className="text-sm font-semibold text-gray-900">Before your first stop</p>
+              {slotBeforeFirstStop(anchors) && (
+                <p className="text-xs font-semibold text-blue-700">
+                  {usualPauseBeforeFirstLine(slotBeforeFirstStop(anchors))}
+                </p>
+              )}
+              <label className="block text-xs font-medium text-gray-600 mt-2">
+                Usual pause before your first stop
+                <select
+                  value={slotBeforeFirstStop(anchors) || ''}
+                  onChange={(e) => saveBeforeFirst(e.target.value)}
+                  disabled={busy}
+                  className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg bg-white"
+                >
+                  <option value="">No usual pause</option>
+                  {USUAL_PAUSE_SLOTS.map((slot) => (
+                    <option key={slot} value={slot}>{USUAL_PAUSE_LABELS[slot]}</option>
+                  ))}
+                </select>
+                <span className="block mt-1 font-normal text-gray-500">
+                  Take the same break after loading, before you head out? Mark it
+                  once here. That stretch is before your first stop, so it never
+                  counted in your pace between stops. RouteWise just knows that
+                  slot is your usual one. A day you record it somewhere else, the
+                  recorded one counts instead.
+                </span>
+              </label>
+            </div>
             <div className="space-y-2 mb-4">
               {templates.map((t, i) => (
                 <div key={t.id} className="flex items-center gap-2 p-3 bg-gray-50 border border-gray-200 rounded-lg">
@@ -252,6 +361,11 @@ export default function RouteWaypointSetupModal({ route, onClose }) {
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-semibold text-gray-900 truncate">{t.name}</p>
                     {t.notes && <p className="text-xs text-gray-500 truncate">{t.notes}</p>}
+                    {slotAfterSequence(anchors, t.sequence_number) && (
+                      <p className="text-xs font-semibold text-blue-700 truncate">
+                        {usualPauseLine(slotAfterSequence(anchors, t.sequence_number))}
+                      </p>
+                    )}
                   </div>
                   <button onClick={() => move(i, -1)} disabled={busy || i === 0} className="p-1.5 text-gray-500 disabled:opacity-30" aria-label="Move earlier">
                     <ChevronUp className="w-4 h-4" />
@@ -268,6 +382,7 @@ export default function RouteWaypointSetupModal({ route, onClose }) {
                 </div>
               ))}
             </div>
+            </>
           )}
 
           {editing ? (
@@ -297,6 +412,25 @@ export default function RouteWaypointSetupModal({ route, onClose }) {
                 placeholder="Notes (optional)"
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg"
               />
+              <label className="block text-xs font-medium text-gray-600">
+                Usual pause after this stop
+                <select
+                  value={form.usualPause}
+                  onChange={(e) => setForm({ ...form, usualPause: e.target.value })}
+                  className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg bg-white"
+                >
+                  <option value="">No usual pause</option>
+                  {USUAL_PAUSE_SLOTS.map((slot) => (
+                    <option key={slot} value={slot}>{USUAL_PAUSE_LABELS[slot]}</option>
+                  ))}
+                </select>
+                <span className="block mt-1 font-normal text-gray-500">
+                  If you take the same break or lunch after this stop most days, mark it
+                  once here. RouteWise then knows that stretch holds your pause, with no
+                  timer to tap. A day you record it somewhere else, the recorded one
+                  counts instead.
+                </span>
+              </label>
               <div className="flex gap-2">
                 <Button variant="secondary" onClick={() => setEditing(null)} className="flex-1">Cancel</Button>
                 <Button onClick={saveForm} disabled={busy} className="flex-1">{busy ? 'Saving…' : 'Save stop'}</Button>

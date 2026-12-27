@@ -72,10 +72,12 @@ assert.equal(normalizeStationZip(null), '');
 // Opt-in defaults OFF, from every source shape.
 assert.equal(normalizeCarrierProfile({ user_id: ME }).directoryVisible, false);
 assert.equal(normalizeCarrierProfile({ userId: ME, name: 'Dana' }).directoryVisible, false);
-// Setup-profile shape (name / officeZip) normalizes too.
+// Setup-profile shape (name / officeZip) normalizes too. (The
+// expected shape gained `hidden: false` with the Hide switch,
+// 2026.12.47: a row with no hidden field is simply not hidden.)
 assert.deepEqual(
   normalizeCarrierProfile({ id: ME, name: '  Dana   Olson ', officeZip: '54601' }),
-  { userId: ME, displayName: 'Dana Olson', stationZip: '54601', directoryVisible: false, updatedAt: null },
+  { userId: ME, displayName: 'Dana Olson', stationZip: '54601', directoryVisible: false, hidden: false, updatedAt: null },
 );
 // Table shape (snake_case) normalizes too.
 assert.equal(

@@ -4,15 +4,16 @@ import useRouteStore from '../../stores/routeStore';
 import useAuthStore from '../../stores/authStore';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
-import CreateRouteModal from '../shared/CreateRouteModal';
+import AddRouteFlow from '../shared/AddRouteFlow';
 import EditRouteModal from '../shared/EditRouteModal';
+import DeleteRouteDialog from '../shared/DeleteRouteDialog';
 
 export default function RoutesScreen() {
-  const { routes, currentRouteId, createRoute, updateRoute, deleteRoute, switchToRoute, loadUserRoutes } = useRouteStore();
+  const { routes, currentRouteId, updateRoute, switchToRoute, loadUserRoutes } = useRouteStore();
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [selectedRoute, setSelectedRoute] = useState(null);
-  const [deleteConfirm, setDeleteConfirm] = useState(null);
+  const [routeToDelete, setRouteToDelete] = useState(null);
 
   const routesList = Object.values(routes);
 
@@ -56,10 +57,6 @@ export default function RoutesScreen() {
     }
   };
 
-  const handleCreateRoute = async (routeData) => {
-    await createRoute(routeData);
-  };
-
   const handleUpdateRoute = async (routeId, updates) => {
     await updateRoute(routeId, updates);
   };
@@ -69,37 +66,14 @@ export default function RoutesScreen() {
     setIsEditModalOpen(true);
   };
 
-  const handleDeleteClick = async (routeId) => {
-    if (deleteConfirm === routeId) {
-      try {
-        const route = routes?.[routeId] || routesList.find((r) => r?.id === routeId) || null;
-        const rn = route?.routeNumber || route?.route_number || '';
-        const expected = String(rn || '').trim();
-
-        const typed = window.prompt(
-          `SAFETY CHECK\n\nType the route number to delete${expected ? ` ("${expected}")` : ''}:`
-        );
-
-        if (typed == null) {
-          // user cancelled
-          return;
-        }
-
-        if (expected && String(typed).trim() !== expected) {
-          alert('Route number did not match. Delete cancelled.');
-          return;
-        }
-
-        await deleteRoute(routeId);
-      } catch (e) {
-        alert(e?.message || String(e));
-      } finally {
-        setDeleteConfirm(null);
-      }
-    } else {
-      setDeleteConfirm(routeId);
-      setTimeout(() => setDeleteConfirm(null), 3000);
-    }
+  // Deleting a route opens the shared in-app confirmation
+  // (checklist item 51). The old flow armed this button for 3
+  // seconds and then asked through a native prompt dialog, and
+  // either gate could fail without a word; the dialog states
+  // the cost, the guard refusals, and the type-the-number check
+  // in the open, and the delete runs only from its confirm.
+  const handleDeleteClick = (route) => {
+    setRouteToDelete(route);
   };
 
   const handleRouteSelect = (routeId) => {
@@ -221,13 +195,9 @@ export default function RoutesScreen() {
                     <Edit2 size={20} />
                   </button>
                   <button
-                    onClick={() => handleDeleteClick(route.id)}
-                    className={`p-2 rounded-lg transition-colors ${
-                      deleteConfirm === route.id
-                        ? 'bg-red-600 text-white'
-                        : 'text-gray-600 hover:text-red-600 hover:bg-red-50'
-                    }`}
-                    title={deleteConfirm === route.id ? 'Click again to confirm' : 'Delete route'}
+                    onClick={() => handleDeleteClick(route)}
+                    className="p-2 rounded-lg transition-colors text-gray-600 hover:text-red-600 hover:bg-red-50"
+                    title="Delete route"
                   >
                     <Trash2 size={20} />
                   </button>
@@ -238,10 +208,12 @@ export default function RoutesScreen() {
         </div>
       )}
 
-      <CreateRouteModal
+      {/* Adding a route runs the guided setup flow shared with
+          first-login setup (checklist item 55), replacing the old
+          CreateRouteModal form. */}
+      <AddRouteFlow
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
-        onCreateRoute={handleCreateRoute}
       />
 
       <EditRouteModal
@@ -253,6 +225,13 @@ export default function RoutesScreen() {
         onUpdateRoute={handleUpdateRoute}
         route={selectedRoute}
       />
+
+      {routeToDelete && (
+        <DeleteRouteDialog
+          route={routeToDelete}
+          onClose={() => setRouteToDelete(null)}
+        />
+      )}
     </div>
   );
 }

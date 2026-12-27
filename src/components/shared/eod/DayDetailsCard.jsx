@@ -15,8 +15,10 @@ import { createDayNote } from '../../../services/dayNotesService';
  *
  *  Two jobs, both about the day reading the way a carrier reads it:
  *   - Lunch. Day totals count lunch out (utils/dayMarks.js has the
- *     rule). This card shows what came out of today and carries the
- *     No lunch taken switch for a day where no lunch was taken.
+ *     rule). This card states the day's lunch as a fact, taken first
+ *     because taken is the normal case (Dec 27, 2026: Dana read the
+ *     old layout as being asked whether he had skipped lunch), and
+ *     carries the no-lunch mark for a day where no lunch was taken.
  *   - Short days. When the day lands under eight hours, the card says
  *     so plainly and offers one-tap marks for why: annual leave, sick
  *     leave, LWOP, left early. Sick leave opens a note line (a
@@ -105,19 +107,19 @@ export default function DayDetailsCard({ reportData }) {
         )}
         {overFloor && !noLunch && (
           <p>
-            Lunch came out of today's total: {lunchMinutes} minutes, your route's lunch.
-            The day reads {formatMinutesAsTime(net)}.
+            Lunch: taken. {lunchMinutes} minutes came out of today's total, so the day
+            reads {formatMinutesAsTime(net)}.
           </p>
         )}
         {overFloor && noLunch && (
           <p>
-            You marked today No lunch taken, so nothing came out. The day reads the
+            Lunch: not taken. Nothing came out of today's total, so the day reads the
             full {formatMinutesAsTime(gross)}.
           </p>
         )}
         {overFloor && (
           <Button onClick={toggleNoLunch} variant="secondary" disabled={busy} className="w-full">
-            {noLunch ? 'Undo: I did take a lunch' : 'I did not take a lunch'}
+            {noLunch ? 'Undo: I did take a lunch' : 'Mark as no lunch taken'}
           </Button>
         )}
       </div>

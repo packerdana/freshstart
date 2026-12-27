@@ -1,18 +1,23 @@
 import { useState, useEffect, useMemo } from 'react';
 import { format } from 'date-fns';
-import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug, CloudSun, Hand, Sun, Flag, MessageCircle, DollarSign } from 'lucide-react';
+import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug, CloudSun, Hand, Sun, Flag, MessageCircle, DollarSign, RefreshCw, EyeOff } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import RouteSetupModal from '../shared/RouteSetupModal';
+import AddRouteFlow from '../shared/AddRouteFlow';
 import RouteEvaluationModal from '../shared/RouteEvaluationModal';
 import DeleteTestDataModal from '../shared/DeleteTestDataModal';
 import DiagnosticsModal from '../shared/DiagnosticsModal';
 import RouteWaypointSetupModal from '../shared/RouteWaypointSetupModal';
 import useAuthStore from '../../stores/authStore';
 import useRouteStore from '../../stores/routeStore';
-import { createRoute, updateRoute, deleteRoute } from '../../services/routeHistoryService';
+import { updateRoute } from '../../services/routeHistoryService';
+import DeleteRouteDialog from '../shared/DeleteRouteDialog';
+import RouteChangedDialog from '../shared/RouteChangedDialog';
+import { formatRouteChangeDate } from '../../utils/routeChange';
 import { getRouteLocation, saveRouteLocation } from '../../services/weatherService';
-import { listDayFlags, createDayFlag, updateDayFlag } from '../../services/dayFlagsService';
+import { listDayFlags, createDayFlag, updateDayFlag, countFlagDays, deleteDayFlag } from '../../services/dayFlagsService';
+import { getStreetTimeSummaryByDate } from '../../services/streetTimeHistoryService';
 import { MIN_FLAG_DAYS } from '../../services/perRouteModelService';
 import { activeDayFlags, canAddDayFlag, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX, MAX_DAY_FLAGS_PER_ROUTE } from '../../utils/dayFlags';
 import { backfillWeatherForRoute } from '../../services/weatherBackfillService';
@@ -28,6 +33,7 @@ import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisO
 import { officePaceFromHistory } from '../../utils/departPrediction';
 import { payStepOptions, hourlyRateFor, isPayConfigured, paySummaryLabel, formatMoney } from '../../utils/payEstimate';
 import { WhatsNewModal } from '../shared/WhatsNew';
+import { NotificationsPage, ExportDataPage, PrivacySecurityPage } from '../shared/SettingsInfoPages';
 import { useDisplayPref } from '../../utils/displayPrefs';
 
 // On/off row for a display mode, rendered as a real switch so it is
@@ -63,12 +69,22 @@ function DisplayModeToggle({ icon: Icon, title, description, checked, onChange }
 // archive a flag that stopped happening, or add a new one. History
 // follows the flag's id, so a rename never orphans past days. The
 // morning check-off itself lives on Today, next to the boxholder.
+// Dec 27, 2026: adding a flag asks whether it is a boxholder (the
+// answer rides the definition; checking a boxholder flag on Today
+// checks the day's boxholder too), and a flag can be deleted for
+// good next to Archive. Deleting a boxholder flag rolls its days
+// into normal boxholder days; a flag that never answered the
+// question gets asked it at delete time.
 function DayFlagsManager({ routeId }) {
   const [flags, setFlags] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [newName, setNewName] = useState('');
   const [newWeekday, setNewWeekday] = useState('');
+  const [newBoxholder, setNewBoxholder] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteCount, setDeleteCount] = useState(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -102,14 +118,38 @@ function DayFlagsManager({ routeId }) {
       const flag = await createDayFlag(routeId, {
         name,
         usualWeekday: newWeekday === '' ? null : parseInt(newWeekday, 10),
+        isBoxholder: newBoxholder === '' ? null : newBoxholder === 'yes',
       });
       if (flag) {
         setFlags((prev) => [...prev, flag]);
         setNewName('');
         setNewWeekday('');
+        setNewBoxholder('');
       }
     } finally {
       setBusy(false);
+    }
+  };
+
+  const startDelete = async (flag) => {
+    setDeleteTarget(flag);
+    setDeleteCount(null);
+    const count = await countFlagDays(routeId, flag.id);
+    setDeleteCount(count);
+  };
+
+  const confirmDelete = async (rollIntoBoxholder) => {
+    if (!deleteTarget || deleteBusy) return;
+    setDeleteBusy(true);
+    try {
+      const result = await deleteDayFlag(routeId, deleteTarget.id, { rollIntoBoxholder });
+      if (result) {
+        setFlags((prev) => prev.filter((f) => f.id !== deleteTarget.id));
+        setDeleteTarget(null);
+        setDeleteCount(null);
+      }
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -124,7 +164,9 @@ function DayFlagsManager({ routeId }) {
         Your own named day markers (a weekly newspaper, ADVO days). Check them off on
         Today next to the boxholder; after {MIN_FLAG_DAYS} flagged days the app learns what the
         day costs in street time. The usual day is only a reminder tag — it never
-        checks the box for you.
+        checks the box for you. If a flag is itself a boxholder, say so when you add
+        it: checking that flag on Today then checks the day's boxholder too, so the
+        second check cannot be missed.
       </p>
 
       {flags.length === 0 && (
@@ -158,6 +200,9 @@ function DayFlagsManager({ routeId }) {
                 <option key={label} value={i}>{label}</option>
               ))}
             </select>
+            {flag.isBoxholder === true && (
+              <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full">boxholder</span>
+            )}
             <button
               type="button"
               disabled={busy}
@@ -166,9 +211,62 @@ function DayFlagsManager({ routeId }) {
             >
               {flag.archived ? 'Restore' : 'Archive'}
             </button>
+            <button
+              type="button"
+              disabled={busy || deleteBusy}
+              onClick={() => startDelete(flag)}
+              className="text-xs text-red-600 font-medium hover:text-red-800"
+            >
+              Delete
+            </button>
           </div>
         ))}
       </div>
+
+      {deleteTarget && (
+        <div className="mt-3 p-3 bg-red-50 border border-red-200 rounded-lg">
+          <p className="text-sm font-semibold text-red-900">Delete {deleteTarget.name} for good?</p>
+          <p className="text-xs text-red-800 mt-1">
+            {deleteCount == null
+              ? 'Counting the days that carry this flag…'
+              : deleteCount === 0
+                ? 'No days carry this flag. '
+                : `${deleteCount} ${deleteCount === 1 ? 'day carries' : 'days carry'} this flag. `}
+            {deleteCount != null && deleteTarget.isBoxholder === true
+              ? 'Those days will become normal boxholder days.'
+              : deleteCount != null && deleteTarget.isBoxholder === false
+                ? 'Those days will become plain days.'
+                : ''}
+          </p>
+          {deleteTarget.isBoxholder == null && deleteCount != null ? (
+            <>
+              <p className="text-xs text-red-800 mt-2">
+                This flag was made before RouteWise asked: was it a door-to-door boxholder?
+              </p>
+              <div className="flex flex-wrap gap-2 mt-2">
+                <Button size="sm" onClick={() => confirmDelete(true)} disabled={deleteBusy}>
+                  Yes, make them boxholder days
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => confirmDelete(false)} disabled={deleteBusy}>
+                  No, just delete it
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => setDeleteTarget(null)} disabled={deleteBusy}>
+                  Cancel
+                </Button>
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-wrap gap-2 mt-2">
+              <Button size="sm" onClick={() => confirmDelete(deleteTarget.isBoxholder === true)} disabled={deleteBusy || deleteCount == null}>
+                {deleteBusy ? 'Deleting…' : 'Delete flag'}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => setDeleteTarget(null)} disabled={deleteBusy}>
+                Cancel
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
 
       {canAddDayFlag(flags) ? (
         <div className="flex flex-wrap items-center gap-2 mt-3">
@@ -191,6 +289,18 @@ function DayFlagsManager({ routeId }) {
               <option key={label} value={i}>{label}</option>
             ))}
           </select>
+          <label className="text-xs text-gray-600" htmlFor="new-flag-boxholder">Is this a boxholder?</label>
+          <select
+            id="new-flag-boxholder"
+            value={newBoxholder}
+            onChange={(e) => setNewBoxholder(e.target.value)}
+            className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
+            aria-label="Is this a boxholder?"
+          >
+            <option value="">Not answered</option>
+            <option value="yes">Yes, a boxholder</option>
+            <option value="no">No</option>
+          </select>
           <Button size="sm" onClick={handleAdd} disabled={!newName.trim() || busy}>
             Add flag
           </Button>
@@ -204,18 +314,23 @@ function DayFlagsManager({ routeId }) {
   );
 }
 
-// Station directory & messaging (Dec 23, 2026): the opt-in that
-// puts a carrier in their station's directory. Default is NOT
-// listed, and it stays that way until the carrier turns it on here.
-// The name and ZIP start from the setup profile (name / officeZip);
-// saving writes the carrier_profiles row the directory reads, and
-// mirrors the same answers back into the setup profile.
+// Office directory & messaging (Dec 23, 2026; tier 1, Dec 27,
+// 2026): the directory covers the carrier's whole office (an office
+// can span several ZIPs) and a carrier is listed by default; the
+// listing toggle below is the opt-out. The Hide switch at the top
+// is the absolute way out: nobody can find or text a hidden
+// carrier, App Help excepted. The name and ZIP start from the setup
+// profile (name / officeZip); saving writes the carrier_profiles
+// row the directory reads, and mirrors the same answers back into
+// the setup profile.
 function StationMessagesSettings() {
   const user = useAuthStore((state) => state.user);
   const [loaded, setLoaded] = useState(false);
   const [displayName, setDisplayName] = useState('');
   const [stationZip, setStationZip] = useState('');
   const [visible, setVisible] = useState(false);
+  const [hidden, setHidden] = useState(false);
+  const [wasHidden, setWasHidden] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [blocked, setBlocked] = useState([]);
@@ -230,6 +345,8 @@ function StationMessagesSettings() {
         setDisplayName(profile.displayName || '');
         setStationZip(profile.stationZip || '');
         setVisible(!!profile.directoryVisible);
+        setHidden(!!profile.hidden);
+        setWasHidden(!!profile.hidden);
       }
       const ids = await listMyBlockedIds(user);
       if (!cancelled && ids.size > 0) {
@@ -245,6 +362,16 @@ function StationMessagesSettings() {
 
   const handleSave = async () => {
     if (!user?.id || busy) return;
+    // Hiding is the one answer on this card that changes what other
+    // carriers can do right away, so it gets one plain confirmation
+    // when it is newly turned on (the app's window.confirm pattern,
+    // same as block and leave). Turning it back off needs none.
+    if (hidden && !wasHidden) {
+      const ok = window.confirm(
+        'While you are hidden, other carriers cannot find you or send you messages, including in threads you already have. You can turn this off any time.'
+      );
+      if (!ok) return;
+    }
     setBusy(true);
     setMsg('');
     try {
@@ -252,14 +379,24 @@ function StationMessagesSettings() {
         displayName,
         stationZip,
         directoryVisible: visible,
+        hidden,
       });
       if (saved) {
         setDisplayName(saved.displayName);
         setStationZip(saved.stationZip);
         setVisible(saved.directoryVisible);
-        setMsg(saved.directoryVisible
-          ? 'Saved. You are listed in your station directory now.'
-          : 'Saved. You are not listed in the station directory.');
+        // Until the Hide migration is applied the saved row cannot
+        // carry a hidden column back (it reads false), while the
+        // setup mirror does hold the answer; keep the switch as the
+        // carrier just set it rather than flipping it back off.
+        const savedHidden = !!saved.hidden || hidden;
+        setHidden(savedHidden);
+        setWasHidden(savedHidden);
+        setMsg(savedHidden
+          ? 'Saved. You are hidden. Other carriers cannot find or text you.'
+          : saved.directoryVisible
+            ? 'Saved. You are listed in your office directory now.'
+            : 'Saved. You are not listed in the office directory.');
       } else {
         setMsg('That did not save to the account. Your answers are kept in your setup on this device; try again when you have signal.');
       }
@@ -282,7 +419,7 @@ function StationMessagesSettings() {
         </div>
         <div>
           <h3 className="text-lg font-bold text-gray-900">Station Messages</h3>
-          <p className="text-xs text-gray-600">Text carriers at your station, and App Help</p>
+          <p className="text-xs text-gray-600">Text carriers at your office, and App Help</p>
         </div>
       </div>
 
@@ -290,14 +427,23 @@ function StationMessagesSettings() {
         <p className="text-sm text-gray-500">Loading…</p>
       ) : (
         <div className="space-y-3">
+          <DisplayModeToggle
+            icon={EyeOff}
+            title="Hide me from all carriers"
+            description="Nobody can find you or text you: not your office, not by ZIP, not by request. App Help still works."
+            checked={hidden}
+            onChange={setHidden}
+          />
           <p className="text-sm text-gray-700">
-            The station directory lists carriers at your own station who chose
-            to be listed, so you can text each other one to one. It is{' '}
-            <b>off unless you turn it on</b>. Messages are carrier to carrier
-            only — nothing here is visible to management, and the directory
-            shows only the name you pick and your station ZIP. There are no
-            push notifications yet, so replies wait in the Texts tab until
-            you open it.
+            The office directory lists carriers across your whole office,
+            every ZIP in it, so you can text each other one to one. You are{' '}
+            <b>listed by default</b>; turn the listing off below if you do not
+            want to be, or hide above to leave messaging entirely. Messages
+            are carrier to carrier only — nothing here is visible to
+            management, and the directory shows only the name you pick and
+            the ZIP of the side you work out of. There are no push
+            notifications yet, so replies wait in the Texts tab until you
+            open it.
           </p>
           <div>
             <label htmlFor="msgDisplayName" className="text-xs font-semibold text-gray-700">Name shown in the directory</label>
@@ -322,11 +468,14 @@ function StationMessagesSettings() {
               onChange={(e) => setStationZip(e.target.value)}
               className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono"
             />
+            <p className="text-xs text-gray-500 mt-1">
+              If your office has more than one ZIP, enter the ZIP of the side you work out of. You will see carriers from your whole office.
+            </p>
           </div>
           <DisplayModeToggle
             icon={MessageCircle}
-            title="List me in my station directory"
-            description="Other carriers at your station can see your name and text you. Off is the default."
+            title="List me in my office directory"
+            description="Carriers in your office can see your name and text you. On unless you turn it off."
             checked={visible}
             onChange={setVisible}
           />
@@ -618,16 +767,44 @@ export default function SettingsScreen() {
   const [gloveMode, setGloveMode] = useDisplayPref('gloveMode');
   const [sunlightMode, setSunlightMode] = useDisplayPref('sunlightMode');
   const { history, currentRoute, currentRouteId, routes, loadUserRoutes, activateRoute } = useRouteStore();
+  // Data Summary's Days Tracked (Dec 27, 2026): the TRUE total for the
+  // current route, counted the same way the History summary counts
+  // (every day with worked time on it, history rows plus days that
+  // only have timer records). The store's history is capped at the
+  // most recent 90 rows, so its length is a loading window, never a
+  // total; the card shows a placeholder until the real count lands.
+  const [daysTrackedTotal, setDaysTrackedTotal] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    setDaysTrackedTotal(null);
+    if (!currentRouteId) return undefined;
+    getStreetTimeSummaryByDate(currentRouteId)
+      .then((rows) => { if (!cancelled) setDaysTrackedTotal(Array.isArray(rows) ? rows.length : null); })
+      .catch(() => { if (!cancelled) setDaysTrackedTotal(null); });
+    return () => { cancelled = true; };
+  }, [currentRouteId]);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [showRouteModal, setShowRouteModal] = useState(false);
+  const [showAddRouteFlow, setShowAddRouteFlow] = useState(false);
   const [showEvaluationModal, setShowEvaluationModal] = useState(false);
   const [showDeleteDataModal, setShowDeleteDataModal] = useState(false);
   const [showDiagnosticsModal, setShowDiagnosticsModal] = useState(false);
   const [editingRoute, setEditingRoute] = useState(null);
+  const [routeToDelete, setRouteToDelete] = useState(null);
+  const [routeToChange, setRouteToChange] = useState(null);
   const [waypointRoute, setWaypointRoute] = useState(null);
   const [flagsRouteId, setFlagsRouteId] = useState(null);
   const [stampCopied, setStampCopied] = useState(false);
   const [showWhatsNew, setShowWhatsNew] = useState(false);
+  // The three Preferences pages (item 18): 'notifications' | 'export'
+  // | 'privacy' | null. One page open at a time.
+  const [settingsPage, setSettingsPage] = useState(null);
+  const goToStationMessages = () => {
+    setSettingsPage(null);
+    requestAnimationFrame(() => {
+      document.getElementById('station-messages-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
   const stamp = currentBuildStamp();
   const copyStamp = async () => {
     try {
@@ -733,17 +910,6 @@ export default function SettingsScreen() {
     }
   };
 
-  const handleCreateRoute = async (routeData) => {
-    try {
-      const newRoute = await createRoute(routeData);
-      await loadUserRoutes();
-      setShowRouteModal(false);
-    } catch (error) {
-      console.error('Failed to create route:', error);
-      throw error;
-    }
-  };
-
   const handleUpdateRoute = async (routeData) => {
     try {
       await updateRoute(editingRoute.id, routeData);
@@ -761,21 +927,14 @@ export default function SettingsScreen() {
     setShowRouteModal(true);
   };
 
-  const handleDeleteRoute = async (route) => {
-    if (route.id === currentRouteId) {
-      alert('Cannot delete the active route. Please set another route as active first.');
-      return;
-    }
-
-    if (confirm(`Delete Route ${route.routeNumber}? This will also delete all history for this route.`)) {
-      try {
-        await deleteRoute(route.id);
-        await loadUserRoutes();
-      } catch (error) {
-        console.error('Failed to delete route:', error);
-        alert('Failed to delete route. Please try again.');
-      }
-    }
+  // Deleting a route opens the shared in-app confirmation
+  // (checklist item 51), the same one the Routes screen uses.
+  // Settings used to run its own native confirm over a second,
+  // divergent delete implementation; both are gone, and the
+  // guard refusals (the route you are on, a day still open)
+  // live in the shared flow where both screens get them.
+  const handleDeleteRoute = (route) => {
+    setRouteToDelete(route);
   };
 
   const handleDeleteDataSuccess = async (results) => {
@@ -845,10 +1004,7 @@ export default function SettingsScreen() {
             <p className="text-xs text-gray-600">Manage your delivery routes</p>
           </div>
           <Button
-            onClick={() => {
-              setEditingRoute(null);
-              setShowRouteModal(true);
-            }}
+            onClick={() => setShowAddRouteFlow(true)}
             variant="secondary"
             className="flex items-center gap-2"
           >
@@ -864,10 +1020,7 @@ export default function SettingsScreen() {
               <p className="text-gray-600 mb-2">No routes configured</p>
               <p className="text-sm text-gray-500 mb-4">Create your first route to start tracking</p>
               <Button
-                onClick={() => {
-                  setEditingRoute(null);
-                  setShowRouteModal(true);
-                }}
+                onClick={() => setShowAddRouteFlow(true)}
                 className="mx-auto"
               >
                 <Plus className="w-4 h-4 mr-2" />
@@ -902,6 +1055,11 @@ export default function SettingsScreen() {
                       {route.manualStreetTime && (
                         <div className="col-span-2 text-blue-600 font-medium">
                           Est. Street Time: {Math.floor(route.manualStreetTime / 60)}h {route.manualStreetTime % 60}m
+                        </div>
+                      )}
+                      {route.streetResetDate && (
+                        <div className="col-span-2 text-blue-600 font-medium">
+                          Route changed {formatRouteChangeDate(route.streetResetDate)}: street learning counts from that day.
                         </div>
                       )}
                     </div>
@@ -940,6 +1098,13 @@ export default function SettingsScreen() {
                     >
                       <Flag className="w-3 h-3" />
                       Day flags
+                    </button>
+                    <button
+                      onClick={() => setRouteToChange(route)}
+                      className="text-xs text-blue-600 font-medium hover:text-blue-700 flex items-center gap-1"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      My route changed
                     </button>
                     {route.id === currentRouteId && (
                       <button
@@ -1048,8 +1213,8 @@ export default function SettingsScreen() {
         </div>
         <div className="space-y-3">
           <div className="flex justify-between items-center p-3 bg-gray-50 rounded-lg">
-            <span className="text-sm font-semibold text-gray-700">Routes Tracked</span>
-            <span className="text-xl font-bold text-gray-900">{history?.length || 0}</span>
+            <span className="text-sm font-semibold text-gray-700">Days Tracked</span>
+            <span className="text-xl font-bold text-gray-900">{daysTrackedTotal == null ? '…' : daysTrackedTotal}</span>
           </div>
           <div className="flex justify-between items-center p-3 bg-gray-50 rounded-lg">
             <span className="text-sm font-semibold text-gray-700">Account Status</span>
@@ -1095,17 +1260,22 @@ export default function SettingsScreen() {
               </div>
             </div>
           </button>
-          <button className="w-full flex items-center justify-between p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-left">
+          <button
+            onClick={() => setSettingsPage('notifications')}
+            className="w-full flex items-center justify-between p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-left"
+          >
             <div className="flex items-center gap-3">
               <Bell className="w-5 h-5 text-gray-600" />
               <div>
                 <p className="text-sm font-semibold text-gray-900">Notifications</p>
-                <p className="text-xs text-gray-600">Manage alerts and reminders</p>
+                <p className="text-xs text-gray-600">Alerts inside the app</p>
               </div>
             </div>
-            <span className="text-xs text-gray-500">Coming Soon</span>
           </button>
-          <button className="w-full flex items-center justify-between p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-left">
+          <button
+            onClick={() => setSettingsPage('export')}
+            className="w-full flex items-center justify-between p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-left"
+          >
             <div className="flex items-center gap-3">
               <Download className="w-5 h-5 text-gray-600" />
               <div>
@@ -1113,22 +1283,25 @@ export default function SettingsScreen() {
                 <p className="text-xs text-gray-600">Download your route history</p>
               </div>
             </div>
-            <span className="text-xs text-gray-500">Coming Soon</span>
           </button>
-          <button className="w-full flex items-center justify-between p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-left">
+          <button
+            onClick={() => setSettingsPage('privacy')}
+            className="w-full flex items-center justify-between p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-left"
+          >
             <div className="flex items-center gap-3">
               <Shield className="w-5 h-5 text-gray-600" />
               <div>
                 <p className="text-sm font-semibold text-gray-900">Privacy & Security</p>
-                <p className="text-xs text-gray-600">Manage your data and privacy</p>
+                <p className="text-xs text-gray-600">Your account, and who can see what</p>
               </div>
             </div>
-            <span className="text-xs text-gray-500">Coming Soon</span>
           </button>
         </div>
       </Card>
 
-      <StationMessagesSettings />
+      <div id="station-messages-settings">
+        <StationMessagesSettings />
+      </div>
 
       <PayEstimateSettings />
 
@@ -1203,14 +1376,59 @@ export default function SettingsScreen() {
 
       {showWhatsNew && <WhatsNewModal showPast onClose={() => setShowWhatsNew(false)} />}
 
+      {settingsPage === 'notifications' && (
+        <NotificationsPage onClose={() => setSettingsPage(null)} />
+      )}
+      {settingsPage === 'export' && (
+        <ExportDataPage onClose={() => setSettingsPage(null)} />
+      )}
+      {settingsPage === 'privacy' && (
+        <PrivacySecurityPage
+          onClose={() => setSettingsPage(null)}
+          onOpenExport={() => setSettingsPage('export')}
+          onGoToStationMessages={goToStationMessages}
+        />
+      )}
+
+      {routeToDelete && (
+        <DeleteRouteDialog
+          route={routeToDelete}
+          onClose={() => setRouteToDelete(null)}
+          onDeleted={async () => { await loadUserRoutes(); }}
+        />
+      )}
+
+      {routeToChange && (
+        <RouteChangedDialog
+          route={routeToChange}
+          onClose={() => setRouteToChange(null)}
+          onSaved={async ({ openWaypoints } = {}) => {
+            const target = routeToChange;
+            setRouteToChange(null);
+            await loadUserRoutes();
+            if (openWaypoints && target) {
+              setWaypointRoute(useRouteStore.getState().routes[target.id] || target);
+            }
+          }}
+        />
+      )}
+
+      {/* RouteSetupModal is edit-only now: creating a route runs
+          the guided setup flow shared with first-login setup
+          (checklist item 55), opened by the Add Route buttons. */}
       <RouteSetupModal
         isOpen={showRouteModal}
         onClose={() => {
           setShowRouteModal(false);
           setEditingRoute(null);
         }}
-        onSave={editingRoute ? handleUpdateRoute : handleCreateRoute}
+        onSave={handleUpdateRoute}
         editRoute={editingRoute}
+      />
+
+      <AddRouteFlow
+        isOpen={showAddRouteFlow}
+        onClose={() => setShowAddRouteFlow(false)}
       />
 
       <RouteEvaluationModal

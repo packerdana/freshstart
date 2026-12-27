@@ -7,7 +7,7 @@ import useRouteStore from '../../stores/routeStore';
 import { supabase } from '../../lib/supabase';
 import { getStreetTimeSummaryByDate, getOperationCodesForDate, formatDuration } from '../../services/streetTimeHistoryService';
 import { setExcludeFromAverages, patchDayDailyLog, applyShortDayMark } from '../../services/dataQualityService';
-import { SHORT_DAY_MARKS, shortDayMarkLabel, withNoLunch } from '../../utils/dayMarks';
+import { SHORT_DAY_MARKS, shortDayMarkLabel, withNoLunch, isShortDay } from '../../utils/dayMarks';
 import { useDayDeletion } from '../../hooks/useDayDeletion';
 import { formatMinutesAsTime } from '../../utils/time';
 import { VOLUME_FIELDS, formatVolume, hasRecordedVolumes } from '../../utils/historySummary';
@@ -21,6 +21,7 @@ import { getTossedSegmentsForDate, restoreSegmentSampleById, getTossedCountsByDa
 import { stuckFlagsByDate, stuckFlagFromOpCode, STUCK_CODE } from '../../utils/stuckFlags';
 import { notesByDate } from '../../utils/dayNotes';
 import { getLocalDateString } from '../../utils/time';
+import { isBeforeRouteChange } from '../../utils/routeChange';
 
 export default function StreetTimeHistoryScreen() {
   const [loading, setLoading] = useState(false);
@@ -41,6 +42,9 @@ export default function StreetTimeHistoryScreen() {
   const [dayToDelete, setDayToDelete] = useState(null);
   const [deleteResult, setDeleteResult] = useState(null);
   const [routeName, setRouteName] = useState(null);
+  // Route change (checklist item 52): the route's street_reset_date
+  // stamp, for the "Before the change" day-card chip.
+  const [streetResetDate, setStreetResetDate] = useState(null);
   const [showExclusionModal, setShowExclusionModal] = useState(false);
   const [exclusionModalDate, setExclusionModalDate] = useState(null);
   const [exclusionModalLoading, setExclusionModalLoading] = useState(false);
@@ -70,14 +74,15 @@ export default function StreetTimeHistoryScreen() {
       try {
         const { data, error } = await supabase
           .from('routes')
-          .select('route_number')
+          .select('route_number, street_reset_date')
           .eq('id', currentRouteId)
           .single();
-        
+
         if (error) throw error;
-        
+
         const displayName = data.route_number || currentRouteId.substring(0, 8) + '...';
         setRouteName(displayName);
+        setStreetResetDate(data.street_reset_date || null);
       } catch (error) {
         console.error('Failed to fetch route:', error);
         setRouteName(currentRouteId.substring(0, 8) + '...');
@@ -627,6 +632,13 @@ export default function StreetTimeHistoryScreen() {
                       const isExpanded = expandedDate === item.date;
                       const daysAgo = differenceInDays(new Date(), parseISO(item.date));
                       const totalTimeHHMM = formatMinutesAsTime(item.total_minutes);
+                      // Leave marks belong to short days only (Dec 27,
+                      // 2026, .56): on a full day the buttons just sat
+                      // there and read like the app was asking the
+                      // carrier to pick leave. A day already marked
+                      // keeps its buttons so the mark can be cleared.
+                      // total_minutes is already net of lunch.
+                      const showLeaveMarks = isShortDay(item.total_minutes) || !!item.short_day_reason;
 
                       return (
               <Card key={item.date} className="overflow-hidden">
@@ -659,6 +671,16 @@ export default function StreetTimeHistoryScreen() {
 {item.short_day_reason && (
   <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
     {shortDayMarkLabel(item.short_day_reason)}
+  </p>
+)}
+{item.salvaged && (
+  <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded">
+    Salvaged day: street time not recorded
+  </p>
+)}
+{streetResetDate && isBeforeRouteChange(item.date, streetResetDate) && (
+  <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-gray-700 bg-gray-100 border border-gray-300 px-2 py-0.5 rounded">
+    Before the change
   </p>
 )}
 {(routeNotesByDate.get(item.date) || []).length > 0 && (
@@ -871,7 +893,10 @@ export default function StreetTimeHistoryScreen() {
                         short-day marks, editable after the fact. The
                         total above already has lunch out on days over
                         six hours unless the day is marked No lunch
-                        taken; leave marks also set the exclusion. */}
+                        taken; leave marks also set the exclusion. The
+                        leave marks and their footnote render only on
+                        a short day, or a day already marked (.56, Dec
+                        27, 2026); No lunch taken stays on every day. */}
                     <div className="mb-3 p-3 rounded-lg border border-gray-200 bg-gray-50">
                       <p className="text-sm font-bold text-gray-900">Day details</p>
                       <p className="text-xs text-gray-600 mt-0.5">
@@ -892,7 +917,7 @@ export default function StreetTimeHistoryScreen() {
                         >
                           No lunch taken
                         </button>
-                        {SHORT_DAY_MARKS.map((m) => (
+                        {showLeaveMarks && SHORT_DAY_MARKS.map((m) => (
                           <button
                             key={m.id}
                             onClick={(e) => { e.stopPropagation(); handleShortDayMark(item, m.id); }}
@@ -906,9 +931,11 @@ export default function StreetTimeHistoryScreen() {
                           </button>
                         ))}
                       </div>
-                      <p className="text-xs text-gray-500 mt-2">
-                        Annual leave, sick leave, and LWOP also keep the day out of your averages. Tap a mark again to clear it.
-                      </p>
+                      {showLeaveMarks && (
+                        <p className="text-xs text-gray-500 mt-2">
+                          Annual leave, sick leave, and LWOP also keep the day out of your averages. Tap a mark again to clear it.
+                        </p>
+                      )}
                     </div>
                     {/* Tossed segment samples (Dana, Dec 26, 2026):
                         times between stops the carrier tossed at End

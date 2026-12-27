@@ -27,7 +27,10 @@ import { formatUtcAsChicago } from '../../utils/timezone';
 import { deriveOfficeTimeMinutes, findFirst721 } from '../../utils/deriveOfficeTime';
 import { buildExpandedDayHistoryRows, shouldUseFixedCoreRows } from '../../utils/dayHistoryDisplay';
 import { isSidewaysDay } from '../../utils/sideways';
-import { lunchDeduction, isNoLunch } from '../../utils/dayMarks';
+import { lunchDeduction, isNoLunch, grossDayMinutes } from '../../utils/dayMarks';
+import { typicalPmOfficeMinutes } from '../../utils/paidCrossings';
+import { isSalvagedDay } from '../../utils/recoveredDay';
+import { isBeforeRouteChange, formatRouteChangeDate } from '../../utils/routeChange';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate } from '../../utils/offRoute';
 import { Clock, TrendingUp, Calendar, Package, Timer, Target, Activity, Award, AlertTriangle, Shield, Trophy, History as HistoryIcon } from 'lucide-react';
@@ -43,6 +46,11 @@ function formatDurationMinutes(totalMinutes) {
 
 export default function StatsScreen() {
   const { history, averages, currentRoute, todayInputs, loading, error, activeRoute, getCurrentRouteConfig, currentRouteId, waypoints, routes, loadRouteHistory } = useRouteStore();
+
+  // Route change (checklist item 52): the route's street_reset_date
+  // stamp, when it has one. Street figures on this screen count
+  // post-change days only; office figures keep the whole history.
+  const routeChangeStamp = getCurrentRouteConfig?.()?.streetResetDate ?? null;
 
   const [fixDayOpen, setFixDayOpen] = useState(false);
   const [fixDaySaving, setFixDaySaving] = useState(false);
@@ -240,11 +248,15 @@ export default function StatsScreen() {
   // TEST BUILD: per-route impact summary from this route's own fitted model.
   const routeImpact = useMemo(() => {
     try {
-      return getRouteImpactSummary(history || [], activeDayFlags(statsDayFlags).map((f) => ({ id: f.id, name: f.name })));
+      return getRouteImpactSummary(
+        history || [],
+        activeDayFlags(statsDayFlags).map((f) => ({ id: f.id, name: f.name })),
+        { streetResetDate: routeChangeStamp }
+      );
     } catch {
       return null;
     }
-  }, [history, statsDayFlags]);
+  }, [history, statsDayFlags, routeChangeStamp]);
 
   const volumeRows = useMemo(() => {
     // routeStore.loadRouteHistory loads ~90 days by default
@@ -340,8 +352,10 @@ export default function StatsScreen() {
   // currentTime ticks every second and these do not need to.
   // Paid hours follow the one lunch rule (utils/dayMarks.js) at this
   // route's own lunch length, same as the History totals (Dec 25, 2026).
+  // The off-route map rides into all three cards so the lunch floor
+  // test sees the whole worked day, helping included (Dec 26, 2026).
   const statsLunchMinutes = Number(getCurrentRouteConfig()?.lunchDuration ?? 30) || 0;
-  const overEight = useMemo(() => overEightByWeekday(history || [], new Date(), undefined, statsLunchMinutes), [history, statsLunchMinutes]);
+  const overEight = useMemo(() => overEightByWeekday(history || [], new Date(), undefined, statsLunchMinutes, offRouteMap), [history, statsLunchMinutes, offRouteMap]);
   const weekHours = useMemo(() => workweekHours(hoursHistory || history || [], new Date(), offRouteMap, statsLunchMinutes), [hoursHistory, history, offRouteMap, statsLunchMinutes]);
   const hoursByWeek = useMemo(() => recentWorkweeks(hoursHistory || history || [], new Date(), 10, offRouteMap, statsLunchMinutes), [hoursHistory, history, offRouteMap, statsLunchMinutes]);
 
@@ -376,7 +390,14 @@ export default function StatsScreen() {
     // actually worked. Best day is raw street too, but skips
     // assistance days entirely (Dana, Dec 25, 2026): a help day's low
     // street time is the helper's work, not the carrier's own best.
-    const adjustedStreet = helpAdjustedStreetMinutes(safeHistory);
+    // Route change (checklist item 52): on a changed route the
+    // street averages and Best Performance read post-change days
+    // only; the volume averages and overtime above and below keep
+    // the whole history, they are not street figures.
+    const streetHistory = routeChangeStamp
+      ? safeHistory.filter((d) => !isBeforeRouteChange(d.date, routeChangeStamp))
+      : safeHistory;
+    const adjustedStreet = helpAdjustedStreetMinutes(streetHistory);
     const avgStreetTime = meanOfUsable(adjustedStreet);
 
     // Overtime: anything past tour length (default 8.5h) counts as OT.
@@ -401,9 +422,9 @@ export default function StatsScreen() {
 
     const avgOvertime = totalOvertime / totalDays;
 
-    const bestDay = bestPerformanceDay(safeHistory);
+    const bestDay = bestPerformanceDay(safeHistory, { streetResetDate: routeChangeStamp });
 
-    const avgLast7Street = meanOfUsable(safeHistory
+    const avgLast7Street = meanOfUsable(streetHistory
       .map((day, i) => ({ day, street: adjustedStreet[i] }))
       .filter(({ day }) => (new Date() - new Date(day.date)) / (1000 * 60 * 60 * 24) <= 7)
       .map(({ street }) => street));
@@ -424,7 +445,7 @@ export default function StatsScreen() {
       console.error('[StatsScreen] stats calc failed:', e);
       return null;
     }
-  }, [history, routes, currentRouteId, activeRoute?.id, currentRoute?.id]);
+  }, [history, routes, currentRouteId, activeRoute?.id, currentRoute?.id, routeChangeStamp]);
 
   const suspiciousDays = useMemo(() => {
     const safeHistory = (history || []).filter(Boolean);
@@ -557,6 +578,13 @@ export default function StatsScreen() {
     if (!history || history.length === 0) return null;
 
     const days = history.filter((d) => {
+      // A salvaged day (street time dropped, finished parts kept)
+      // is not an average full day: leaving it in would quietly
+      // shrink this composition by a street time nobody claimed
+      // (team proposal, Dec 27, 2026). Its office minutes still
+      // count where office time is measured on its own (the
+      // office pace pairs), just not in an all-in day average.
+      if (isSalvagedDay(d)) return false;
       const st = d.streetTimeNormalized ?? d.street_time_normalized ?? d.streetTime ?? d.street_time;
       const hasAny = (d.officeTime ?? d.office_time ?? 0) > 0 || (st ?? 0) > 0 || (d.pmOfficeTime ?? d.pm_office_time ?? 0) > 0;
       return hasAny;
@@ -571,21 +599,29 @@ export default function StatsScreen() {
     // 722/744 are the carrier's own office time either way.
     const adjustedAll = helpAdjustedStreetMinutes(history);
     const streetByDay = new Map(history.map((d, i) => [d, adjustedAll[i]]));
-    const street721Raw = meanOfUsable(days.map((d) => streetByDay.get(d)));
-    const pm744Samples = days
-      .map((d) => Number(d.pmOfficeTime ?? d.pm_office_time ?? 0) || 0)
-      .filter((n) => n > 0)
-      .slice(0, 30);
-
-    const pm744 = avg(pm744Samples.length ? pm744Samples : days.map((d) => Number(d.pmOfficeTime ?? d.pm_office_time ?? 0) || 0));
-
-    // P85 cap for 744 (last 30 days) to reduce "helping others" outliers.
-    let pm744P85 = 0;
-    if (pm744Samples.length) {
-      const sorted = [...pm744Samples].sort((a, b) => a - b);
-      const idx = Math.max(0, Math.min(sorted.length - 1, Math.ceil(0.85 * sorted.length) - 1));
-      pm744P85 = Math.round(sorted[idx]);
-    }
+    // Route change (checklist item 52): the 721 line is a street
+    // figure, so on a changed route it averages the post-change
+    // days in this composition only; the 722/744 lines above and
+    // below keep every day. With no post-change day yet the street
+    // figure is null, not a number built on the old territory.
+    const streetSubset = routeChangeStamp
+      ? days.filter((d) => !isBeforeRouteChange(d.date, routeChangeStamp))
+      : days;
+    const street721Raw = streetSubset.length
+      ? meanOfUsable(streetSubset.map((d) => streetByDay.get(d)))
+      : null;
+    // 744 the way the prediction itself figures it (aligned to
+    // the .38 setup, Dec 27, 2026): the typical PM office is the
+    // route MEDIAN of the last 30 days, from the one place the
+    // rule lives (utils/paidCrossings.js typicalPmOfficeMinutes),
+    // and P85 survives only as the labeled cushion the safe
+    // headline adds on top. This block used to cap its own average
+    // at its own inline P85, a second and different 744 rule; the
+    // average is still returned for display, but the composition
+    // below builds on the median, the figure the app itself uses.
+    const pmTypical = typicalPmOfficeMinutes(days);
+    const pm744 = pmTypical.avg;
+    const pm744P85 = pmTypical.p85;
 
     // Lunch rule (Dana, Dec 25, 2026; utils/dayMarks.js): a day's
     // lunch comes out of its total only when the day ran over six
@@ -594,29 +630,45 @@ export default function StatsScreen() {
     // length, not the old flat 30 off every day alike, so this total
     // reads the same way the History totals do.
     const routeLunch = Number(getCurrentRouteConfig()?.lunchDuration ?? 30) || 0;
-    const lunchAvg = avg(days.map((d) => lunchDeduction({
-      grossMinutes: (Number(d.officeTime ?? d.office_time ?? 0) || 0)
-        + (Number(d.streetTime ?? d.street_time ?? 0) || 0)
-        + (Number(d.pmOfficeTime ?? d.pm_office_time ?? 0) || 0),
+    // The lunch average belongs to the street line it is taken
+    // out of, so on a changed route it averages the same
+    // post-change subset; unstamped it is every day, as before.
+    const lunchAvg = avg(streetSubset.map((d) => lunchDeduction({
+      // The floor test sees the WHOLE worked day (Dana, Dec 26,
+      // 2026, .30): the shared grossDayMinutes over the day's
+      // fields under their codes, the day's recorded helping
+      // minutes (736) included, built exactly the way
+      // paidMinutesOfDay builds it. This site used to test
+      // own-route minutes only, so a day that crossed six hours
+      // only with helping counted kept its lunch in this average
+      // while History and the pay paths took it out.
+      grossMinutes: grossDayMinutes({
+        '722': Number(d.officeTime ?? d.office_time ?? 0) || 0,
+        '721': Number(d.streetTime ?? d.street_time ?? 0) || 0,
+        '744': Number(d.pmOfficeTime ?? d.pm_office_time ?? 0) || 0,
+        '736': Number(offRouteMap?.[d.date]?.minutes || 0) || 0,
+      }),
       lunchMinutes: routeLunch,
       noLunch: isNoLunch(d),
     })));
-    const street721Adjusted = Math.max(0, street721Raw - lunchAvg);
+    const street721Adjusted = street721Raw == null ? null : Math.max(0, street721Raw - lunchAvg);
 
-    const total = am722 + street721Adjusted + pm744;
+    const total = street721Adjusted == null ? null : am722 + street721Adjusted + pmTypical.used;
 
     return {
       days: days.length,
+      streetDays: streetSubset.length,
+      streetResetDate: routeChangeStamp,
       am722: Math.round(am722),
-      street721Raw: Math.round(street721Raw),
-      street721: Math.round(street721Adjusted),
+      street721Raw: street721Raw == null ? null : Math.round(street721Raw),
+      street721: street721Adjusted == null ? null : Math.round(street721Adjusted),
       pm744: Math.round(pm744),
       pm744P85,
-      pm744Used: pm744P85 ? Math.min(Math.round(pm744), pm744P85) : Math.round(pm744),
-      total: Math.round(total),
+      pm744Used: pmTypical.used,
+      total: total == null ? null : Math.round(total),
       lunchDeductedMinutes: Math.round(lunchAvg),
     };
-  }, [history]);
+  }, [history, routeChangeStamp, offRouteMap]);
 
   const predictionAccuracy = useMemo(() => {
     const safeHistory = (history || []).filter(Boolean);
@@ -807,11 +859,20 @@ export default function StatsScreen() {
               From {routeImpact.cleanDays} days of this route's own history, help days included help-adjusted (assistance minutes added back at 1.15×).
               Letters and flats don't move street time on any route with enough data — they're office time.
             </p>
+            {routeImpact.streetResetDate ? (
+              <p className="text-sm text-gray-500 mt-1">
+                Counted since the route changed on {formatRouteChangeDate(routeImpact.streetResetDate)}: street
+                learning restarted that day, so only days since then are in these numbers.
+              </p>
+            ) : null}
           </>
         ) : (
           <p className="text-sm text-gray-700">
             The test model is still learning this route — it needs {routeImpact?.daysNeeded ?? 15} clean
             days of history and has {routeImpact?.cleanDays ?? 0} so far. The numbers below still work as before.
+            {routeImpact?.streetResetDate ? (
+              <> Those are days since the route changed on {formatRouteChangeDate(routeImpact.streetResetDate)}.</>
+            ) : null}
           </p>
         )}
       </Card>
@@ -900,7 +961,9 @@ export default function StatsScreen() {
         <p className="text-xs text-gray-500 mt-3">
           The paid total splits two ways, and both parts are paid: time on your own route (722 + 721 + 744
           minus lunch on days over six hours) and time helping other routes (recorded relay assistance and
-          collections). Together they are the total above. NS-day work, leave and training are not in this
+          collections). Together they are the total above. A short day marked annual or sick leave counts a
+          full paid 8 here, because the leave fills the rest of the day; a short day marked LWOP or left
+          early counts the hours worked. NS-day work, leave and training are not in this
           log, so payroll can differ. Pay-period totals need one known pay period start date, so no period
           total is guessed here.
         </p>
@@ -1317,25 +1380,39 @@ export default function StatsScreen() {
             </div>
             <div className="bg-white/70 rounded-lg p-4">
               <p className="text-sm text-gray-600 mb-1">721 Street (minus lunch)</p>
-              <p className="text-xl font-bold text-gray-900">{averageTimes.street721}m</p>
-              <p className="text-sm text-gray-500 mt-1">Help-adjusted: {averageTimes.street721Raw}m</p>
+              {averageTimes.street721 != null ? (
+                <>
+                  <p className="text-xl font-bold text-gray-900">{averageTimes.street721}m</p>
+                  <p className="text-sm text-gray-500 mt-1">Help-adjusted: {averageTimes.street721Raw}m</p>
+                </>
+              ) : (
+                <p className="text-sm font-semibold text-gray-700">No street days since the change yet</p>
+              )}
             </div>
             <div className="bg-white/70 rounded-lg p-4">
               <p className="text-sm text-gray-600 mb-1">744 PM Office</p>
-              <p className="text-xl font-bold text-gray-900">{averageTimes.pm744}m</p>
+              <p className="text-xl font-bold text-gray-900">{averageTimes.pm744Used}m</p>
+              <p className="text-sm text-gray-500 mt-1">Typical day (median). Average: {averageTimes.pm744}m</p>
               {averageTimes.pm744P85 ? (
-                <p className="text-sm text-gray-500 mt-1">P85 cap: {averageTimes.pm744P85}m</p>
+                <p className="text-sm text-gray-500 mt-1">P85 cushion: {averageTimes.pm744P85}m</p>
               ) : null}
             </div>
             <div className="bg-white/70 rounded-lg p-4 border border-indigo-200">
               <p className="text-sm text-gray-600 mb-1">Average Route Time</p>
-              <p className="text-xl font-bold text-indigo-700">{formatMinutesAsTime(averageTimes.total)}</p>
+              <p className="text-xl font-bold text-indigo-700">{averageTimes.total != null ? formatMinutesAsTime(averageTimes.total) : '—'}</p>
               <p className="text-sm text-gray-500 mt-1">(722 + 721 − 30 + 744)</p>
               {averageTimes.pm744P85 ? (
-                <p className="text-sm text-gray-500 mt-1">Prediction uses min(avg 744, P85) = {averageTimes.pm744Used}m</p>
+                <p className="text-sm text-gray-500 mt-1">Your prediction figures the return with this typical 744. The safe headline adds the P85 cushion on top.</p>
               ) : null}
             </div>
           </div>
+          {averageTimes.streetResetDate ? (
+            <p className="text-xs text-gray-600 mt-3">
+              Street average counts your {averageTimes.streetDays} {averageTimes.streetDays === 1 ? 'day' : 'days'} since
+              the route changed on {formatRouteChangeDate(averageTimes.streetResetDate)}. Office averages still use
+              all your days: the change did not touch your office work.
+            </p>
+          ) : null}
         </Card>
       )}
 
@@ -1385,8 +1462,15 @@ export default function StatsScreen() {
 
               // Same lunch rule as the History totals (utils/dayMarks.js):
               // out only over six hours, never on a No lunch taken day.
+              // The floor test sees the WHOLE worked day (Dana, Dec 26,
+              // 2026, .30): the shared grossDayMinutes over this day's
+              // full code map, helping codes in and break rows out, the
+              // same gross History itself stored for the day. This site
+              // used to test 722 + 721 + 744 only, so a day that crossed
+              // six hours only with helping counted kept its lunch in
+              // this detail while the History total took it out.
               const lunch = lunchDeduction({
-                grossMinutes: m722 + m721 + m744,
+                grossMinutes: grossDayMinutes(codes),
                 lunchMinutes: Number(routes?.[currentRouteId]?.lunchDuration ?? 30) || 0,
                 noLunch: isNoLunch(hist),
               });
@@ -1450,6 +1534,16 @@ export default function StatsScreen() {
                         {isSidewaysDay(hist) ? (
                           <p className="inline-block text-xs font-bold text-amber-800 bg-amber-100 border border-amber-300 rounded px-1.5 py-0.5 mt-1">
                             Day went sideways
+                          </p>
+                        ) : null}
+                        {isSalvagedDay(hist) ? (
+                          <p className="inline-block text-xs font-bold text-teal-800 bg-teal-100 border border-teal-300 rounded px-1.5 py-0.5 mt-1 ml-1">
+                            Salvaged day: street time not recorded
+                          </p>
+                        ) : null}
+                        {routeChangeStamp && isBeforeRouteChange(d.date, routeChangeStamp) ? (
+                          <p className="inline-block text-xs font-bold text-gray-700 bg-gray-100 border border-gray-300 rounded px-1.5 py-0.5 mt-1 ml-1">
+                            Before the change
                           </p>
                         ) : null}
                         <p className="text-sm text-gray-600 mt-0.5">Route time: {formatMinutesAsTime(Math.round(total))}</p>

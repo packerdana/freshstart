@@ -1,10 +1,12 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Search, Plus, Download, Trash2, MapPin, Check, Clock, TrendingUp, TrendingDown, Calendar, Copy, AlertCircle, Flag, ChevronDown, ChevronRight } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import useRouteStore from '../../stores/routeStore';
 import { parseLocalDate, formatMinutesAsTime, getLocalDateString } from '../../utils/time';
 import { isValidPredictedMinutes, applyLiveOffsetToPredictedTime, shouldApplyLiveOffset, applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
+import { createLatestRunGuard } from '../../utils/latestRunGuard';
+import { isReturnToOfficeWaypoint } from '../../utils/recoveredDay';
 import { computeEndOfTourTimes } from '../../utils/endOfTour';
 
 function hhmmFromDate(date) {
@@ -28,6 +30,7 @@ import { paidHourCrossings, describePaidCrossings, typicalPmOfficeMinutes } from
 import { forgotTag, segmentHasPlannedEstimate } from '../../utils/forgotLearning';
 import { isSidewaysDay, isSidewaysActive, withSideways, isSidewaysAnchor, isOutOfOrderMark } from '../../utils/sideways';
 import { hasSidewaysExplainerGotIt, markSidewaysExplainerGotIt, hasCompletedSidewaysDay, sidewaysExplainerStartsCollapsed } from '../../utils/sidewaysExplainer';
+import { hasShownPauseRelearnNotice, markPauseRelearnNoticeShown, isCompletedHistoryDay, hasRecordedPauseEvent, shouldShowPauseRelearnNotice, PAUSE_RELEARN_NOTICE_TEXT } from '../../utils/pauseRelearnNotice';
 import { upsertTodayVolumes } from '../../services/todayVolumesService';
 import { getTodayRouteHistory } from '../../services/routeHistoryService';
 import { fetchPaceBaselineForDate } from '../../services/waypointHistoryService';
@@ -63,6 +66,14 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   const [waypointPredictions, setWaypointPredictions] = useState([]);
   const [waypointInfo, setWaypointInfo] = useState(null);
   const [anchorNote, setAnchorNote] = useState(null);
+  // Stale-schedule race guard (Dec 26, 2026): the schedule effect
+  // below is async and re-runs on every waypoint or input change,
+  // so a slow earlier run can finish after a newer one. Only the
+  // newest run may land its predictions.
+  const scheduleRunGuardRef = useRef(null);
+  if (!scheduleRunGuardRef.current) {
+    scheduleRunGuardRef.current = createLatestRunGuard();
+  }
   const [paceBaseline, setPaceBaseline] = useState(null);
   const [paceComparison, setPaceComparison] = useState(null);
   // Stop just tapped done this visit. Kept visible even on the Pending
@@ -212,6 +223,29 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
     setExplainerOpenOverride(false);
   };
 
+  // First recorded pause on an established route (Dec 27, 2026,
+  // utils/pauseRelearnNotice.js): a carrier who ran for months
+  // without the timer and starts recording gets one heads-up that
+  // stop times may run late while the app relearns, because the
+  // recorded pause can stack on segments that already contain it.
+  // Warn once per route on this device, never block. Marked shown
+  // when displayed; the Got it tap only closes it.
+  const [showRelearnNotice, setShowRelearnNotice] = useState(false);
+  useEffect(() => {
+    if (viewMode !== 'today' || !currentRouteId) return;
+    const storage = typeof window !== 'undefined' ? window.localStorage : null;
+    const completedDays = (history || []).filter(isCompletedHistoryDay).length;
+    const show = shouldShowPauseRelearnNotice({
+      completedDays,
+      recordedToday: hasRecordedPauseEvent(breakEvents),
+      alreadyShown: hasShownPauseRelearnNotice(storage, currentRouteId),
+    });
+    if (show) {
+      markPauseRelearnNoticeShown(storage, currentRouteId);
+      setShowRelearnNotice(true);
+    }
+  }, [viewMode, currentRouteId, history, breakEvents]);
+
   // One tap on, one tap off. Turning it on mid-day works the same as
   // in the morning. The store update is instant; the write-through
   // below makes the marker durable in route_history right away (the
@@ -350,13 +384,13 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
        * No need to calculate — just use the Return to PO waypoint's predicted time (with live offset).
        */
 
-      // Find Return to Post Office waypoint (seq 99, must include "return")
-      const returnToPostOffice = waypointPredictions.find(p => {
-        const seqNum = Number(p.sequence_number || 0);
-        const name = (p.address || p.name || '').toLowerCase();
-        // Be specific: must be seq 99 OR contain "return to" to avoid matching "Leave Post Office"
-        return seqNum === 99 || (name.includes('return') && name.includes('post office'));
-      });
+      // Find the Return to Post Office waypoint with the one shared
+      // finder (utils/recoveredDay): sequence 99, or a name carrying
+      // both "return" and "post office". The headline estimate
+      // (predictionService, through estimateReturnTime) uses the same
+      // finder, so the headline and this screen can no longer point
+      // at different stops (checklist item 8, Dec 27, 2026).
+      const returnToPostOffice = waypointPredictions.find(p => isReturnToOfficeWaypoint(p));
 
       if (!returnToPostOffice || !returnToPostOffice.predictedTime) {
         return null;
@@ -489,6 +523,10 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   }, [viewMode, waypointPredictions, todayInputs.startTimeOverride, routeConfig, history, breakEvents, scheduleOffset]);
 
   useEffect(() => {
+    // Every run takes the next id, including the empty-list run
+    // below: starting a newer run supersedes any run still in
+    // flight, whenever it happens to finish.
+    const runId = scheduleRunGuardRef.current.begin();
     async function loadPredictions() {
       if (!waypoints || waypoints.length === 0 || !currentRouteId) {
         setWaypointPredictions([]);
@@ -568,17 +606,33 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
           note = 'No volumes in yet, so these times still run off route start. Put today\'s mail in and they will run off your projected depart.';
         }
       }
+      // A newer run started while this one was computing: its
+      // schedule wins. Drop this stale one silently, before it can
+      // set the anchor note or the predictions below.
+      if (!scheduleRunGuardRef.current.isNewest(runId)) return;
       setAnchorNote(note);
 
       try {
         const pauseMinutes = Math.round((waypointPausedSeconds || 0) / 60);
         const { predictions, info } = await predictWaypointTimesDetailed(
           waypoints, startTimeForSchedule, currentRouteId, pauseMinutes, null,
-          { todayMail, history: history || [], breakEvents }
+          {
+            todayMail,
+            history: history || [],
+            breakEvents,
+            streetResetDate: routeConfig?.streetResetDate ?? null,
+            // Usual breaks and lunch anchors (Dec 27, 2026): the
+            // anchored segments sit out the live pace evidence.
+            usualPauses: routeConfig?.usualPauses ?? null,
+          }
         );
+        if (!scheduleRunGuardRef.current.isNewest(runId)) return;
         setWaypointPredictions(predictions);
         setWaypointInfo(info);
       } catch (error) {
+        // A superseded run that fails must not clear the newer
+        // run's schedule either.
+        if (!scheduleRunGuardRef.current.isNewest(runId)) return;
         console.error('[UI] Error loading predictions:', error);
         setWaypointPredictions([]);
         setWaypointInfo(null);
@@ -1476,6 +1530,15 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
               {paceComparison.delta < 0 ? '⬇️' : '⬆️'}
             </div>
           </div>
+        </Card>
+      )}
+
+      {viewMode === 'today' && showRelearnNotice && (
+        <Card className="mb-4">
+          <p className="text-sm text-gray-700">{PAUSE_RELEARN_NOTICE_TEXT}</p>
+          <Button variant="secondary" onClick={() => setShowRelearnNotice(false)} className="w-full mt-3">
+            Got it
+          </Button>
         </Card>
       )}
 

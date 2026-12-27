@@ -12,13 +12,15 @@ import EndOfDayReport from '../shared/EndOfDayReport';
 import ForgotRouteDialog from '../shared/ForgotRouteDialog';
 import Reason3996Modal from '../shared/Reason3996Modal';
 import { confidenceToMinutes } from '../../utils/predictionConfidence';
+import { createLatestRunGuard } from '../../utils/latestRunGuard';
+import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCapture';
+import { resolveCompletionClockOut } from '../../utils/completionClockOut';
 import { applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
 import useRouteStore from '../../stores/routeStore';
 import { upsertTodayVolumes } from '../../services/todayVolumesService';
 import { getTodayRouteHistory } from '../../services/routeHistoryService';
 import useBreakStore from '../../stores/breakStore';
 import useAuthStore from '../../stores/authStore';
-import { addMinutes } from '../../utils/time';
 import { calculateFullDayPrediction } from '../../services/predictionService';
 import { getWeatherContextForPrediction, maybeAutoBackfillWeather } from '../../services/weatherBackfillService';
 import { saveRouteHistory, getWeekTotalMinutes } from '../../services/routeHistoryService';
@@ -32,6 +34,8 @@ import { withSplitDay, buildTimeline, totalOfficeMinutes, isSplitDay } from '../
 import { deriveOfficeTimeMinutes } from '../../utils/deriveOfficeTime';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate, helpingRoutesOf } from '../../utils/offRoute';
+import { grossDayMinutes } from '../../utils/dayMarks';
+import { casedBoxholderUsesFootage } from '../../utils/casedBoxholder';
 import { DEFAULT_ROUTE_CONFIG } from '../../utils/constants';
 import { getLocalDateString, formatTimeAMPM, parseLocalDate } from '../../utils/time';
 import { supabase } from '../../lib/supabase';
@@ -44,12 +48,23 @@ import { DayNoteModal } from '../shared/DayNotes';
 import { decemberNumbersLine } from '../../services/perRouteModelService';
 import { listDayFlags, createDayFlag } from '../../services/dayFlagsService';
 import { getSegmentReviewForDate } from '../../services/segmentTossService';
+import CloseYesterdayCard from '../shared/CloseYesterdayCard';
+import { findOrphanedStreetDays } from '../../services/recoveredDayService';
+import { orphanSnoozeKey, isOrphanSnoozed } from '../../utils/recoveredDay';
 import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
-import { activeDayFlags, canAddDayFlag, isUsuallyOn, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX } from '../../utils/dayFlags';
+import { activeDayFlags, applyFlagToggle, canAddDayFlag, isUsuallyOn, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX } from '../../utils/dayFlags';
+import { learnedSprShare, autoSplitPackages, normalizeSprHandling } from '../../utils/sprSplit';
 
 export default function TodayScreen() {
   const { todayInputs, updateTodayInputs, history, getCurrentRouteConfig, currentRouteId, addHistoryEntry, waypoints, routeStarted, setRouteStarted, routes, switchToRoute, preRouteLoadingMinutes, streetPreloadSeconds, setStreetPreloadSeconds } = useRouteStore();
   const today = getLocalDateString();
+  // The learned SPR share for the Morning Inputs auto-split
+  // (Dec 27, 2026, utils/sprSplit): this route's own share from
+  // its saved days, or the flat 56 percent fallback until the
+  // route has enough days of its own. Today's own row is left
+  // out: its split is the thing being estimated, and a morning
+  // reload can put the in-progress row in history.
+  const sprShare = learnedSprShare((history || []).filter((day) => day?.date !== today));
   const waypointPausedSeconds = useBreakStore((state) => state.waypointPausedSeconds);
   // Break/lunch state as recorded, for the 30-Second End-of-Day Review
   // inside the End Tour dialog (display only; nothing here feeds a save).
@@ -110,8 +125,54 @@ export default function TodayScreen() {
   // BreaksScreen on mount; if Today is the first screen of the day, the
   // prediction below requests it once per mount instead.
   const loadHistoryRequestedRef = useRef(false);
+  // Stale-prediction race guard (Dec 26, 2026): loadPrediction is
+  // async and re-runs on every input change, so a slow earlier run
+  // can finish after a newer one. Only the newest run may land its
+  // prediction or write the morning snapshot.
+  const predictionRunGuardRef = useRef(null);
+  if (!predictionRunGuardRef.current) {
+    predictionRunGuardRef.current = createLatestRunGuard();
+  }
 
   const [showAssistancePrompt, setShowAssistancePrompt] = useState(false);
+  // Close yesterday (Dec 27, 2026): a past date whose street
+  // session is still open (End Tour forgotten) gets a card at the
+  // top of this screen. Detection is one lookup on load, here;
+  // the card itself (shared/CloseYesterdayCard) does the rest.
+  // Orphans surface one at a time, oldest first; "Not now"
+  // snoozes one for the rest of today and it returns tomorrow.
+  const [orphanDays, setOrphanDays] = useState([]);
+  const [orphanReload, setOrphanReload] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const found = await findOrphanedStreetDays();
+        if (cancelled) return;
+        const todayKey = getLocalDateString();
+        setOrphanDays((found || []).filter((o) => {
+          let snoozedOn = null;
+          try { snoozedOn = window.localStorage.getItem(orphanSnoozeKey(o.routeId, o.date)); } catch { /* no storage, show the card */ }
+          return !isOrphanSnoozed(snoozedOn, todayKey);
+        }));
+      } catch (e) {
+        // A failed lookup just means no card; the morning proceeds.
+        console.warn('[TodayScreen] Orphaned day lookup failed:', e?.message || e);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [orphanReload]);
+  const handleOrphanSnooze = (orphan) => {
+    try {
+      window.localStorage.setItem(orphanSnoozeKey(orphan.routeId, orphan.date), getLocalDateString());
+    } catch { /* storage unavailable: the state filter below still hides it for this visit */ }
+    setOrphanDays((prev) => prev.filter((o) => !(o.routeId === orphan.routeId && o.date === orphan.date)));
+  };
+  const handleOrphanClosed = () => {
+    // Re-run detection: the next orphaned day, if any, surfaces,
+    // and the closed one is gone from the lookup for good.
+    setOrphanReload((n) => n + 1);
+  };
   const [assistanceMinutesInput, setAssistanceMinutesInput] = useState('');
   const assistancePrefillRef = useRef({ auxiliaryAssistance: false, assistanceMinutes: 0 });
   const [showWorkOffRouteModal, setShowWorkOffRouteModal] = useState(false);
@@ -151,6 +212,7 @@ export default function TodayScreen() {
   const [showAddFlag, setShowAddFlag] = useState(false);
   const [newFlagName, setNewFlagName] = useState('');
   const [newFlagWeekday, setNewFlagWeekday] = useState('');
+  const [newFlagBoxholder, setNewFlagBoxholder] = useState('');
   const [flagBusy, setFlagBusy] = useState(false);
 
   useEffect(() => {
@@ -508,6 +570,10 @@ export default function TodayScreen() {
   };
 
   useEffect(() => {
+    // Every run takes the next id, including the no-input run
+    // below: starting a newer run supersedes any run still in
+    // flight, whenever it happens to finish.
+    const runId = predictionRunGuardRef.current.begin();
     async function loadPrediction() {
       const hasInput = todayInputs.dps || todayInputs.flats || todayInputs.letters ||
                        todayInputs.parcels || todayInputs.sprs;
@@ -531,6 +597,11 @@ export default function TodayScreen() {
         hasBoxholder: todayInputs.hasBoxholder || false,
         casedBoxholder: todayInputs.casedBoxholder || false,
         casedBoxholderType: todayInputs.casedBoxholderType || '',
+        // Footage stand-in for the cased boxholder piece count on
+        // routes with no total stops on file (Dana, Dec 26, 2026).
+        // It rides daily_log, the day's existing JSON store, so the
+        // volumes autosave carries it and hydration restores it.
+        casedBoxholderFeet: todayInputs.dailyLog?.casedBoxholderFeet || 0,
         // Day flags: today's checks plus this route's definitions, so
         // the per-route model can fit and apply learned flag costs.
         dayFlags: todayInputs.dayFlags || [],
@@ -649,40 +720,48 @@ export default function TodayScreen() {
       try {
         const pauseMinutes = Math.round((waypointPausedSeconds || 0) / 60);
         const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus, weatherCtx, { officeTimeBasis: officeBasis, splitDay: splitDayInfo });
+        // A newer run started while this one was computing: its
+        // result wins. Drop this stale one silently, before it can
+        // set the prediction or write the morning snapshot below.
+        if (!predictionRunGuardRef.current.isNewest(runId)) return;
         setPrediction(pred);
 
-        // Morning-number snapshot (Dana, Dec 17 2026). The live
-        // prediction recomputes all day, so what completion used to
-        // save was the last live estimate, never the number given
-        // in the morning. Keep updating this snapshot only while
-        // the route has not started and no waypoint is marked;
-        // the first mark freezes it. It rides dailyLog, which
+        // Morning-number capture (prediction study recommendation
+        // 7, Dec 27, 2026; it replaces the Dec 17, 2026 snapshot,
+        // which kept updating until the first mark and recorded no
+        // inputs). The live prediction recomputes all day, so the
+        // number a day is later judged against has to be frozen
+        // the first time the morning prediction is computed and
+        // shown, together with the mail inputs that produced it,
+        // and never overwritten after: first capture wins for the
+        // day (utils/morningCapture.js). It rides dailyLog, which
         // already autosaves to route_history, so no new column.
+        // The write stays behind the latest-run guard above, so
+        // only the newest run can capture, and it fires only under
+        // morning conditions (route not started, no waypoint
+        // marked): a mid-day recompute is not a morning number and
+        // can never become the capture.
         try {
           const state = useRouteStore.getState();
           const anyMarked = (state.waypoints || []).some((w) => w.status === 'completed' && w.delivery_time);
           if (pred?.clockOutTime instanceof Date && !state.routeStarted && !anyMarked) {
-            const hhmm = (d) => d.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' });
-            const snap = {
-              clockOut: hhmm(pred.clockOutTime),
-              pointClockOut: pred.pointClockOutTime instanceof Date ? hhmm(pred.pointClockOutTime) : null,
-              depart: pred.projectedDepartTime instanceof Date ? hhmm(pred.projectedDepartTime) : null,
-              officeMinutes: Math.round(pred.officeTime || 0) || null,
-              streetMinutes: Math.round(pred.streetTime || 0) || null,
-              estimatedLoadMinutes: pred.estimatedLoadMinutes || null,
-              pmOfficeMinutes: pred.pmOfficeTime || null,
+            const capture = buildMorningCapture({
+              prediction: pred,
+              mail: todayMail,
+              startTime: routeConfigForPrediction.startTime,
               date: today,
-              capturedAt: new Date().toISOString(),
-            };
-            const existing = state.todayInputs?.dailyLog?.morningPrediction;
-            const same = existing && ['clockOut', 'pointClockOut', 'depart', 'officeMinutes', 'streetMinutes', 'estimatedLoadMinutes', 'pmOfficeMinutes', 'date']
-              .every((k) => existing[k] === snap[k]);
-            if (!same) {
-              updateTodayInputs({ dailyLog: { ...(state.todayInputs?.dailyLog || {}), morningPrediction: snap } });
+            });
+            const currentLog = state.todayInputs?.dailyLog || null;
+            const nextLog = applyMorningCapture(currentLog, capture);
+            if (nextLog && nextLog !== currentLog) {
+              updateTodayInputs({ dailyLog: nextLog });
             }
           }
-        } catch (e) { console.warn('[TodayScreen] Morning snapshot skipped:', e?.message || e); }
+        } catch (e) { console.warn('[TodayScreen] Morning capture skipped:', e?.message || e); }
       } catch (error) {
+        // A superseded run that fails must not clear the newer
+        // run's prediction either.
+        if (!predictionRunGuardRef.current.isNewest(runId)) return;
         console.error('[TodayScreen] Error calculating prediction:', error);
         setPrediction(null);
       }
@@ -709,6 +788,11 @@ export default function TodayScreen() {
       letters: nextInputs.letters || 0,
       parcels: nextInputs.parcels || 0,
       sprs: nextInputs.sprs || 0,
+      // The scanner total and the split's source ride the autosave
+      // too (Dec 27, 2026), so the day's row holds the last total
+      // the carrier entered, not just the End Tour one.
+      scannerTotal: nextInputs.scannerTotal || 0,
+      packagesManuallyUpdated: !!nextInputs.packagesManuallyUpdated,
       safetyTalk: nextInputs.safetyTalk || 0,
       hasBoxholder: nextInputs.hasBoxholder || false,
       casedBoxholder: nextInputs.casedBoxholder || false,
@@ -770,16 +854,46 @@ export default function TodayScreen() {
     }
   };
 
+  // Cased boxholder footage (Dana, Dec 26, 2026): on a route with
+  // no total stops on file, the carrier enters the boxholder's
+  // footage and the credit is estimated from it. The value lives in
+  // daily_log, so the volumes autosave below carries it to the
+  // day's history row and the morning hydration brings it back,
+  // same as the morning prediction snapshot and the split-day mark.
+  const handleCasedBoxholderFeetChange = (raw) => {
+    const feet = Math.max(0, Number(raw) || 0);
+    const nextLog = { ...(todayInputs.dailyLog || {}), casedBoxholderFeet: feet };
+    updateTodayInputs({ dailyLog: nextLog });
+    scheduleVolumesAutosave({ ...todayInputs, dailyLog: nextLog });
+  };
+
+  // Unchecking Cased boxholder clears the day's footage with it, the
+  // same way it clears the boxholder size: the day no longer carries
+  // a count for a boxholder that was not cased.
+  const clearCasedBoxholderFeet = (inputs) => {
+    const log = inputs.dailyLog;
+    if (!log || log.casedBoxholderFeet == null) return null;
+    const nextLog = { ...log };
+    delete nextLog.casedBoxholderFeet;
+    return nextLog;
+  };
+
   // Day flag check-off: same motion as the boxholder — update today's
   // inputs and let the volumes autosave carry the marks to the day's
-  // history row.
-  const handleToggleDayFlag = (flagId, checked) => {
-    const current = Array.isArray(todayInputs.dayFlags) ? todayInputs.dayFlags : [];
-    const nextFlags = checked
-      ? [...new Set([...current, flagId])]
-      : current.filter((id) => id !== flagId);
-    const nextInputs = { ...todayInputs, dayFlags: nextFlags };
-    updateTodayInputs({ dayFlags: nextFlags });
+  // history row. Checking a boxholder-kind flag also checks the day's
+  // boxholder (Dec 27, 2026): the answer was given when the flag was
+  // made, so the second check cannot be missed. It is a default, not
+  // a lock; applyFlagToggle leaves the boxholder alone on uncheck,
+  // and the boxholder row above stays the carrier's to change.
+  const handleToggleDayFlag = (flag, checked) => {
+    if (!flag?.id) return;
+    const { dayFlags: nextFlags, hasBoxholder: nextBoxholder } = applyFlagToggle(
+      { dayFlags: todayInputs.dayFlags, hasBoxholder: todayInputs.hasBoxholder },
+      flag,
+      checked
+    );
+    const nextInputs = { ...todayInputs, dayFlags: nextFlags, hasBoxholder: nextBoxholder };
+    updateTodayInputs({ dayFlags: nextFlags, hasBoxholder: nextBoxholder });
     scheduleVolumesAutosave(nextInputs);
   };
 
@@ -794,12 +908,14 @@ export default function TodayScreen() {
       const flag = await createDayFlag(currentRouteId, {
         name,
         usualWeekday: newFlagWeekday === '' ? null : parseInt(newFlagWeekday, 10),
+        isBoxholder: newFlagBoxholder === '' ? null : newFlagBoxholder === 'yes',
       });
       if (flag) {
         setRouteDayFlags((prev) => [...prev, flag]);
-        handleToggleDayFlag(flag.id, true);
+        handleToggleDayFlag(flag, true);
         setNewFlagName('');
         setNewFlagWeekday('');
+        setNewFlagBoxholder('');
         setShowAddFlag(false);
       }
     } finally {
@@ -1513,6 +1629,18 @@ export default function TodayScreen() {
       const actualTotalMinutes = officeMinutesFinal + actualStreetTime + pmOfficeTimeMinutes;
       const actualOvertime = Math.max(0, actualTotalMinutes - tourLengthMinutes);
 
+      // The clock-out this completed day records (prediction study
+      // recommendation 7, Dec 27, 2026): the time entered in the
+      // End Tour dialog, or, if that field came back empty or
+      // unusable, the completion moment itself
+      // (utils/completionClockOut.js). The dialog field used to be
+      // the only source, and a cleared field saved NULL for a day
+      // that was in fact completed, one of the leaks behind the
+      // study's 49 percent missing clock-outs. A completed day now
+      // always records one; a day that never reaches this save
+      // still records none.
+      const actualClockOut = resolveCompletionClockOut(completionData.actualClockOut, new Date());
+
       const historyData = {
         date: today,
         dayType: getDayType(today),
@@ -1522,6 +1650,9 @@ export default function TodayScreen() {
         parcels: todayInputs.parcels || 0,
         sprs: todayInputs.sprs || 0,
         scannerTotal: todayInputs.scannerTotal || 0,
+        // How the saved split was produced (Dec 27, 2026): rides to
+        // saveRouteHistory, which stamps split_source from it.
+        packagesManuallyUpdated: !!todayInputs.packagesManuallyUpdated,
         curtailed: 0,
         officeTime: officeMinutesFinal,
         streetTime: actualStreetTime,
@@ -1535,7 +1666,7 @@ export default function TodayScreen() {
         // Provide a timestamp for waypoint elapsed-minute calculations in history.
         streetTimerStartTime: todayInputs.streetTimerStartTime || null,
         leaveOfficeTime: todayInputs.leaveOfficeTime || null,
-        actualClockOut: completionData.actualClockOut || null,
+        actualClockOut,
         auxiliaryAssistance: completionData.auxiliaryAssistance || false,
         assistanceMinutes: completionData.assistanceMinutes || 0,
         mailNotDelivered: completionData.mailNotDelivered || false,
@@ -1649,7 +1780,11 @@ export default function TodayScreen() {
       // leaves the review without the card.
       let segmentReview = null;
       try {
-        const review = await getSegmentReviewForDate(currentRouteId, historyData.date);
+        const review = await getSegmentReviewForDate(
+          currentRouteId,
+          historyData.date,
+          getCurrentRouteConfig()?.streetResetDate ?? null
+        );
         if (review && (review.flags.length > 0 || review.tossed.length > 0)) {
           segmentReview = { routeId: currentRouteId, date: historyData.date, ...review };
         }
@@ -1660,6 +1795,9 @@ export default function TodayScreen() {
       const reportData = {
         date: historyData.date,
         routeNumber: currentRoute?.routeNumber || 'Unknown',
+        // The route's SPR handling answer, so the report's Percent
+        // to Standard prices SPRs the way the morning estimate did.
+        sprHandling: normalizeSprHandling(getCurrentRouteConfig()?.sprHandling),
         mailVolumes: {
           parcels: historyData.parcels || 0,
           flats: historyData.flats || 0,
@@ -1693,15 +1831,25 @@ export default function TodayScreen() {
         weekTotal: 0,
         timeline: dayTimeline,
         segmentReview,
-        // Day details card (Dana, Dec 25 2026): the gross is the day as
-        // saved (722 + 721 + 744, the History spine's own three), the
-        // lunch is this route's, and the log carries any marks already
-        // set today. The card does the lunch math and the saving.
+        // Day details card (Dana, Dec 25 2026): the gross is the
+        // whole worked day under the one shared definition
+        // (utils/dayMarks.js grossDayMinutes): the day as saved
+        // (722 + 721 + 744) plus today's recorded helping (732/736),
+        // the same gross History computes for this day, so the lunch
+        // call matches on every screen (Dana, Dec 26, 2026). The
+        // lunch is this route's, and the log carries any marks
+        // already set today. The card does the lunch math and the
+        // saving.
         dayDetails: {
           routeId: currentRouteId,
           routeLabel: currentRoute?.routeNumber || null,
           date: historyData.date,
-          grossMinutes: (historyData.officeTime || 0) + (historyData.streetTime || 0) + (historyData.pmOfficeTime || 0),
+          grossMinutes: grossDayMinutes({
+            '722': historyData.officeTime || 0,
+            '721': historyData.streetTime || 0,
+            '744': historyData.pmOfficeTime || 0,
+            '736': todayOffRoute.minutes || 0,
+          }),
           lunchMinutes: currentRoute?.lunchDuration ?? 30,
           dailyLog: historyData.dailyLog || null,
         },
@@ -2091,6 +2239,20 @@ export default function TodayScreen() {
         routeLabel={routes?.[currentRouteId]?.routeNumber || null}
       />
 
+      {/* Close yesterday (Dec 27, 2026): sits above the morning
+          prediction, because closing yesterday is the first job
+          of the morning. One orphan at a time, oldest first. */}
+      {orphanDays.length > 0 ? (
+        <CloseYesterdayCard
+          key={`${orphanDays[0].routeId}|${orphanDays[0].date}`}
+          orphan={orphanDays[0]}
+          routeLabel={routes?.[orphanDays[0].routeId]?.routeNumber || null}
+          onClosed={handleOrphanClosed}
+          onDeleted={handleOrphanClosed}
+          onSnooze={handleOrphanSnooze}
+        />
+      ) : null}
+
       {prediction?.clockOutTime && !routeStarted && (
         <Card className="border-2 border-blue-600 shadow-md">
           <div className="flex items-start justify-between gap-3 mb-2">
@@ -2297,9 +2459,12 @@ export default function TodayScreen() {
                 return;
               }
 
-              // Default auto-split
-              const sprs = Math.round(value * 0.56);
-              const parcels = value - sprs;
+              // Default auto-split: the route's learned SPR share
+              // (utils/sprSplit), not a flat percentage for every
+              // route. Until the carrier enters a parcel count the
+              // split is an estimate, and the breakdown below says
+              // so on both lines.
+              const { sprs, parcels } = autoSplitPackages(value, sprShare.share);
               updateTodayInputs({
                 scannerTotal: value,
                 sprs,
@@ -2314,7 +2479,7 @@ export default function TodayScreen() {
           {todayInputs.scannerTotal > 0 && (
             <div className="mt-3 bg-blue-50 border border-blue-200 rounded-xl p-4">
               <p className="text-xs text-blue-800 font-medium mb-2">
-                📊 {todayInputs.packagesManuallyUpdated ? 'Manual Split (SPRs = Total − Parcels)' : 'Auto-Split: 56% SPRs / 44% Parcels'}
+                📊 {todayInputs.packagesManuallyUpdated ? 'Manual Split (SPRs = Total − Parcels)' : `Auto-Split (estimated): ${Math.round(sprShare.share * 100)}% SPRs / ${100 - Math.round(sprShare.share * 100)}% Parcels`}
               </p>
               <div className="grid grid-cols-3 gap-2 text-center">
                 <div>
@@ -2322,18 +2487,20 @@ export default function TodayScreen() {
                   <p className="text-xl font-extrabold text-gray-900 tabular-nums mt-0.5">{todayInputs.scannerTotal}</p>
                 </div>
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">SPRs</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">{todayInputs.packagesManuallyUpdated ? 'SPRs' : 'Estimated SPRs'}</p>
                   <p className="text-xl font-extrabold text-green-600 tabular-nums mt-0.5">{todayInputs.sprs || 0}</p>
                 </div>
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Parcels</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">{todayInputs.packagesManuallyUpdated ? 'Parcels' : 'Estimated parcels'}</p>
                   <p className="text-xl font-extrabold text-blue-600 tabular-nums mt-0.5">{todayInputs.parcels || 0}</p>
                 </div>
               </div>
               <p className="text-xs text-gray-500 mt-2">
                 💡 {todayInputs.packagesManuallyUpdated 
                   ? 'Manually adjusted - update as needed' 
-                  : 'Adjust counts below when loading truck for accuracy'}
+                  : sprShare.learned
+                    ? 'Split learned from this route\u2019s own days. Adjust counts below when loading truck for accuracy'
+                    : 'Adjust counts below when loading truck for accuracy'}
               </p>
             </div>
           )}
@@ -2469,7 +2636,7 @@ export default function TodayScreen() {
             placeholder="0"
           />
           <div className="flex flex-col">
-            <label className="text-sm font-medium text-gray-700 mb-2">SPRs (auto)</label>
+            <label className="text-sm font-medium text-gray-700 mb-2">{todayInputs.packagesManuallyUpdated ? 'SPRs (auto)' : 'Estimated SPRs (auto)'}</label>
             <div className="px-3 py-2 border border-gray-200 rounded-lg bg-gray-50 text-gray-700 font-semibold tabular-nums">
               {todayInputs.scannerTotal > 0 ? (todayInputs.sprs || 0) : 0}
             </div>
@@ -2501,60 +2668,92 @@ export default function TodayScreen() {
             Average street time uses last X Boxholder days (with fallback to overall average if needed).
           </p>
 
-          {Number(getCurrentRouteConfig()?.stops || 0) > 0 ? (
-            <div className="pl-6">
-              <label className="flex items-center gap-3 cursor-pointer py-1">
-                <input
-                  type="checkbox"
-                  checked={todayInputs.casedBoxholder || false}
+          {/* Cased boxholder row: always shown (Dana, Dec 26, 2026;
+              team review Top 5 item 4). Setup promises a cased
+              boxholder gets office credit either way, but this row
+              used to render only when the route had total stops on
+              file, so a carrier on a route without them cased the
+              boxholder, got no credit, and was never told why. With
+              stops on file, the credit figures by the piece as
+              always. Without them, checking the box explains the
+              footage stand-in Dana specified and takes the feet
+              right here. */}
+          <div className="pl-6">
+            <label className="flex items-center gap-3 cursor-pointer py-1">
+              <input
+                type="checkbox"
+                checked={todayInputs.casedBoxholder || false}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  const patch = {
+                    casedBoxholder: checked,
+                    // If you cased it, you definitely had one.
+                    hasBoxholder: checked ? true : (todayInputs.hasBoxholder || false),
+                    casedBoxholderType: checked ? (todayInputs.casedBoxholderType || 'flats') : '',
+                  };
+                  if (!checked) {
+                    const clearedLog = clearCasedBoxholderFeet(todayInputs);
+                    if (clearedLog) patch.dailyLog = clearedLog;
+                  }
+                  const nextInputs = { ...todayInputs, ...patch };
+                  updateTodayInputs(patch);
+                  scheduleVolumesAutosave(nextInputs);
+                }}
+                className="w-5 h-5 shrink-0 text-blue-600"
+              />
+              <span className="text-sm text-gray-700">Cased boxholder?</span>
+            </label>
+
+            {todayInputs.hasBoxholder && !casedBoxholderUsesFootage(getCurrentRouteConfig()?.stops) && (
+              <p className="text-xs text-blue-600 mt-1 leading-relaxed">
+                💡 Route stop boxholder: {todayInputs.casedBoxholder 
+                  ? `You will get full coverage casing credit. No need to count in with the flats or letters volume.`
+                  : `App will average your last 10 door to door days.`}
+              </p>
+            )}
+
+            {todayInputs.casedBoxholder ? (
+              <div className="mt-2">
+                <label className="block text-xs font-semibold text-gray-600 mb-1">Boxholder size</label>
+                <select
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                  value={(todayInputs.casedBoxholderType || 'flats')}
                   onChange={(e) => {
-                    const checked = e.target.checked;
-                    const patch = {
-                      casedBoxholder: checked,
-                      // If you cased it, you definitely had one.
-                      hasBoxholder: checked ? true : (todayInputs.hasBoxholder || false),
-                      casedBoxholderType: checked ? (todayInputs.casedBoxholderType || 'flats') : '',
-                    };
+                    const patch = { casedBoxholderType: e.target.value };
                     const nextInputs = { ...todayInputs, ...patch };
                     updateTodayInputs(patch);
                     scheduleVolumesAutosave(nextInputs);
                   }}
-                  className="w-5 h-5 shrink-0 text-blue-600"
-                />
-                <span className="text-sm text-gray-700">Cased boxholder?</span>
-              </label>
-
-              {todayInputs.hasBoxholder && (
-                <p className="text-xs text-blue-600 mt-1 leading-relaxed">
-                  💡 Route stop boxholder: {todayInputs.casedBoxholder 
-                    ? `You will get full coverage casing credit. No need to count in with the flats or letters volume.`
-                    : `App will average your last 10 door to door days.`}
-                </p>
-              )}
-
-              {todayInputs.casedBoxholder ? (
-                <div className="mt-2">
-                  <label className="block text-xs font-semibold text-gray-600 mb-1">Boxholder size</label>
-                  <select
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
-                    value={(todayInputs.casedBoxholderType || 'flats')}
-                    onChange={(e) => {
-                      const patch = { casedBoxholderType: e.target.value };
-                      const nextInputs = { ...todayInputs, ...patch };
-                      updateTodayInputs(patch);
-                      scheduleVolumesAutosave(nextInputs);
-                    }}
-                  >
-                    <option value="letters">Letter size</option>
-                    <option value="flats">Flat size</option>
-                  </select>
+                >
+                  <option value="letters">Letter size</option>
+                  <option value="flats">Flat size</option>
+                </select>
+                {casedBoxholderUsesFootage(getCurrentRouteConfig()?.stops) ? (
+                  <div className="mt-2">
+                    <p className="text-xs text-blue-700 leading-relaxed">
+                      No total stops on file for this route, so RouteWise cannot count this boxholder by the piece. Do a footage count of the boxholder and enter the feet below. You will get a rough casing credit from that footage today, figured as an estimate. Entering your total stops in setup gives a more accurate count, because the credit then figures by the piece.
+                    </p>
+                    <div className="mt-2">
+                      <Input
+                        label="Boxholder footage (feet)"
+                        type="number"
+                        value={todayInputs.dailyLog?.casedBoxholderFeet || ''}
+                        onChange={(e) => handleCasedBoxholderFeetChange(e.target.value)}
+                        placeholder="0"
+                      />
+                    </div>
+                    <p className="text-[11px] text-gray-500 mt-1">
+                      Estimate only: the feet are turned into pieces at the same per-foot counts the app uses for flats and letters.
+                    </p>
+                  </div>
+                ) : (
                   <p className="text-[11px] text-gray-500 mt-1">
                     Credits 1 piece per stop into Letters or Flats casing totals.
                   </p>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+                )}
+              </div>
+            ) : null}
+          </div>
 
           {/* Day flags (Dana, Dec 22, 2026): the carrier's own named
               day markers, in the same checkbox family as the boxholder
@@ -2565,10 +2764,15 @@ export default function TodayScreen() {
               <input
                 type="checkbox"
                 checked={(todayInputs.dayFlags || []).includes(flag.id)}
-                onChange={(e) => handleToggleDayFlag(flag.id, e.target.checked)}
+                onChange={(e) => handleToggleDayFlag(flag, e.target.checked)}
                 className="w-5 h-5 shrink-0 text-blue-600"
               />
               <span className="text-sm text-gray-700">{flag.name}</span>
+              {flag.isBoxholder === true && (
+                <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full">
+                  boxholder
+                </span>
+              )}
               {isUsuallyOn(flag, today) && (
                 <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">
                   usually today
@@ -2603,8 +2807,22 @@ export default function TodayScreen() {
                     ))}
                   </select>
                 </div>
+                <div className="flex items-center gap-2">
+                  <label className="text-xs text-gray-600" htmlFor="new-flag-boxholder-today">Is this a boxholder?</label>
+                  <select
+                    id="new-flag-boxholder-today"
+                    value={newFlagBoxholder}
+                    onChange={(e) => setNewFlagBoxholder(e.target.value)}
+                    className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
+                  >
+                    <option value="">Not answered</option>
+                    <option value="yes">Yes, a boxholder</option>
+                    <option value="no">No</option>
+                  </select>
+                </div>
                 <p className="text-xs text-gray-500">
                   The usual day is just a reminder tag — the app never checks the box for you.
+                  A boxholder flag is different: checking it checks the day's boxholder too.
                 </p>
                 <div className="flex gap-2">
                   <Button size="sm" onClick={handleAddDayFlag} disabled={!newFlagName.trim() || flagBusy}>
@@ -2613,7 +2831,7 @@ export default function TodayScreen() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => { setShowAddFlag(false); setNewFlagName(''); setNewFlagWeekday(''); }}
+                    onClick={() => { setShowAddFlag(false); setNewFlagName(''); setNewFlagWeekday(''); setNewFlagBoxholder(''); }}
                   >
                     Cancel
                   </Button>
@@ -2947,7 +3165,7 @@ export default function TodayScreen() {
                 <p className="text-sm font-semibold text-gray-700 mb-2">Leave Office</p>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <p className="text-xs text-gray-500">Projected Depart (load included)</p>
+                    <p className="text-xs text-gray-500">Projected leave</p>
                     <p className="text-lg font-bold text-blue-700">
                       {prediction?.projectedDepartTime
                         ? new Date(prediction.projectedDepartTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
@@ -2968,7 +3186,7 @@ export default function TodayScreen() {
                     )}
                   </div>
                   <div>
-                    <p className="text-xs text-gray-500">Actual 721 Start</p>
+                    <p className="text-xs text-gray-500">Actual leave</p>
                     <p className="text-lg font-bold text-gray-900">
                       {todayInputs.leaveOfficeTime
                         ? new Date(`1970-01-01T${todayInputs.leaveOfficeTime}:00`).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
@@ -2985,16 +3203,10 @@ export default function TodayScreen() {
                     </p>
                   </div>
                   <div>
-                    <p className="text-xs text-gray-500">Variance (vs projected depart)</p>
+                    <p className="text-xs text-gray-500">Variance (vs projected leave)</p>
                     <p className="text-base font-bold text-gray-900">
-                      {prediction?.leaveOfficeTime
-                        ? (() => {
-                            const base = new Date(prediction.leaveOfficeTime);
-                            const projected = (preRouteLoadingMinutes || 0) > 0
-                              ? addMinutes(base, preRouteLoadingMinutes)
-                              : (prediction.pointDepartTime ? new Date(prediction.pointDepartTime) : base); // variance vs the middle estimate, not the safe margin
-                            return `${Math.round((new Date(streetTimeSession.start_time) - projected) / 60000)} min`;
-                          })()
+                      {prediction?.projectedDepartTime
+                        ? `${Math.round((new Date(streetTimeSession.start_time) - new Date(prediction.projectedDepartTime)) / 60000)} min`
                         : '—'}
                     </p>
                   </div>

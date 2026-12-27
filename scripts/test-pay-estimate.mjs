@@ -19,14 +19,21 @@
 //  - Dana's configuration ruling: table, step, AND anniversary
 //    date, or there is no estimate at all. Table and step without
 //    the anniversary date returns null everywhere.
-//  - Day minutes come from the app's recorded totals (722 + 744 +
-//    street, normalized street preferred), and the week is the
+//  - Day minutes come from the app's recorded totals under the
+//    ONE shared paid rule (routeStats.paidHoursMinutesOfDay),
+//    since Dana's pay alignment (Dec 27, 2026: "Every one should
+//    agree"): lunch out under the one lunch rule, a day marked
+//    annual or sick filled to a full paid 480, LWOP and left
+//    early at the hours worked. The week is the
 //    Saturday-to-Friday service week.
-//  - Assistance received is not paid time (Dana, Dec 23, 2026):
-//    the recorded street total on a help day includes the helper's
-//    minutes, so the plain logged assistance minutes come off the
-//    street figure before pay is figured, 1:1, never the 1.15x
-//    route-demand factor from utils/assistance.js.
+//  - Assistance received (Dana's Dec 27, 2026 alignment
+//    supersedes his Dec 23, 2026 back-out): the recorded street
+//    figure is the carrier's own street session clock, so the
+//    helper's parallel minutes were never inside it and nothing
+//    comes off it. Raw street counts in full, here exactly as in
+//    the Stats hours cards; the help-adjusted
+//    streetTimeNormalized figure is a modeling number and is
+//    never read for pay.
 
 import assert from 'node:assert/strict';
 
@@ -42,11 +49,11 @@ import {
   splitDayHours,
   estimateDayPay,
   estimateWeekPay,
-  paidStreetMinutes,
   dayPaidMinutes,
   estimateDayForProfile,
   estimateWeekSoFar,
 } from '../src/utils/payEstimate.js';
+import { paidHoursMinutesOfDay } from '../src/utils/routeStats.js';
 
 assert.equal(PAY_CHART_EFFECTIVE, 'March 7, 2026');
 
@@ -191,38 +198,84 @@ assert.equal(estimateWeekPay([], 40.01), 0, 'an empty week is zero, not null');
 assert.equal(estimateWeekPay([8], null), null, 'no rate, no week');
 
 // --- Day minutes from the app's recorded totals ---
-assert.equal(dayPaidMinutes({ officeTime: 100, pmOfficeTime: 20, streetTime: 400 }), 520,
-  '722 + 744 + 721');
-assert.equal(dayPaidMinutes({ officeTime: 100, pmOfficeTime: 20, streetTime: 400, streetTimeNormalized: 380 }), 500,
-  'normalized street wins, like the service week total');
+// Under the shared paid rule: 722 + 744 + raw 721, lunch out
+// (gross 520 is over the six-hour floor, so the 30 comes out).
+assert.equal(dayPaidMinutes({ officeTime: 100, pmOfficeTime: 20, streetTime: 400 }), 490,
+  '722 + 744 + 721, lunch out');
+assert.equal(dayPaidMinutes({ officeTime: 100, pmOfficeTime: 20, streetTime: 400, streetTimeNormalized: 480 }), 490,
+  'the help-adjusted normalized figure is never read for pay');
 assert.equal(dayPaidMinutes({}), 0);
 assert.equal(dayPaidMinutes(null), 0);
 
-// --- Assistance received is not paid time (Dana, Dec 23, 2026) ---
+// --- Assistance received: raw street counts in full (Dec 27, 2026) ---
 // Dana's real Monday, Dec 21, 2026 (route_history row, verified):
-// office 60, PM office 1, street 658, assistance 60. The 658 is
-// the route's whole street day, his own 598 plus the helper's 60,
-// so pay counts 659 minutes, not 719. Plain minutes, 1:1.
-assert.equal(paidStreetMinutes(658, 60), 598, 'help day: street net of assistance');
-assert.equal(paidStreetMinutes(658, 0), 658, 'no assistance: street untouched');
-assert.equal(paidStreetMinutes(658), 658, 'assistance not logged: street untouched');
-assert.equal(paidStreetMinutes(30, 60), 0, 'assistance past the street total floors at 0');
+// office 60, PM office 1, street 658, assistance 60. The Dec 23,
+// 2026 estimator backed the helper's 60 out of the street figure
+// and counted 659; that reading was wrong (the 658 is Dana's own
+// street session clock, and the helper's minutes ran in parallel,
+// never inside it), and Dana's Dec 27, 2026 alignment rules it
+// superseded: the day counts here exactly as the Stats hours
+// cards count it, 719 gross with lunch out = 689.
 const danaMonday = { date: '2026-12-21', officeTime: 60, pmOfficeTime: 1, streetTime: 658, assistanceMinutes: 60 };
-assert.equal(dayPaidMinutes(danaMonday), 659, 'Dana Monday: 60 + 1 + (658 - 60)');
-assert.equal(dayPaidMinutes({ ...danaMonday, assistanceMinutes: 0 }), 719,
-  'the same day with assistance 0 still counts the full 719');
-assert.equal(dayPaidMinutes({ officeTime: 60, pmOfficeTime: 1, streetTime: 658, assistance_minutes: 60 }), 659,
-  'assistance_minutes (raw row spelling) is read too');
+assert.equal(dayPaidMinutes(danaMonday), 689, 'Dana Monday: 719 gross, lunch out, no assistance back-out');
+assert.equal(dayPaidMinutes(danaMonday), paidHoursMinutesOfDay(danaMonday),
+  'the estimator and the Stats paid rule are the same computation');
+assert.equal(dayPaidMinutes({ ...danaMonday, assistanceMinutes: 0 }), 689,
+  'the assistance figure changes nothing: it was never in the street clock');
+assert.equal(dayPaidMinutes({ officeTime: 60, pmOfficeTime: 1, streetTime: 658, assistance_minutes: 60 }), 689,
+  'the raw row spelling counts the same');
 // Dec 21, 2026 is inside the December exclusion period, so the
 // split is 8 straight and everything past 8 up to 12 at 1.5x.
-assert.equal(estimateDayForProfile(full, dayPaidMinutes(danaMonday), '2026-12-21').gross, 499.12,
-  'Dana Monday at Step P, December split: 320.08 + 179 minutes at 1.5x');
-assert.equal(estimateDayForProfile(full, 719, '2026-12-21').gross, 559.14,
-  'the un-subtracted 719 minutes would pay for the helper hour too');
+assert.equal(estimateDayForProfile(full, dayPaidMinutes(danaMonday), '2026-12-21').gross, 529.13,
+  'Dana Monday at Step P, December split: 320.08 + 209 minutes at 1.5x');
 // The week total runs history days through the same rule.
 const mondayWeek = estimateWeekSoFar(full, '2026-12-23', 0, [danaMonday]);
-assert.equal(mondayWeek.weekGross, 499.12, 'week total: Monday counted net of assistance');
+assert.equal(mondayWeek.weekGross, 529.13, 'week total: Monday counted on the shared rule');
 assert.equal(mondayWeek.daysCounted, 1, 'week total: only Monday recorded so far');
+
+// --- Dana's real December days, the alignment acceptance pins ---
+// The history-shaped rows exactly as routeHistoryService maps
+// them (verified against his route 25 rows, Dec 27, 2026).
+// Thu Dec 3, 2026: sick, gross 435 (75 + 358 + 2). Lunch comes
+// out of the net first (405), then the leave fills the day to a
+// full paid 480, here exactly as on the hours cards.
+const dec3Sick = {
+  date: '2026-12-03', officeTime: 75, streetTime: 358, pmOfficeTime: 2,
+  streetTimeNormalized: null, assistanceMinutes: 80, auxiliaryAssistance: true,
+  excludeFromAverages: true, dailyLog: { shortDayReason: 'sick' },
+};
+assert.equal(dayPaidMinutes(dec3Sick), 480, 'Dec 3 sick day counts a full paid 480');
+assert.equal(dayPaidMinutes(dec3Sick), paidHoursMinutesOfDay(dec3Sick), 'Dec 3: agreement with Stats');
+// Mon Dec 14, 2026: sick, gross 234 (street 232 + PM 2), and no
+// office time was ever logged that day. At or under the six-hour
+// floor no lunch comes out, and the fill still lands: 480.
+const dec14Sick = {
+  date: '2026-12-14', officeTime: null, streetTime: 232, pmOfficeTime: 2,
+  streetTimeNormalized: null, assistanceMinutes: 270, auxiliaryAssistance: true,
+  excludeFromAverages: true, dailyLog: { shortDayReason: 'sick' },
+};
+assert.equal(dayPaidMinutes(dec14Sick), 480, 'Dec 14 sick day counts a full paid 480, office never logged');
+assert.equal(dayPaidMinutes(dec14Sick), paidHoursMinutesOfDay(dec14Sick), 'Dec 14: agreement with Stats');
+// Tue Dec 22, 2026: a full unmarked day, gross 595 (70 + 523 +
+// 2), lunch out once: 565.
+const dec22Full = {
+  date: '2026-12-22', officeTime: 70, streetTime: 523, pmOfficeTime: 2,
+  streetTimeNormalized: null, assistanceMinutes: 0, auxiliaryAssistance: false,
+  excludeFromAverages: false, dailyLog: { notes: '' },
+};
+assert.equal(dayPaidMinutes(dec22Full), 565, 'Dec 22 full day: 595 gross, lunch out, 565');
+// The No lunch taken mark cancels the deduction on the same day.
+assert.equal(dayPaidMinutes({ ...dec22Full, dailyLog: { noLunch: true } }), 595,
+  'No lunch taken: no deduction, the full 595 counts');
+// LWOP and left early get no fill: the Dec 3 shape under an LWOP
+// mark counts its net worked minutes (435 gross, lunch out, 405),
+// and the Dec 14 shape under LWOP counts its 234 as worked.
+assert.equal(dayPaidMinutes({ ...dec3Sick, dailyLog: { shortDayReason: 'lwop' } }), 405,
+  'LWOP: lunch out, no fill');
+assert.equal(dayPaidMinutes({ ...dec14Sick, dailyLog: { shortDayReason: 'lwop' } }), 234,
+  'LWOP on the short day: worked minutes only');
+assert.equal(dayPaidMinutes({ ...dec3Sick, dailyLog: { shortDayReason: 'left_early' }, excludeFromAverages: false }), 405,
+  'left early: lunch out, no fill');
 
 // --- Week so far: Saturday Dec 19 to Friday Dec 25, 2026 ---
 // Today is Wednesday Dec 23 (480 minutes). Saturday and Monday are
@@ -230,15 +283,15 @@ assert.equal(mondayWeek.daysCounted, 1, 'week total: only Monday recorded so far
 // Saturday Dec 26 starts the next one. Today's own history row is
 // passed too, with junk minutes, and must not double count.
 const entries = [
-  { date: '2026-12-19', officeTime: 60, pmOfficeTime: 0, streetTime: 420 },   // Sat, 480 min
-  { date: '2026-12-21', officeTime: 90, pmOfficeTime: 30, streetTime: 480 },  // Mon, 600 min
+  { date: '2026-12-19', officeTime: 60, pmOfficeTime: 0, streetTime: 420 },   // Sat, 480 gross, 450 paid
+  { date: '2026-12-21', officeTime: 90, pmOfficeTime: 30, streetTime: 480 },  // Mon, 600 gross, 570 paid
   { date: '2026-12-23', officeTime: 9999, pmOfficeTime: 0, streetTime: 0 },   // today, excluded
   { date: '2026-12-18', officeTime: 60, pmOfficeTime: 0, streetTime: 420 },   // last week, excluded
   { date: '2026-12-26', officeTime: 60, pmOfficeTime: 0, streetTime: 420 },   // next week, excluded
 ];
 const week = estimateWeekSoFar(full, '2026-12-23', 480, entries);
 assert.equal(week.today.gross, 320.08, 'today: 8 straight hours at Step P');
-assert.equal(week.weekGross, 1080.27, 'week: 320.08 + 320.08 + 440.11');
+assert.equal(week.weekGross, 1030.26, 'week: 320.08 (today) + 300.08 (Sat 450) + 410.10 (Mon 570, December split)');
 assert.equal(week.daysCounted, 3, 'today plus the two other recorded days this week');
 assert.equal(estimateWeekSoFar(full, '2026-12-23', 480, []).weekGross, 320.08,
   'no other days recorded: the week is today');

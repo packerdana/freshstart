@@ -3,7 +3,7 @@ import Card from '../Card';
 import useAuthStore from '../../../stores/authStore';
 import { loadSetupProfile } from '../../../utils/setupProfile';
 import {
-  isPayConfigured, estimateDayForProfile, estimateWeekSoFar, formatMoney, paidStreetMinutes,
+  isPayConfigured, estimateDayForProfile, estimateWeekSoFar, formatMoney, dayPaidMinutes,
 } from '../../../utils/payEstimate';
 
 /** Estimated pay (Dana, Dec 23, 2026). Standalone card: delete this
@@ -17,25 +17,45 @@ export default function EstimatedPayCard({ reportData }) {
   const profile = loadSetupProfile(user);
   if (!isPayConfigured(profile)) return null;
 
-  // The day's paid minutes are the app's own recorded totals, the
-  // same three numbers the report's operation table shows:
-  // 722 AM office + 721 street + 744 PM office. The street figure
-  // is net of any assistance received today: the recorded street
-  // total includes the helper's minutes, and pay counts only the
-  // carrier's own time (the same rule dayPaidMinutes applies to
-  // history days, so today and the week total cannot drift apart).
-  const todayMinutes = (Number(reportData.officeTime722) || 0)
-    + paidStreetMinutes(reportData.actualStreetTime, reportData.assistanceMinutes)
-    + (Number(reportData.officeTime744) || 0);
+  // Today's paid minutes run through the SAME shared computation
+  // as every history day (dayPaidMinutes, Dec 27, 2026 pay
+  // alignment), on a today-shaped entry built from the report's
+  // own totals: raw 722 + raw 721 + 744, today's daily log (the
+  // marks saved with the day, read from the day details block,
+  // which also carries this route's lunch length). Lunch comes
+  // out under the one rule and a leave mark on today's log fills
+  // or not exactly as it will tomorrow, when today is a history
+  // row: tonight's figure and tomorrow's cannot drift apart. The
+  // old card counted the gross sum with the day's assistance
+  // backed out of the street figure; the shared rule counts raw
+  // street in full (the carrier's own session clock) and takes
+  // lunch out, which is the counting Dana aligned on Dec 27,
+  // 2026. A today the shared rule cannot count yet (an unmarked
+  // day in a forgotten-timer shape) counts 0 tonight and is
+  // counted properly once it is marked, in History and Stats.
+  const todayEntry = {
+    date: reportData.date,
+    officeTime: Number(reportData.officeTime722) || 0,
+    streetTime: Number(reportData.actualStreetTime) || 0,
+    pmOfficeTime: Number(reportData.officeTime744) || 0,
+    dailyLog: reportData.dayDetails?.dailyLog || null,
+  };
+  const lunchMinutes = reportData.dayDetails?.lunchMinutes;
+  const todayMinutes = dayPaidMinutes(todayEntry, lunchMinutes);
   const today = estimateDayForProfile(profile, todayMinutes, reportData.date);
-  if (!today || today.gross <= 0) return null;
 
   const week = estimateWeekSoFar(
     profile,
     reportData.date,
     todayMinutes,
     reportData.insights?.history || [],
+    lunchMinutes,
   );
+
+  // The card hides only when there is nothing to say at all: a
+  // today that does not count yet must not take the week's real
+  // estimate down with it.
+  if ((!today || today.gross <= 0) && (!week || week.weekGross <= 0)) return null;
 
   return (
     <Card className="bg-gradient-to-br from-green-50 to-emerald-50 border-2 border-green-200">
@@ -43,9 +63,11 @@ export default function EstimatedPayCard({ reportData }) {
         <DollarSign className="w-5 h-5 text-green-700" />
         <h3 className="font-bold text-gray-900">Estimated Pay</h3>
       </div>
-      <p className="text-base font-semibold text-gray-900">
-        Congratulations, you made an estimated {formatMoney(today.gross)} today (before taxes).
-      </p>
+      {today && today.gross > 0 ? (
+        <p className="text-base font-semibold text-gray-900">
+          Congratulations, you made an estimated {formatMoney(today.gross)} today (before taxes).
+        </p>
+      ) : null}
       {week ? (
         <p className="text-sm text-gray-800 mt-1">
           This week so far: an estimated {formatMoney(week.weekGross)} (before taxes).

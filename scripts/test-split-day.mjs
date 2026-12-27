@@ -124,7 +124,9 @@ assert.ok(Math.abs(pace.factor - 535 / 600) < 1e-9);
 // --- The day still counts: pay ---------------------------------------------
 // A split day is a worked day. Pay never reads the marker. Same
 // fixture shape as the sideways pay pin: office 60 + PM 1 + street
-// 658 (two runs summed) with no assistance = 719 paid minutes.
+// 658 (two runs summed) with no assistance = 719 gross, and since
+// the Dec 27, 2026 pay alignment dayPaidMinutes counts it under
+// the shared rule, lunch out: 689 paid minutes.
 const workedSplit = {
   date: '2026-12-24',
   officeTime: 60,
@@ -133,7 +135,7 @@ const workedSplit = {
   assistanceMinutes: 0,
   dailyLog: { splitDay: true },
 };
-assert.equal(dayPaidMinutes(workedSplit), 719);
+assert.equal(dayPaidMinutes(workedSplit), 689);
 
 // --- End of Day timeline ------------------------------------------------------
 // Rows come back in start order with names and minutes, break rows

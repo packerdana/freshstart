@@ -29,17 +29,29 @@ import { loadSetupProfile, saveSetupProfile } from '../utils/setupProfile.js';
  *    account. RouteWise Support works that inbox from outside the app and may
  *    answer app help questions directly (Dana's standing
  *    authorization); feature suggestions get passed up to Dana.
- * 2. Station texting — an OPT-IN directory of carriers at the same
- *    station ZIP, and one-to-one threads between them.
+ * 2. Station texting — a directory of carriers across the whole
+ *    OFFICE, and one-to-one threads between them. The directory was
+ *    an opt-in, single-station list when it shipped Dec 23, 2026;
+ *    tier 1 (Dec 27, 2026) made it office-wide and listed by
+ *    default: an office can span several ZIPs and the curated
+ *    station_groups table says which ones form an office. The Hide
+ *    switch (same build) is the absolute way out: a hidden carrier
+ *    is in no directory, their group memberships end, and their
+ *    direct threads freeze for both sides. App Help never ran on
+ *    the directory and is untouched by all of it. The database half
+ *    is migration 20261227010000_add_station_groups_and_hide.sql;
+ *    until it is applied every read here fails safe to the old
+ *    single-ZIP behavior (profile reads retry without the hidden
+ *    column, the directory falls back to the carrier's own ZIP).
  *
  * Storage: the tables from migration 20261223000000_add_messaging.sql
  * (carrier_profiles, carrier_blocks, conversations, messages,
  * message_reports), all behind row-level security: a carrier can
  * only read conversations they are a party to, and the directory
- * rule (same station, opted in) is enforced by policy, not just
- * here. The profile also mirrors into the setup profile
- * (routewise_setup name / officeZip / directoryVisible), the same
- * account home the rest of setup uses.
+ * rule (same office, listed, not hidden) is enforced by policy, not
+ * just here. The profile also mirrors into the setup profile
+ * (routewise_setup name / officeZip / directoryVisible / hidden),
+ * the same account home the rest of setup uses.
  *
  * Group texting (Dana ordered it Dec 23, 2026) rides on migration
  * 20261223020000_add_group_texting.sql: kind 'group' conversations,
@@ -67,15 +79,31 @@ async function getSupabase() {
   return supabase;
 }
 
-const PROFILE_COLUMNS = 'user_id, display_name, station_zip, directory_visible, updated_at';
+const PROFILE_COLUMNS = 'user_id, display_name, station_zip, directory_visible, hidden, updated_at';
+const LEGACY_PROFILE_COLUMNS = 'user_id, display_name, station_zip, directory_visible, updated_at';
+
+/**
+ * Run one carrier_profiles read, retrying without the hidden column
+ * when the full select fails: before migration
+ * 20261227010000_add_station_groups_and_hide.sql is applied the
+ * column does not exist, and a missing column must never take
+ * messaging down (the conversations title-column pattern). build
+ * receives the column list and returns the query to await. On a
+ * legacy row the normalizer reads hidden as false, which is the
+ * truth for every carrier until the migration lands.
+ */
+async function selectProfileRows(build) {
+  const full = await build(PROFILE_COLUMNS);
+  if (!full.error) return full;
+  return build(LEGACY_PROFILE_COLUMNS);
+}
 
 /* ---------- Profile ---------- */
 
 /**
  * My messaging profile. The carrier_profiles row is the truth when
  * it exists; until a carrier saves one, the setup profile's name /
- * officeZip stand in (directoryVisible still defaults false, so a
- * pre-messaging account is never listed without opting in).
+ * officeZip / directoryVisible / hidden stand in.
  */
 export async function getMyCarrierProfile(user) {
   if (!user?.id) return null;
@@ -86,16 +114,17 @@ export async function getMyCarrierProfile(user) {
       displayName: setup?.name || '',
       stationZip: setup?.officeZip || '',
       directoryVisible: setup?.directoryVisible ?? false,
+      hidden: setup?.hidden ?? false,
     });
   };
   try {
     const supabase = await getSupabase();
     if (!supabase) return fallback();
-    const { data, error } = await supabase
+    const { data, error } = await selectProfileRows((cols) => supabase
       .from('carrier_profiles')
-      .select(PROFILE_COLUMNS)
+      .select(cols)
       .eq('user_id', user.id)
-      .maybeSingle();
+      .maybeSingle());
     if (error || !data) return fallback();
     return normalizeCarrierProfile(data) || fallback();
   } catch {
@@ -105,18 +134,22 @@ export async function getMyCarrierProfile(user) {
 
 /**
  * Save my messaging profile: upsert the carrier_profiles row, and
- * mirror name / officeZip / directoryVisible back into the setup
- * profile so setup and Settings never disagree. Returns the saved
- * profile, or null when the database write failed (the setup mirror
- * is still attempted, so the answer is not lost).
+ * mirror name / officeZip / directoryVisible / hidden back into the
+ * setup profile so setup and Settings never disagree. Returns the
+ * saved profile, or null when the database write failed (the setup
+ * mirror is still attempted, so the answer is not lost). Before the
+ * Hide migration is applied the upsert retries without the hidden
+ * column (and reads back without it), so saving still works and
+ * only the hide answer waits for the migration.
  */
-export async function saveMyCarrierProfile(user, { displayName, stationZip, directoryVisible }) {
+export async function saveMyCarrierProfile(user, { displayName, stationZip, directoryVisible, hidden }) {
   if (!user?.id) return null;
   const profile = normalizeCarrierProfile({
     userId: user.id,
     displayName,
     stationZip,
     directoryVisible: !!directoryVisible,
+    hidden: !!hidden,
   });
   try {
     const setup = loadSetupProfile(user) || {};
@@ -125,24 +158,33 @@ export async function saveMyCarrierProfile(user, { displayName, stationZip, dire
       name: profile.displayName || setup.name || '',
       officeZip: profile.stationZip || setup.officeZip || '',
       directoryVisible: profile.directoryVisible,
+      hidden: profile.hidden,
     }, user.id);
   } catch {}
   try {
     const supabase = await getSupabase();
     if (!supabase) return null;
-    const { data, error } = await supabase
+    const row = {
+      user_id: profile.userId,
+      display_name: profile.displayName,
+      station_zip: profile.stationZip,
+      directory_visible: profile.directoryVisible,
+      updated_at: new Date().toISOString(),
+    };
+    let res = await supabase
       .from('carrier_profiles')
-      .upsert({
-        user_id: profile.userId,
-        display_name: profile.displayName,
-        station_zip: profile.stationZip,
-        directory_visible: profile.directoryVisible,
-        updated_at: new Date().toISOString(),
-      }, { onConflict: 'user_id' })
+      .upsert({ ...row, hidden: profile.hidden }, { onConflict: 'user_id' })
       .select(PROFILE_COLUMNS)
       .single();
-    if (error || !data) return null;
-    return normalizeCarrierProfile(data);
+    if (res.error) {
+      res = await supabase
+        .from('carrier_profiles')
+        .upsert(row, { onConflict: 'user_id' })
+        .select(LEGACY_PROFILE_COLUMNS)
+        .single();
+    }
+    if (res.error || !res.data) return null;
+    return normalizeCarrierProfile(res.data);
   } catch {
     return null;
   }
@@ -230,21 +272,45 @@ export async function getProfilesByIds(user, ids) {
 /* ---------- Directory ---------- */
 
 /**
- * The station directory for this carrier: same station ZIP, opted
- * in, not me, not blocked in either direction. RLS already restricts
- * the rows this query can return to own + same-station visible; the
- * pure filter applies the full rule again on whatever came back.
+ * My office's ZIP set, from the curated station_groups table: every
+ * ZIP that shares my ZIP's group name, plus always my own ZIP. Any
+ * failure (the table is not there yet, my ZIP is in no group, the
+ * read errors) falls back to my ZIP alone, which is exactly the
+ * pre-tier-1 behavior and exactly how an ungrouped station behaves.
+ */
+async function listMyOfficeZips(supabase, myStationZip) {
+  const fallback = myStationZip ? [myStationZip] : [];
+  try {
+    const { data, error } = await supabase.from('station_groups').select('name, zip');
+    if (error || !data) return fallback;
+    const mine = data.find((r) => r.zip === myStationZip);
+    if (!mine) return fallback;
+    const zips = [...new Set(data.filter((r) => r.name === mine.name).map((r) => String(r.zip)))];
+    if (!zips.includes(myStationZip)) zips.push(myStationZip);
+    return zips;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * The office directory for this carrier: listed carriers at any ZIP
+ * in my office, not me, not hidden, not blocked in either direction.
+ * RLS already restricts the rows this query can return to own +
+ * same-office visible and not hidden; the pure filter applies the
+ * full rule again on whatever came back.
  */
 export async function listStationDirectory(user, myProfile) {
   if (!user?.id || !myProfile?.stationZip) return [];
   try {
     const supabase = await getSupabase();
     if (!supabase) return [];
-    const { data, error } = await supabase
+    const officeZips = await listMyOfficeZips(supabase, myProfile.stationZip);
+    const { data, error } = await selectProfileRows((cols) => supabase
       .from('carrier_profiles')
-      .select(PROFILE_COLUMNS)
+      .select(cols)
       .eq('directory_visible', true)
-      .eq('station_zip', myProfile.stationZip);
+      .in('station_zip', officeZips));
     if (error || !data) return [];
     const [blockedIds, blockedByIds] = await Promise.all([
       listMyBlockedIds(user),
@@ -253,11 +319,33 @@ export async function listStationDirectory(user, myProfile) {
     return filterDirectory(normalizeCarrierProfiles(data), {
       myUserId: user.id,
       myStationZip: myProfile.stationZip,
+      myStationZips: officeZips,
       blockedIds,
       blockedByIds,
     });
   } catch {
     return [];
+  }
+}
+
+/**
+ * Is the other party of one of my direct threads hidden right now?
+ * The conversation_peer_hidden helper answers yes/no only, and only
+ * for a conversation I am a party to, which is exactly what the
+ * frozen composer in the thread view needs. False on any error:
+ * before the Hide migration is applied the function does not exist,
+ * and no thread freezes.
+ */
+export async function getDirectPeerHidden(user, conversationId) {
+  if (!user?.id || !conversationId) return false;
+  try {
+    const supabase = await getSupabase();
+    if (!supabase) return false;
+    const { data, error } = await supabase.rpc('conversation_peer_hidden', { p_conversation: conversationId });
+    if (error) return false;
+    return data === true;
+  } catch {
+    return false;
   }
 }
 
@@ -268,10 +356,10 @@ async function fetchProfilesById(supabase, ids) {
   const wanted = [...new Set((ids || []).filter(Boolean))];
   if (!supabase || wanted.length === 0) return out;
   try {
-    const { data, error } = await supabase
+    const { data, error } = await selectProfileRows((cols) => supabase
       .from('carrier_profiles')
-      .select(PROFILE_COLUMNS)
-      .in('user_id', wanted);
+      .select(cols)
+      .in('user_id', wanted));
     if (error || !data) return out;
     for (const p of normalizeCarrierProfiles(data)) out.set(p.userId, p);
   } catch {}

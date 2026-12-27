@@ -2,14 +2,16 @@ import { TIME_CONSTANTS } from '../utils/constants';
 import { USPS_STANDARDS } from '../utils/uspsConstants';
 import { parseTime, addMinutes, timeDifference } from '../utils/time';
 import { getDayType, canExceedStreetTimeLimit } from '../utils/holidays';
-import { findSimilarDays } from './similarDayService';
 import { calculatePerRouteModelPrediction, selectDecemberPool } from './perRouteModelService';
 import { estimateReturnTime, predictWaypointTimesDetailed } from './waypointPredictionService';
-import { officeResidualsFromHistory, computeDepartTimes, morningDeviations, officePaceFromHistory, applyOfficeBasis, splitDayProjection, MIN_OFFICE_PACE_DAYS } from '../utils/departPrediction';
+import { officeResidualsFromHistory, computeDepartTimes, morningDeviations, officePaceFromHistory, applyOfficeBasis, officeDayTypeBumpMinutes, splitDayProjection, MIN_OFFICE_PACE_DAYS } from '../utils/departPrediction';
 import { typicalPmOfficeMinutes } from '../utils/paidCrossings';
 import { withHelpAdjustedStreet } from '../utils/assistance';
 import { isSidewaysDay } from '../utils/sideways';
 import { isSplitDay } from '../utils/splitDay';
+import { casedBoxholderPieces } from '../utils/casedBoxholder';
+import { daysOnOrAfterRouteChange } from '../utils/routeChange';
+import { sprsForOffice } from '../utils/sprSplit';
 
 function getStreetTime(day) {
   if (day.streetTimeNormalized != null && day.streetTimeNormalized > 0) {
@@ -32,17 +34,6 @@ function toDateString(date = new Date()) {
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
-}
-
-function detectDayType(date = new Date()) {
-  // Use Dana's day-type rules (day-after-holiday, Saturday, Monday, normal)
-  return getDayType(toDateString(date));
-}
-
-function isWithinLast30Days(date) {
-  const now = new Date();
-  const daysDiff = (now - date) / (1000 * 60 * 60 * 24);
-  return daysDiff <= 30;
 }
 
 const MIN_VALID_STREET_MINUTES = 120; // ignore obvious bad data like 5 minutes
@@ -122,144 +113,64 @@ export function calculateSimplePrediction(history) {
   };
 }
 
-function calculateVolumeWeightedPrediction(days, todayMail, dayType, routeConfig) {
-  // Boxholder days require separate prediction (longer street times due to extra door-to-door delivery).
-  // Only use boxholder-specific history if available; don't mix with non-boxholder days.
-  // Bug fix G5: coerce both sides to boolean — Supabase may return null/string instead of true/false,
-  // which would cause strict === to always fail and silently skip boxholder matching.
-  const todayIsBoxholder = !!todayMail.hasBoxholder;
-  const boxholderFiltered = days.filter(day => !!day.hasBoxholder === todayIsBoxholder);
-  
-  let daysToUse;
-  if (boxholderFiltered.length >= 3) {
-    // Boxholder days available: use most recent 5 if available, otherwise all 3+.
-    // History is ordered date DESC, so slice(0, 5) = newest 5.
-    // Bug fix: was slice(-5) which returned the OLDEST 5 entries.
-    daysToUse = boxholderFiltered.length > 5 ? boxholderFiltered.slice(0, 5) : boxholderFiltered;
-  } else {
-    // Not enough boxholder-specific data, cannot safely predict
-    return null;
-  }
-
-  const similar = findSimilarDays(daysToUse, todayMail, routeConfig, new Date(), { topN: 10, maxCandidates: 120 });
-
-  if (!similar.topMatches.length) return null;
-
-  // Weighted average street time from the matched days
-  const byDate = new Map(daysToUse.map((d) => [d.date, d]));
-  const totalWeight = similar.topMatches.reduce((s, m) => s + m.weight, 0) || 1;
-  const weightedStreetTime = similar.topMatches.reduce((s, m) => {
-    const day = byDate.get(m.date);
-    const st = day ? getStreetTime(day) : 0;
-    return s + (st * m.weight);
-  }, 0) / totalWeight;
-
-  const bestScore = similar.topMatches[0]?.matchScore || 0;
-
-  let confidence, badge;
-  if (similar.topMatches.length >= 8 && bestScore > 0.85) {
-    confidence = 'high';
-    badge = '';
-  } else if (similar.topMatches.length >= 5 && bestScore > 0.70) {
-    confidence = 'good';
-    badge = '🍏';
-  } else {
-    confidence = 'medium';
-    badge = '🌱';
-  }
-
-  return {
-    streetTime: Math.round(weightedStreetTime),
-    dayType,
-    matchesUsed: similar.topMatches.length,
-    confidence,
-    badge,
-    topMatch: similar.topDay,
-    matchedDates: similar.topMatches,
-    method: 'volume-similarity',
-    boxholderMatched: boxholderFiltered.length >= 3,
-  };
-}
-
 export function calculateSmartPrediction(todayMail, history, routeConfig, weatherCtx = null) {
   // TEST BUILD (per-route-model-test branch): per-route model first.
   // The prediction is fitted from THIS route's own clean history (its own
   // DPS / pieces / boxholder / day-type weights, December pool per the
-  // Dec 13, 2026 rule below). When the route does not have enough clean
-  // history yet, the
-  // model returns null and the original similar-day logic below runs
-  // unchanged.
+  // Dec 13, 2026 rule). When the route does not have enough clean
+  // history yet, the model returns null and the cold-start path below
+  // runs instead.
   try {
-    const modelPrediction = calculatePerRouteModelPrediction(todayMail, history, toDateString(), weatherCtx);
+    // Route change (checklist item 52): the route's street_reset_date
+    // stamp rides in on the route config; the model reads post-change
+    // days only, so a changed route re-earns the model at 10 clean
+    // post-change days exactly like a new route does.
+    const modelPrediction = calculatePerRouteModelPrediction(
+      todayMail, history, toDateString(), weatherCtx,
+      { streetResetDate: routeConfig?.streetResetDate ?? null }
+    );
     if (modelPrediction) return modelPrediction;
   } catch (err) {
-    console.warn('[PREDICTION] Per-route model failed, falling back to similar-day matching:', err);
+    console.warn('[PREDICTION] Per-route model failed, falling back to the route running mean:', err);
   }
 
-  const todayDayType = detectDayType();
-
-  // Thin-route fallback, same cleaning as the model: help-adjusted
-  // copies (flags cleared, so similar-day matching keeps them),
-  // excluded and blank-minutes help out. Never the raw history.
-  const historyToUse = filterValidHistory(withHelpAdjustedStreet(history));
-  // Same December selector as the per-route model, run on this fallback's
-  // own cleaned days, and carried out on the prediction so the Today
-  // December line reports the pool that actually ran (Dana, Dec 18, 2026).
+  // Cold start (prediction study recommendation 4, Dec 27, 2026): a
+  // route under the model's minimum clean days gets its own running
+  // mean, not a borrowed number. The study's cold-start backtest
+  // (history restricted to the first N clean days, the next 30 days
+  // predicted) found the route's own mean best in week 1 (at 5 days,
+  // MedAE 23.7 against 26.1 for the pooled-weights model and 25.8
+  // for pooled similar days) and pooled similar days never winning
+  // at any history size, so similar-day matching is no longer the
+  // thin-route fallback at all. (similarDayService itself stays in
+  // the repo; the waypoint segment sampling in
+  // similarWaypointService is a different machinery and is untouched.)
+  //
+  // The mean runs over the December pool's days, selected on this
+  // path's own cleaned days exactly as before, so the December rule
+  // holds here too: December days never leak into a rest-of-year
+  // prediction, a December target uses December days once the route
+  // has its 4, and the poolInfo the Today December line reads is the
+  // pool that actually ran (Dana, Dec 18, 2026).
+  //
+  // The label is honest about what a few days can support:
+  // confidence 'low' and the seedling badge, whatever the mean's own
+  // day-count labels would have said.
+  //
+  // Route change (checklist item 52): on a changed route the mean is
+  // the changed route's own mean, so the cleaned days stop at the
+  // stamp before the pool is selected; the December pool here then
+  // re-earns its 4 days from post-change days too.
+  const historyToUse = daysOnOrAfterRouteChange(
+    filterValidHistory(withHelpAdjustedStreet(history)),
+    routeConfig?.streetResetDate ?? null
+  );
   const decemberPool = selectDecemberPool(historyToUse, toDateString());
-  const withPool = (pred) => (pred ? { ...pred, poolInfo: decemberPool.poolInfo } : pred);
-
-  if (!historyToUse || historyToUse.length < 3) {
-    return withPool(calculateSimplePrediction(historyToUse))
-      || { streetTime: 0, method: 'estimate', matchesUsed: 0, poolInfo: decemberPool.poolInfo };
+  const mean = calculateSimplePrediction(decemberPool.daysUsed);
+  if (!mean) {
+    return { streetTime: 0, method: 'estimate', matchesUsed: 0, poolInfo: decemberPool.poolInfo };
   }
-
-  // G1 Fix: For rare day types (day-after-holiday, saturday, monday) the 30-day
-  // window almost never contains enough matches — post-holidays appear at most ~11/year.
-  // Search ALL available history for same-type days, not just the last 30 days.
-  // For normal days we still keep the 30-day recency guard to stay relevant.
-  const isRareDayType = todayDayType === 'day-after-holiday'
-    || todayDayType === 'saturday'
-    || todayDayType === 'monday';
-
-  // Dana's December rule (Dec 13, 2026): a route needs a minimum of
-  // MIN_DECEMBER_DAYS of its own December days before December street
-  // times are used for that route; at or above the minimum, all of its
-  // December days are the pool. Before the minimum, a December
-  // prediction falls back to previous months (non-December days).
-  // December days never leak into rest-of-year predictions. This is the
-  // similar-day fallback path; the per-route model above applies the
-  // same rule when the route has enough clean history for the model.
-  const predictionSource = decemberPool.daysUsed;
-
-  const pickSameType = (source) => source
-    .filter(day => {
-      const dayType = day.dayType || detectDayType(new Date(day.date));
-      return dayType === todayDayType;
-    })
-    .filter(day => isRareDayType ? true : isWithinLast30Days(new Date(day.date)));
-
-  let similarDayTypes = pickSameType(predictionSource);
-
-  if (similarDayTypes.length < 2) {
-    // Not enough same-type history — fall back to recent days of any type.
-    // History is ordered date DESC; slice(0,15) = most recent 15.
-    // Bug fix: was slice(-15) which returned the OLDEST 15 entries.
-    const recentDays = predictionSource
-      .filter(day => isWithinLast30Days(new Date(day.date)))
-      .slice(0, 15);
-
-    if (recentDays.length < 3) {
-      return withPool(calculateSimplePrediction(predictionSource));
-    }
-
-    const weighted = calculateVolumeWeightedPrediction(recentDays, todayMail, todayDayType, routeConfig);
-    // If boxholder filtering returned null (insufficient boxholder data), fall back to simple
-    return withPool(weighted || calculateSimplePrediction(recentDays));
-  }
-
-  const weighted = calculateVolumeWeightedPrediction(similarDayTypes, todayMail, todayDayType, routeConfig);
-  // If boxholder filtering returned null (insufficient boxholder data), fall back to simple
-  return withPool(weighted || calculateSimplePrediction(similarDayTypes));
+  return { ...mean, confidence: 'low', badge: '🌱', poolInfo: decemberPool.poolInfo };
 }
 
 export async function calculateFullDayPrediction(todayMail, routeConfig, history, waypoints = null, routeId = null, waypointPauseMinutes = 0, breakStatus = null, weatherCtx = null, options = {}) {
@@ -268,7 +179,13 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
 
   // Dana requirement: keep a stable default street-time until we have at least 3 days of CLEAN history.
   // "Clean" = passes filterValidHistory() (valid, non-excluded, sane values).
-  const cleanHistoryCount = (filterValidHistory(history) || []).length;
+  // Route change (checklist item 52): the count is of post-change
+  // days when the route carries a stamp, so the first day or two on
+  // changed territory lean on the evaluated stand-in below and the
+  // route's own mean takes over at 3 clean post-change days.
+  const cleanHistoryCount = (filterValidHistory(
+    daysOnOrAfterRouteChange(history, routeConfig?.streetResetDate ?? null)
+  ) || []).length;
   const useHistoricalPrediction = cleanHistoryCount >= 3 && streetPrediction && streetPrediction.streetTime > 30;
 
   if (!useHistoricalPrediction) {
@@ -318,23 +235,40 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
   let flatsInPieces = effectiveFlatsFeet * TIME_CONSTANTS.FLATS_PER_FOOT;
   let lettersInPieces = effectiveLettersFeet * TIME_CONSTANTS.LETTERS_PER_FOOT;
 
-  // Cased boxholder credit: if the carrier cased an EDDM/boxholder, count one piece per stop.
-  // This is merged into letters/flats piece totals so Office Time Breakdown reflects it.
+  // Cased boxholder credit: if the carrier cased an EDDM/boxholder, it
+  // counts as pieces merged into the letters/flats piece totals so the
+  // Office Time Breakdown reflects it. The piece count comes from
+  // casedBoxholderPieces (utils/casedBoxholder.js): one piece per stop
+  // when the route has total stops on file, or an estimate from the
+  // carrier's footage count when it does not.
   const stops = Math.max(0, Math.round(Number(todayMail.routeStops || 0) || 0));
-  if (stops > 0 && todayMail.casedBoxholder) {
-    const t = String(todayMail.casedBoxholderType || '').toLowerCase();
-    if (t === 'flats' || t === 'flat') {
-      flatsInPieces += stops;
-    } else if (t === 'letters' || t === 'letter') {
-      lettersInPieces += stops;
-    }
-  }
+  const boxholderCredit = casedBoxholderPieces({
+    casedBoxholder: todayMail.casedBoxholder,
+    casedBoxholderType: todayMail.casedBoxholderType,
+    routeStops: stops,
+    casedBoxholderFeet: todayMail.casedBoxholderFeet,
+    flatsPerFoot: TIME_CONSTANTS.FLATS_PER_FOOT,
+    lettersPerFoot: TIME_CONSTANTS.LETTERS_PER_FOOT,
+  });
+  flatsInPieces += boxholderCredit.flatsPieces;
+  lettersInPieces += boxholderCredit.lettersPieces;
 
   const flatsCaseTime = flatsInPieces / TIME_CONSTANTS.FLATS_CASE_RATE;
   const lettersCaseTime = lettersInPieces / TIME_CONSTANTS.LETTERS_CASE_RATE;
-  const sprsCaseTime = (todayMail.sprs || 0) / TIME_CONSTANTS.FLATS_CASE_RATE;
 
-  const totalCasedPieces = flatsInPieces + lettersInPieces + (todayMail.sprs || 0);
+  // SPR handling (Dec 27, 2026, Dana's setup question): a route
+  // whose carrier loads SPRs straight to the truck never cases
+  // them, so the office formula prices zero of them: no SPR
+  // casing time, and no SPR pieces in the cased pieces driving
+  // pulldown. A 'case' route (the default, including any route
+  // that never answered) prices them exactly as before. Percent
+  // to Standard applies the same answer (utils/sprSplit), so the
+  // morning estimate and the evening grade agree. The street
+  // side never reads this: it runs on the combined count.
+  const officeSprs = sprsForOffice(todayMail.sprs || 0, routeConfig?.sprHandling);
+  const sprsCaseTime = officeSprs / TIME_CONSTANTS.FLATS_CASE_RATE;
+
+  const totalCasedPieces = flatsInPieces + lettersInPieces + officeSprs;
   const pullDownTime = totalCasedPieces / USPS_STANDARDS.PULLDOWN_RATE;
 
   const caseTime = flatsCaseTime + lettersCaseTime + sprsCaseTime;
@@ -359,7 +293,19 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
   const officeBasisPref = options?.officeTimeBasis === 'ownAverage' ? 'ownAverage' : 'standard';
   const officePace = officePaceFromHistory(history);
   const officeApplied = applyOfficeBasis(formulaOfficeTime, officeBasisPref, officePace);
-  const totalOfficeTime = officeApplied.minutes;
+  // Day-type bump (prediction study recommendation 5, Dec 27,
+  // 2026): Mondays and the day after a holiday run long in the
+  // office at the same volume, so the estimate adds time for the
+  // day itself (utils/departPrediction.officeDayTypeBumpMinutes).
+  // It is a property of the day, not of the basis, so it adds
+  // after the basis, unscaled, and lands the same under the
+  // standard basis and under ownAverage. It stays out of
+  // formulaOfficeTime, so the stored predicted_office_time
+  // remains the raw formula value the pace factor and the office
+  // residuals are fitted against.
+  const officeDayType = getDayType(toDateString());
+  const officeDayTypeBump = officeDayTypeBumpMinutes(officeDayType);
+  const totalOfficeTime = officeApplied.minutes + officeDayTypeBump;
   const officeBasis = {
     preference: officeBasisPref,
     used: officeApplied.basisUsed,
@@ -369,6 +315,8 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
     minDays: MIN_OFFICE_PACE_DAYS,
     standardMinutes: formulaOfficeTime,
     ownAverageMinutes: officePace.ready && officePace.factor > 0 ? formulaOfficeTime * officePace.factor : null,
+    dayType: officeDayType,
+    dayTypeBumpMinutes: officeDayTypeBump,
   };
 
   // FIXED (Feb 25, 2026): Use actual measured load truck time from timer if available
@@ -389,7 +337,8 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
     loadTruckTime = Math.round(breakStatus.estimatedLoadMinutes);
     loadTruckTimeSource = 'estimate';
   } else {
-    // Formula fallback: estimate based on package count
+    // Formula fallback (no recorded load today and no loading history
+    // to fit): price the pieces at the flat LOAD_TRUCK_TIME rate.
     loadTruckTime = ((todayMail.parcels || 0) + (todayMail.sprs || 0)) * USPS_STANDARDS.LOAD_TRUCK_TIME;
     loadTruckTimeSource = 'estimate';
   }
@@ -410,7 +359,12 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
       time: lettersCaseTime,
     },
     sprs: {
-      pieces: todayMail.sprs || 0,
+      // The office breakdown shows the SPRs the office formula
+      // priced (officeSprs): on a 'load' route that is zero,
+      // because none were cased. The entered count itself still
+      // lives in parcels.count's combined load pricing and in
+      // the saved day.
+      pieces: officeSprs,
       time: sprsCaseTime,
     },
     casedMail: {
@@ -491,9 +445,10 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
   // recorded, clock-out moves by the DEVIATIONS only: (actual load -
   // estimated load) + (actual 722 - formula 722). Typical morning =
   // zero change. The estimated load must be the history estimate, not
-  // the 0.4-min/piece formula (which runs ~20 min over a December
-  // fit and would invent a negative deviation), so the deviation is
-  // only taken when the caller supplied a history estimate.
+  // the flat per-piece formula (a generic stand-in, not this route's
+  // own fit, so it would invent a deviation that is not real), so the
+  // deviation is only taken when the caller supplied a history
+  // estimate.
   const rawDeviations = morningDeviations({
     actualLoadMinutes: loadTruckTimeSource === 'actual' ? loadTruckTime : 0,
     estimatedLoadMinutes: breakStatus?.estimatedLoadMinutes || 0,
@@ -525,18 +480,25 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
   let clockOutTime = addMinutes(leaveOfficeTime, headlineStreetTime + deviations.totalDeviationMinutes);
   let pointClockOutTime = addMinutes(leaveOfficeTime, totalStreetTime + deviations.totalDeviationMinutes);
 
-  // Estimate PM office (744) from history, capped at P85 so "helping
-  // others" outliers don't inflate the route prediction, and samples
-  // over the app's 60-minute 744 validity limit are left out.
+  // Estimate PM office (744) from history: the point estimate is
+  // the route MEDIAN of the recent plausible samples (prediction
+  // study recommendation 3, Dec 27, 2026: the median's median
+  // absolute error was 2.0 minutes against 5.5 for the P85 figure,
+  // which overpredicts a typical day by about 4 to 5), and samples
+  // over the app's 60-minute 744 validity limit are left out, so
+  // "helping others" outliers and timer accidents reach neither
+  // figure. P85 is still computed, but only as the safe headline's
+  // cushion (the add at the end of this function).
   // FIXED Dec 17, 2026: this used to be skipped entirely when
   // breakStatus.allBreaksDone — which TodayScreen set true after ANY
   // break was taken and finished — so taking a 10-minute break made
   // PM office vanish from clock-out. 744 is work waiting back at the
   // office; breaks on the street do not make it go away. The old
-  // 60-minute-gap worry behind that gate is handled by the P85 cap
-  // and the sample limit here, not by dropping 744.
+  // 60-minute-gap worry behind that gate is handled by the sample
+  // limit here, not by dropping 744.
   const pmOffice = typicalPmOfficeMinutes(history);
   const pmOfficeAvg = pmOffice.avg;
+  const pmOfficeMedian = pmOffice.median;
   const pmOfficeP85 = pmOffice.p85;
   const pmOfficeUsed = pmOffice.used;
 
@@ -574,6 +536,10 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
         targetDateStr: toDateString(),
         breakEvents: breakStatus?.breakEvents || [],
         weights: streetPrediction?.modelWeights || null,
+        streetResetDate: routeConfig?.streetResetDate ?? null,
+        // The route's usual breaks and lunch anchors (Dec 27, 2026):
+        // pace-evidence positions only, never added time.
+        usualPauses: routeConfig?.usualPauses ?? null,
       }
     );
     waypointInfo = info;
@@ -616,10 +582,17 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
     }
   }
 
-  // Add capped PM office time (744) at the end.
+  // Add PM office time (744) at the end, split by estimate kind
+  // (recommendation 3): the point clock-out gets the median, the
+  // expected 744. The safe headline gets the P85 figure instead,
+  // as its labeled cushion, so the supervisor number cannot move
+  // earlier through this change: before, both numbers carried
+  // min(avg, P85), and P85 is never below that.
   if (pmOfficeUsed > 0) {
-    clockOutTime = addMinutes(clockOutTime, pmOfficeUsed);
     pointClockOutTime = addMinutes(pointClockOutTime, pmOfficeUsed);
+  }
+  if (pmOfficeP85 > 0) {
+    clockOutTime = addMinutes(clockOutTime, pmOfficeP85);
   }
 
   const tourLengthMinutes = routeConfig.tourLength * 60;
@@ -652,6 +625,7 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
     clockOutTime,
     overtime,
     pmOfficeTime: pmOfficeUsed,
+    pmOfficeTimeMedian: pmOfficeMedian,
     pmOfficeTimeAvg: pmOfficeAvg,
     pmOfficeTimeP85: pmOfficeP85,
     prediction: streetPrediction,

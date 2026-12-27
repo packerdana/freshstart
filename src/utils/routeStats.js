@@ -11,7 +11,14 @@
  *    no lunch comes out of a day at or under six hours, the route's
  *    own lunch comes out of a longer day, and a day marked No lunch
  *    taken keeps its full time. That makes "over 8" mean over 8
- *    paid hours, which is what a 3996 is about.
+ *    paid hours, which is what a 3996 is about. The six-hour floor
+ *    test reads the day's gross from the one shared definition
+ *    (grossDayMinutes, unified Dec 26, 2026): the whole worked day,
+ *    recorded helping (732/736) included, so a day that crosses six
+ *    hours only with helping counted has lunch out here exactly as
+ *    it does in History. The deduction itself still lands on the
+ *    own-route minutes; helping shows as its own line, recorded
+ *    as-is, in the workweek split below.
  *  - Usable days only: not excluded, office and street actually
  *    logged and plausible, no future rows, and today only once it
  *    is a plausible completed day (a day in progress is not a short day).
@@ -37,12 +44,48 @@
  *    total, and the two always sum to it; the cards show them as
  *    separate lines so a carrier can see help given apart from
  *    their own route, the mirror of assistance received.
+ *  - Short-day pay (Dec 27, 2026): the workweek totals (workweek
+ *    card, Hours by week) run on a paid-specific computation,
+ *    paidHoursMinutesOfDay below, NOT on paidMinutesOfDay. A day
+ *    carrying a short-day mark (utils/dayMarks.js) is paid by
+ *    Dana's rule: annual or sick leave fills the day to a full
+ *    paid 480 (the leave is paid), LWOP and left early count the
+ *    hours worked only. Unmarked days are paidMinutesOfDay
+ *    exactly, guards and all. The fill is a pay figure only: the
+ *    3996 card above the workweek card keeps the shared
+ *    computation, because its per-weekday figures are averages
+ *    and no average may ever see a filled day.
+ *  - Recovered days (Dec 27, 2026): a day whose End Tour was
+ *    forgotten and later closed from evidence (utils/recoveredDay.js)
+ *    counts its net worked minutes in the same paid totals, per
+ *    Dana's ruling that pay counts a recovered day in full while
+ *    averages never see it. paidMinutesOfDay and usableDays keep
+ *    it out, so the 3996 card, the model, and every learning
+ *    input never see the reconstructed finish.
+ *  - Salvaged days (Dec 27, 2026): a forgotten day the carrier
+ *    could not close at all, saved for its finished parts only
+ *    (office time, volumes, completed stops) with the street
+ *    time dropped and a salvaged stamp in its daily_log. Pay
+ *    counts the finished parts (office plus ended PM, closed
+ *    helping riding the caller's map as on any day) and never a
+ *    street minute and never a fill: the carrier really cased
+ *    that mail, and filling the street would invent hours
+ *    nobody knows. The day is NOT excluded from averages (the
+ *    stamp carries the meaning, not the flag, so the office
+ *    pair selector and the waypoint sampler still learn from
+ *    it), but paidMinutesOfDay and usableDays reject it on the
+ *    missing street time alone, so no street average, model
+ *    input, or 3996 figure ever sees it. If the day is later
+ *    excluded for another cause, the paid path honors that
+ *    exclusion like any other day's.
  *
  * Nothing here ranks carriers or scores anyone against a standard.
  * It is one route's own days, counted plainly.
  */
 
-import { lunchDeduction, isNoLunch } from './dayMarks.js';
+import { lunchDeduction, isNoLunch, grossDayMinutes, shortDayReasonOf, markExcludesFromAverages } from './dayMarks.js';
+import { isRecoveredDay, isSalvagedDay, RECOVERED_EXCLUSION_REASON } from './recoveredDay.js';
+import { isBeforeRouteChange } from './routeChange.js';
 
 // Default lunch length when a caller does not pass the route's own
 // (routes.lunch_duration). Kept exported: paidCrossings still reads
@@ -79,13 +122,21 @@ function num(v) {
 /**
  * Paid minutes for one logged day, or null when the day is unusable.
  * Lunch comes out through the one rule (utils/dayMarks.js): the
- * floor test uses the day's gross (722 + raw 721 + 744), at or under
- * six hours nothing comes out, over six hours the route's lunch
- * comes out once, and the day's No lunch taken mark cancels it. The
+ * floor test uses the day's gross (the shared grossDayMinutes: the
+ * whole worked day, this day's recorded helping minutes included),
+ * at or under six hours nothing comes out, over six hours the
+ * route's lunch comes out once, and the day's No lunch taken mark
+ * cancels it. Helping minutes reach this function as a number
+ * because route_history rows do not carry them; callers who hold
+ * the off-route map pass the day's recorded 732/736 minutes in.
+ * They count toward the floor because lunch came out of the whole
+ * day (Dana, Dec 26, 2026), but the deduction itself comes out of
+ * the own-route minutes: the workweek split shows helping as its
+ * own line at its recorded length and adds it back on top. The
  * day's operation codes are never read here, so a BRK_LUNCH timer
  * row cannot take lunch out a second time.
  */
-export function paidMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES) {
+export function paidMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES, helpingMinutes = 0) {
   if (!day || day.excludeFromAverages || day.exclude_from_averages) return null;
   const am722 = num(day.officeTime ?? day.office_time);
   // Raw street on purpose: streetTimeNormalized adjusts for
@@ -96,10 +147,153 @@ export function paidMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES) {
   if (am722 <= 0 || am722 > 240) return null;
   if (street721 < 120 || street721 > 840) return null;
   if (pm744 < 0 || pm744 > 180) return null;
-  const gross = am722 + street721 + pm744;
-  const paid = gross - lunchDeduction({ grossMinutes: gross, lunchMinutes, noLunch: isNoLunch(day) });
+  const own = am722 + street721 + pm744;
+  const help = Math.max(0, num(helpingMinutes));
+  const gross = grossDayMinutes({ '722': am722, '721': street721, '744': pm744, '736': help });
+  const paid = own - lunchDeduction({ grossMinutes: gross, lunchMinutes, noLunch: isNoLunch(day) });
   if (paid <= 0 || paid > 16 * 60) return null;
   return paid;
+}
+
+/**
+ * Paid minutes for the paid-hours totals only (the workweek card
+ * and Hours by week), under Dana's short-day pay rule (Dec 27,
+ * 2026). Net worked minutes are figured exactly as in
+ * paidMinutesOfDay (the one lunch rule on the unified gross), but a
+ * day carrying a short-day mark (daily_log.shortDayReason,
+ * utils/dayMarks.js) is not thrown away for being short, and it is
+ * paid by its mark:
+ *  - annual leave or sick leave: the rest of the eight was filled
+ *    with PAID leave, so the day counts a full paid 480, net worked
+ *    minutes plus a leave fill up to 480. A day already at or over
+ *    480 net gets no fill and counts as it does everywhere else.
+ *  - LWOP: unpaid, so the day counts its worked minutes only.
+ *  - left early, no leave type: worked minutes only. No paid leave
+ *    was claimed; that mark's job is keeping the day in the
+ *    averages, not filling its pay.
+ * An UNMARKED day is paidMinutesOfDay exactly: the guards keep
+ * their job for unexplained days that look like forgotten timers.
+ *
+ * The rescue is narrow. It lifts only (a) the under-120-minutes
+ * street guard, and (b) the averages exclusion when that exclusion
+ * is the leave mark's own doing: applyShortDayMark sets
+ * exclude_from_averages with the mark itself as the reason, so a
+ * day whose exclusion_reason names any other cause stays out, and
+ * so does a left-early day under an unrelated exclusion. The
+ * implausibility guards stay in force for marked days too: office
+ * over 240, street over 840, PM office over 180. One guard does
+ * NOT apply to a marked day: office logged. A leave day can
+ * honestly carry no 722 (Dana's Dec 14, 2026: sick, street and
+ * PM office only), and the mark explains the day, so a missing
+ * office figure no longer voids it; a marked day with no worked
+ * minutes at all still counts nothing, on the net check.
+ * (Corrected Dec 27, 2026, when the pay alignment build pinned
+ * that real day through this function.)
+ *
+ * The fill is a PAY figure only. This function feeds the workweek
+ * totals and, since the Dec 27, 2026 follow-up Dana approved, the
+ * 3996 card (overEightByWeekday), which counts paid days and
+ * minutes past eight. paidMinutesOfDay and usableDays are
+ * untouched, so the model, every learning input, and the shared
+ * averages keep seeing actual worked minutes, and a leave-marked
+ * day keeps its exclude_from_averages behavior there.
+ *
+ * A RECOVERED day (Dec 27, 2026: End Tour forgotten, the day
+ * closed the next morning from the app's best evidence and
+ * stamped recovered in its daily_log) rides the same rescue for
+ * the same reason. Dana's ruling in the approved proposal: pay
+ * counts in full, averages never see it. So the paid path counts
+ * the day's net worked minutes (no fill; a recovered day is a
+ * full worked day, not a short one) whenever the day's exclusion
+ * is the recovered stamp's own doing: exclusion_reason
+ * "recovered", or no reason carried, where the stamp in the log
+ * is the attribution, the same reading the leave marks get. An
+ * exclusion_reason naming any other cause keeps the day out.
+ * The implausibility guards stay in force; the under-120 street
+ * guard lifts, because a carrier who confirms a near-zero close
+ * for an accidental 721 tap has explained the short street time
+ * the same way a mark explains a short day.
+ *
+ * A SALVAGED day (Dec 27, 2026: End Tour forgotten and the
+ * finish unknowable, the day saved for its finished parts with
+ * the street time dropped; utils/recoveredDay.js) gets its own
+ * branch above the recovered one: office plus ended PM, the
+ * lunch rule on the street-less gross, no street minutes and
+ * no fill. See the header note for the full ruling.
+ */
+export function paidHoursMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES, helpingMinutes = 0) {
+  if (isSalvagedDay(day)) {
+    // Salvaged (Dec 27, 2026): finished parts only. The stamp
+    // never sets exclude_from_averages, so an exclusion flag on
+    // a salvaged day is a later decision by someone else, and
+    // the paid path honors it the way paidMinutesOfDay honors
+    // any excluded day. Street time is not read at all: not
+    // counted, and not allowed to disqualify the day either.
+    // The implausibility guards on the parts that ARE claimed
+    // stay in force. Lunch runs on the street-less gross (the
+    // one rule, utils/dayMarks.js); an office-only gross sits
+    // under the six-hour floor in practice, so it takes nothing.
+    if (day?.excludeFromAverages || day?.exclude_from_averages) return null;
+    const am722 = num(day.officeTime ?? day.office_time);
+    const pm744 = num(day.pmOfficeTime ?? day.pm_office_time);
+    if (am722 > 240) return null;
+    if (pm744 < 0 || pm744 > 180) return null;
+    const own = am722 + pm744;
+    const help = Math.max(0, num(helpingMinutes));
+    const gross = grossDayMinutes({ '722': am722, '744': pm744, '736': help });
+    const net = own - lunchDeduction({ grossMinutes: gross, lunchMinutes, noLunch: isNoLunch(day) });
+    if (net <= 0 || net > 16 * 60) return null;
+    return net;
+  }
+  if (isRecoveredDay(day)) {
+    if (day?.excludeFromAverages || day?.exclude_from_averages) {
+      const reason = day?.exclusionReason ?? day?.exclusion_reason ?? null;
+      if (reason && reason !== RECOVERED_EXCLUSION_REASON) return null;
+    }
+    const am722 = num(day.officeTime ?? day.office_time);
+    const street721 = num(day.streetTime ?? day.street_time);
+    const pm744 = num(day.pmOfficeTime ?? day.pm_office_time);
+    if (am722 <= 0 || am722 > 240) return null;
+    if (street721 > 840) return null;
+    if (pm744 < 0 || pm744 > 180) return null;
+    const own = am722 + street721 + pm744;
+    const help = Math.max(0, num(helpingMinutes));
+    const gross = grossDayMinutes({ '722': am722, '721': street721, '744': pm744, '736': help });
+    const net = own - lunchDeduction({ grossMinutes: gross, lunchMinutes, noLunch: isNoLunch(day) });
+    if (net <= 0 || net > 16 * 60) return null;
+    return net;
+  }
+  const mark = shortDayReasonOf(day);
+  if (!mark) return paidMinutesOfDay(day, lunchMinutes, helpingMinutes);
+  if (day?.excludeFromAverages || day?.exclude_from_averages) {
+    if (!markExcludesFromAverages(mark)) return null;
+    const reason = day?.exclusionReason ?? day?.exclusion_reason ?? null;
+    if (reason && reason !== mark) return null;
+  }
+  const am722 = num(day.officeTime ?? day.office_time);
+  const street721 = num(day.streetTime ?? day.street_time);
+  const pm744 = num(day.pmOfficeTime ?? day.pm_office_time);
+  // No "office must be logged" guard on a marked day (corrected
+  // Dec 27, 2026, the pay alignment build): the mark itself is
+  // the carrier's explanation of the day, and a leave day can
+  // honestly have no 722 on it. Dana's Mon Dec 14, 2026 is the
+  // real case: marked sick, street 232 + PM office 2, office_time
+  // never logged, and the day must still fill to a paid 480. The
+  // old guard read that day as a broken row and paid it nothing,
+  // on every surface that runs this function. The guards that
+  // stay are the implausible ones (office over 240, street over
+  // 840, PM office over 180) and the net check below: a marked
+  // day with no worked minutes at all still counts nothing.
+  if (am722 > 240) return null;
+  if (street721 > 840) return null;
+  if (pm744 < 0 || pm744 > 180) return null;
+  const own = am722 + street721 + pm744;
+  const help = Math.max(0, num(helpingMinutes));
+  const gross = grossDayMinutes({ '722': am722, '721': street721, '744': pm744, '736': help });
+  const net = own - lunchDeduction({ grossMinutes: gross, lunchMinutes, noLunch: isNoLunch(day) });
+  if (net <= 0 || net > 16 * 60) return null;
+  if (mark === 'annual_leave' || mark === 'sick') return Math.max(net, PAID_DAY_MINUTES);
+  return net;
 }
 
 export function hasAssistance(day) {
@@ -115,29 +309,79 @@ export function hasAssistance(day) {
  * skipped entirely, the same markers hasAssistance reads. Returns
  * null when no clean day exists; the Stats card then does not render.
  */
-export function bestPerformanceDay(days) {
-  const eligible = (days || []).filter((day) => day && !hasAssistance(day));
+export function bestPerformanceDay(days, opts = {}) {
+  // A day with no recorded street time (a salvaged day, whose
+  // street was dropped because nobody knows when it ended) is
+  // never eligible: it has no street performance to be best at.
+  // Pinned explicitly (Dec 27, 2026) rather than left to the old
+  // missing-value fallback, which read a missing street time as
+  // 999999 and would have let a street-less day "win" a history
+  // containing nothing else.
+  //
+  // Route change (checklist item 52): with the route's
+  // street_reset_date stamp passed in, days on the old territory
+  // are not eligible either; Best Performance is a street figure.
+  // No stamp (the default) means behavior exactly as before.
+  // This is the ONLY place in this file that reads the stamp:
+  // every paid-hours path below is an office-side figure and
+  // keeps the whole history.
+  const recordedStreet = (day) => {
+    const n = Number(day?.streetTime ?? day?.street_time);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  };
+  const eligible = (days || []).filter(
+    (day) => day
+      && !hasAssistance(day)
+      && recordedStreet(day) != null
+      && !isBeforeRouteChange(day.date, opts.streetResetDate ?? null)
+  );
   if (!eligible.length) return null;
   return eligible.reduce((best, day) => {
-    const streetTime = day.streetTime || day.street_time || 999999;
-    const bestTime = best.streetTime || best.street_time || 999999;
-    return streetTime < bestTime ? day : best;
+    return recordedStreet(day) < recordedStreet(best) ? day : best;
   }, eligible[0]);
 }
 
-/** Usable completed days, newest first. */
-export function usableDays(history, today = new Date(), lunchMinutes = LUNCH_MINUTES) {
+/** Usable completed days, newest first. The off-route map, when a
+ *  caller holds it, feeds each day's recorded helping minutes into
+ *  paidMinutesOfDay so the lunch floor test sees the whole worked
+ *  day (Dana, Dec 26, 2026). */
+export function usableDays(history, today = new Date(), lunchMinutes = LUNCH_MINUTES, offRouteMap = {}) {
   const todayKey = dateKeyOf(today);
   return (history || [])
     .map((day) => {
       const date = parseDateKey(day?.date);
-      const paid = paidMinutesOfDay(day, lunchMinutes);
-      if (!date || paid == null) return null;
+      if (!date) return null;
+      const key = dateKeyOf(date);
+      const paid = paidMinutesOfDay(day, lunchMinutes, offRouteMinutesFor(offRouteMap, key));
+      if (paid == null) return null;
       // Future rows are out. Today counts only if it is already a
       // plausible completed day (the filters above): a day in
       // progress has no finished street time logged.
-      if (dateKeyOf(date) > todayKey) return null;
-      return { day, date, key: dateKeyOf(date), paidMinutes: paid, assistance: hasAssistance(day) };
+      if (key > todayKey) return null;
+      return { day, date, key, paidMinutes: paid, assistance: hasAssistance(day) };
+    })
+    .filter(Boolean)
+    .sort((a, b) => (a.key < b.key ? 1 : -1));
+}
+
+/** Usable completed days for the paid-hours totals, newest first:
+ *  usableDays with paidHoursMinutesOfDay in place of
+ *  paidMinutesOfDay, so a marked short day counts in the workweek
+ *  totals under Dana's pay rule (Dec 27, 2026). The 3996 card
+ *  (overEightByWeekday) reads this same path since the Dec 27,
+ *  2026 follow-up. Same date discipline: no future rows, and
+ *  today only once it is a plausible completed day. */
+export function usablePaidDays(history, today = new Date(), lunchMinutes = LUNCH_MINUTES, offRouteMap = {}) {
+  const todayKey = dateKeyOf(today);
+  return (history || [])
+    .map((day) => {
+      const date = parseDateKey(day?.date);
+      if (!date) return null;
+      const key = dateKeyOf(date);
+      const paid = paidHoursMinutesOfDay(day, lunchMinutes, offRouteMinutesFor(offRouteMap, key));
+      if (paid == null) return null;
+      if (key > todayKey) return null;
+      return { day, date, key, paidMinutes: paid, assistance: hasAssistance(day) };
     })
     .filter(Boolean)
     .sort((a, b) => (a.key < b.key ? 1 : -1));
@@ -147,9 +391,20 @@ export function usableDays(history, today = new Date(), lunchMinutes = LUNCH_MIN
  * How often this route goes over 8 paid hours, by weekday.
  * Returns rows for weekdays that have at least one usable day,
  * Monday-first (the carrier's week as lived, Sunday last if present).
+ *
+ * The days come from the PAID path (usablePaidDays), the same one
+ * the workweek totals read (Dec 27, 2026 follow-up, Dana approved):
+ * a day marked annual or sick counts its filled paid 480 here too,
+ * so it shows as a paid day that did not go over, and LWOP and
+ * left-early days count the hours they worked. In the .33 build
+ * this card deliberately stayed on the worked-minutes path; Dana
+ * has since ruled the card follows the same pay rule as the
+ * workweek totals. The fill still reaches no average: this card
+ * counts days and minutes past eight on days that went over, and
+ * a filled day sits at exactly 480, never over.
  */
-export function overEightByWeekday(history, today = new Date(), sample = WEEKDAY_SAMPLE, lunchMinutes = LUNCH_MINUTES) {
-  const days = usableDays(history, today, lunchMinutes);
+export function overEightByWeekday(history, today = new Date(), sample = WEEKDAY_SAMPLE, lunchMinutes = LUNCH_MINUTES, offRouteMap = {}) {
+  const days = usablePaidDays(history, today, lunchMinutes, offRouteMap);
   const assistanceLeftOut = days.filter((d) => d.assistance).length;
   const own = days.filter((d) => !d.assistance);
 
@@ -203,10 +458,18 @@ function offRouteMinutesFor(offRouteMap, key) {
 function summarizeWorkweek(usable, start, offRouteMap = {}) {
   const end = new Date(start); end.setDate(end.getDate() + 6);
   const startKey = dateKeyOf(start), endKey = dateKeyOf(end);
-  // Paid route time is the existing 722 + raw 721 + 744 - lunch.
-  // Recorded 732/736 is then ADDED here, for hours worked only: he
-  // worked the helper/collections time, but it is never street time
-  // and this function never feeds a prediction or street average.
+  // Paid route time is the existing 722 + raw 721 + 744 - lunch,
+  // figured by paidHoursMinutesOfDay (usablePaidDays above), so a
+  // marked short day counts here under Dana's pay rule (Dec 27,
+  // 2026): annual or sick filled to a full paid 480, LWOP and left
+  // early at the hours worked. Recorded 732/736 is then ADDED
+  // here, for hours worked only: he worked the helper/collections
+  // time, but it is never street time and this function never
+  // feeds a prediction or street average. The lunch floor test
+  // inside the paid computation already saw those minutes
+  // (usablePaidDays passed this same map in), so a day that
+  // crosses six hours only with helping counted has lunch out of
+  // its own-route line, matching History (Dana, Dec 26, 2026).
   const days = usable.filter((d) => d.key >= startKey && d.key <= endKey)
     .sort((a, b) => (a.key < b.key ? -1 : 1))
     .map((d) => {
@@ -230,7 +493,9 @@ function summarizeWorkweek(usable, start, offRouteMap = {}) {
     // the total. routePaidMinutes + offRouteMinutes === totalMinutes
     // by construction: the lunch rule already ran inside each day's
     // own-route paid minutes, so the whole deduction sits on the
-    // own-route line and the helping line is the recorded time as-is.
+    // own-route line and the helping line is the recorded time
+    // as-is. The rule's floor test counts the whole worked day,
+    // helping included (unified Dec 26, 2026).
     routePaidMinutes: days.reduce((sum, d) => sum + d.routePaidMinutes, 0),
     offRouteMinutes: days.reduce((sum, d) => sum + d.offRouteMinutes, 0),
     totalMinutes: total,
@@ -243,12 +508,12 @@ function summarizeWorkweek(usable, start, offRouteMap = {}) {
 
 /** Sat-Fri service week containing `today`, logged days only. */
 export function workweekHours(history, today = new Date(), offRouteMap = {}, lunchMinutes = LUNCH_MINUTES) {
-  return summarizeWorkweek(usableDays(history, today, lunchMinutes), serviceWeekStart(today), offRouteMap);
+  return summarizeWorkweek(usablePaidDays(history, today, lunchMinutes, offRouteMap), serviceWeekStart(today), offRouteMap);
 }
 
 /** Current Sat-Fri week first, then earlier service weeks. */
 export function recentWorkweeks(history, today = new Date(), count = 10, offRouteMap = {}, lunchMinutes = LUNCH_MINUTES) {
-  const usable = usableDays(history, today, lunchMinutes);
+  const usable = usablePaidDays(history, today, lunchMinutes, offRouteMap);
   const current = serviceWeekStart(today);
   return Array.from({ length: Math.max(1, count) }, (_, i) => {
     const start = new Date(current); start.setDate(start.getDate() - i * 7);

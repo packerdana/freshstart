@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Mail, Lock, UserPlus } from 'lucide-react';
 import Button from '../shared/Button';
 import useAuthStore from '../../stores/authStore';
+import { MIN_PASSWORD_LENGTH, passwordRuleError } from '../../utils/passwordRule.js';
 
 export default function SignupScreen({ onSwitchToLogin }) {
   const [email, setEmail] = useState('');
@@ -19,8 +20,9 @@ export default function SignupScreen({ onSwitchToLogin }) {
       return;
     }
 
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters');
+    const ruleError = passwordRuleError(password);
+    if (ruleError) {
+      setError(ruleError);
       return;
     }
 
@@ -83,7 +85,7 @@ export default function SignupScreen({ onSwitchToLogin }) {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
-                  placeholder="At least 6 characters"
+                  placeholder={`At least ${MIN_PASSWORD_LENGTH} characters`}
                   disabled={loading}
                 />
               </div>

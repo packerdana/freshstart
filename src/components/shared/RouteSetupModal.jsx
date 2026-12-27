@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { X, MapPin } from 'lucide-react';
 import Button from './Button';
 import Input from './Input';
+import { normalizeSprHandling } from '../../utils/sprSplit';
 
 export default function RouteSetupModal({ isOpen, onClose, onSave, editRoute = null }) {
   const manualStreetTimeHours = editRoute?.manual_street_time ? Math.floor(editRoute.manual_street_time / 60) : '';
@@ -14,6 +15,7 @@ export default function RouteSetupModal({ isOpen, onClose, onSave, editRoute = n
     lunchDuration: editRoute?.lunch_duration || 30,
     comfortStopDuration: editRoute?.comfort_stop_duration || 10,
     baseParcels: (editRoute?.base_parcels ?? '') === 0 ? '0' : (editRoute?.base_parcels ?? ''),
+    sprHandling: normalizeSprHandling(editRoute?.spr_handling ?? editRoute?.sprHandling),
     manualStreetTimeHours: manualStreetTimeHours,
     manualStreetTimeMinutes: manualStreetTimeMinutes,
   });
@@ -71,6 +73,7 @@ export default function RouteSetupModal({ isOpen, onClose, onSave, editRoute = n
         lunchDuration: parseInt(formData.lunchDuration),
         comfortStopDuration: parseInt(formData.comfortStopDuration),
         baseParcels: null,
+        sprHandling: normalizeSprHandling(formData.sprHandling),
       };
 
       const hours = parseInt(formData.manualStreetTimeHours) || 0;
@@ -214,6 +217,23 @@ export default function RouteSetupModal({ isOpen, onClose, onSave, editRoute = n
           <p className="text-xs text-gray-500 -mt-2">
             If known, RouteWise can suggest “Parcels over base” as a 3996 reason.
           </p>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Do you case your SPRs, or load them straight to the truck?
+            </label>
+            <select
+              value={formData.sprHandling}
+              onChange={(e) => setFormData({ ...formData, sprHandling: e.target.value })}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            >
+              <option value="case">I case them in</option>
+              <option value="load">I load them straight to the truck</option>
+            </select>
+            <p className="text-xs text-gray-500 mt-1">
+              If they go straight on the truck, RouteWise gives no office casing time for SPRs, in the morning estimate and in Percent to Standard alike.
+            </p>
+          </div>
 
           <div>
             <Input

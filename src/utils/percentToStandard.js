@@ -14,8 +14,6 @@
  * If we feed total 722 minutes into this formula, % will look wildly high.
  */
 
-import { TIME_CONSTANTS } from './constants';
-
 const toNum = (v) => {
   const n = typeof v === 'string' ? parseFloat(v) : v;
   return Number.isFinite(n) ? n : 0;
@@ -84,8 +82,9 @@ export function calculatePercentToStandard(lettersFeet, flatsFeet, actualMinutes
   const actual = toNum(actualMinutes);
 
   // Use provided predicted time as standard if available; otherwise fall back to DOIS formula
+  const standardIsPredicted = !!(predictedMinutes && toNum(predictedMinutes) > 0);
   let standardTotal = standard.standardTotal;
-  if (predictedMinutes && toNum(predictedMinutes) > 0) {
+  if (standardIsPredicted) {
     standardTotal = toNum(predictedMinutes);
   }
 
@@ -113,6 +112,27 @@ export function calculatePercentToStandard(lettersFeet, flatsFeet, actualMinutes
     arrow = '⬆️';
   }
 
+  const letterMinutes = Math.round(standard.letterMinutes);
+  const flatMinutes = Math.round(standard.flatMinutes);
+  const pullDownMinutes = Math.round(standard.pullDownMinutes);
+  const standardTotalRounded = Math.round(standardTotal);
+
+  // Fixed tasks (Dana, Dec 27, 2026): the part of the standard used
+  // that is not letters, flats, or pull-down. The predicted office
+  // time used as the standard carries the fixed office work from the
+  // prediction formula (TIME_CONSTANTS.FIXED_OFFICE_TIME: vehicle
+  // check, hot case, accountables, and the like), which does not
+  // grow with the mail, so the DOIS split alone never added up to
+  // the total it was compared against. Computed from the same
+  // rounded figures the End of Day table prints, so the itemized
+  // rows plus this one equal the printed total exactly. Only
+  // meaningful when the standard used is the predicted office time;
+  // on the pure DOIS fallback the three components are the whole
+  // standard, so this stays null and no row renders.
+  const fixedTasksMinutes = standardIsPredicted
+    ? Math.max(0, standardTotalRounded - (letterMinutes + flatMinutes + pullDownMinutes))
+    : null;
+
   return {
     // Mail volume
     letterPieces: standard.letterPieces,
@@ -121,13 +141,14 @@ export function calculatePercentToStandard(lettersFeet, flatsFeet, actualMinutes
     totalPieces: standard.totalPieces,
 
     // Standard times (DOIS formula for reference)
-    letterMinutes: Math.round(standard.letterMinutes),
-    flatMinutes: Math.round(standard.flatMinutes),
-    pullDownMinutes: Math.round(standard.pullDownMinutes),
+    letterMinutes,
+    flatMinutes,
+    pullDownMinutes,
     doisStandardTotal: Math.round(standard.standardTotal),
-    
+    fixedTasksMinutes,
+
     // Actual standard used (either predicted or DOIS)
-    standardTotal: Math.round(standardTotal),
+    standardTotal: standardTotalRounded,
 
     // Actual time
     actualMinutes: Math.round(actual),

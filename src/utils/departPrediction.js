@@ -183,6 +183,48 @@ export function applyOfficeBasis(formulaMinutes, basis, pace) {
 }
 
 /**
+ * Day-type bump on the office estimate (prediction study
+ * recommendation 5, Dec 27, 2026). The study fitted office
+ * residuals against the stored formula prediction, alongside the
+ * pace factor, over a year of route history (814 days): Mondays
+ * run long in the office at the same volume (+8.1 minutes in the
+ * day-type model, +8.5 as a weekday dummy; a Monday-only bump on
+ * the pace prediction improved split-test median error 7.37 to
+ * 7.03, and day-type terms on the pooled model 7.44 to 6.87),
+ * and the day after a holiday runs longer still (+17.7 fitted).
+ * It was the one structural addition with both in-sample and
+ * out-of-sample support.
+ *
+ * Shipped sizes: Monday +8, the fitted value. Day-after-holiday
+ * +15, deliberately conservative: the fitted 17.7 rests on only
+ * 18 clean days, so the bump takes the direction at a shaved
+ * size rather than the full point estimate, per the study's own
+ * caution.
+ *
+ * The bump is a property of the DAY, not of the basis: it adds
+ * after applyOfficeBasis, unscaled, so it lands the same under
+ * the standard basis and under ownAverage. It never enters
+ * formulaOfficeTime: stored predicted_office_time stays the raw
+ * formula value, so the pace factor and the office residuals
+ * keep fitting against the formula and never chase the bump.
+ * The office path carried no day-type term before this (the
+ * formula is fixed + casing + pulldown + safety talk, the basis
+ * an optional pace scaling), so the bump is the whole net
+ * addition: nothing already in the office estimate counts
+ * Monday or day-after-holiday time. The street model's own
+ * day-type coefficients are a separate fit on street time and
+ * are untouched.
+ */
+export const OFFICE_MONDAY_BUMP_MINUTES = 8;
+export const OFFICE_DAY_AFTER_HOLIDAY_BUMP_MINUTES = 15;
+
+export function officeDayTypeBumpMinutes(dayType) {
+  if (dayType === 'monday') return OFFICE_MONDAY_BUMP_MINUTES;
+  if (dayType === 'day-after-holiday') return OFFICE_DAY_AFTER_HOLIDAY_BUMP_MINUTES;
+  return 0;
+}
+
+/**
  * Safe-depart margin in minutes (>= 0) plus how it was derived.
  * `loadKnown` = the actual load is recorded, so only office
  * uncertainty remains.

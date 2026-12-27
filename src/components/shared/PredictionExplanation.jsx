@@ -1,4 +1,5 @@
 import { getDayTypeLabel } from '../../utils/holidays';
+import { MIN_DAYS_FOR_MODEL } from '../../services/perRouteModelService';
 
 /**
  * PredictionExplanation
@@ -299,11 +300,14 @@ export default function PredictionExplanation({ prediction, todayInputs }) {
     );
   }
 
-  // ── Branch C — simple average (not enough same-type days yet) ────────────
+  // ── Branch C — cold start: the route's own running mean ─────────────────
+  // A route under MIN_DAYS_FOR_MODEL clean days gets its own running
+  // mean (prediction study recommendation 4, Dec 27, 2026): in week 1
+  // the route's own average beat every borrowed number in the
+  // backtest, and pooled similar days never won at any size, so there
+  // is no matching step left to describe here.
 
   if (method === 'simple') {
-    const daysNeeded = Math.max(0, 3 - matchesUsed);
-
     return (
       <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50 p-4 text-xs text-blue-900 space-y-2">
         <div className="flex items-center gap-2">
@@ -314,28 +318,23 @@ export default function PredictionExplanation({ prediction, todayInputs }) {
         <div className="flex items-start gap-2">
           <span>📊</span>
           <span>
-            Simple average of your last{' '}
+            Your route's own average street time over your last{' '}
             <span className="font-medium">{matchesUsed} day(s)</span> of history.
+            While a route is new, its own average is the most honest
+            number there is.
           </span>
         </div>
 
         <div className="flex items-start gap-2 text-blue-700">
-          <span>ℹ️</span>
+          <span>🌱</span>
           <span>
-            Not enough <span className="font-medium">{dayTypeLabel}</span> days
-            yet to use mail-volume matching.
+            Still learning your route, so confidence is low on purpose.
+            The full per-route model takes over at{' '}
+            <span className="font-medium">{MIN_DAYS_FOR_MODEL} days</span> of
+            history and starts weighing your DPS, parcels and SPRs,
+            boxholder, and day type.
           </span>
         </div>
-
-        {daysNeeded > 0 && (
-          <div className="flex items-start gap-2 text-blue-600">
-            <span>🌱</span>
-            <span>
-              Accuracy improves after{' '}
-              <span className="font-medium">{daysNeeded} more</span> similar day(s).
-            </span>
-          </div>
-        )}
       </div>
     );
   }

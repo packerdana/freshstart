@@ -55,8 +55,11 @@ assert.ok(
 assert.ok(!street.includes('both on the Today screen'), 'explainer no longer names the Today screen');
 
 // Copy sweep: user-facing screen-name references use the new names.
-const setup = read('../src/components/screens/FirstLoginSetup.jsx');
-assert.ok(setup.includes('On the Office screen there are two boxholder options.'));
+// The setup boxholder explainer moved with the route step into the
+// shared RouteDraftSteps (checklist item 55 extraction); the copy
+// itself is unchanged and still names the Office screen.
+const setupSteps = read('../src/components/shared/RouteDraftSteps.jsx');
+assert.ok(setupSteps.includes('On the Office screen there are two boxholder options.'));
 const settings = read('../src/components/screens/SettingsScreen.jsx');
 assert.ok(settings.includes('on the Office screen, under Projected depart.'));
 assert.ok(settings.includes('when you open the Office screen.'));
@@ -69,4 +72,79 @@ assert.ok(diagnostics.includes("'Add waypoints on the Street screen'"));
 const dayNotes = read('../src/components/shared/DayNotes.jsx');
 assert.ok(dayNotes.includes('Add one here, on Office, or on any day in History.'));
 
-console.log('tab-labels ok: Office, Street, Routes lead the bar; History tops Stats');
+// Header Report a problem removal (Dana, Dec 27, 2026, What's New
+// 2026.12.57): the link under Signed in as was a February leftover
+// that filed into a bug_reports table nobody works out of; problems
+// are handled in Texts, through App Help. The button, its state, its
+// modal, and the modal's service are all gone. Signed in as stays.
+import { existsSync } from 'node:fs';
+assert.ok(!app.includes('ReportProblemModal'), 'App no longer imports the report modal');
+assert.ok(!app.includes('reportOpen'), 'App no longer carries the report open state');
+assert.ok(!app.includes('Report a problem'), 'header no longer offers Report a problem');
+assert.ok(app.includes('Signed in as'), 'header still shows Signed in as');
+assert.ok(app.includes('{user?.email'), 'header still shows the signed in email');
+assert.ok(
+  !existsSync(new URL('../src/components/ReportProblemModal.jsx', import.meta.url)),
+  'ReportProblemModal.jsx is deleted'
+);
+assert.ok(
+  !existsSync(new URL('../src/services/bugReportService.js', import.meta.url)),
+  'bugReportService.js is deleted'
+);
+
+// What's New 2026.12.57, pinned by id: the entry names the removal
+// and points carriers at App Help in Texts, with no em dashes.
+{
+  const { RELEASES } = await import('../src/whatsNew.js');
+  const release = RELEASES.find((r) => r.id === '2026.12.57');
+  assert.ok(release, "What's New 2026.12.57 exists");
+  const text = release.bullets.join(' ');
+  assert.ok(text.includes('Report a problem'), 'entry names the removed link');
+  assert.ok(text.includes('App Help'), 'entry points at App Help');
+  assert.ok(text.includes('Texts'), 'entry names Texts as the channel');
+  for (const b of release.bullets) assert.ok(!b.includes('—'), 'no em dashes in 2026.12.57 bullets');
+}
+
+// Leave Office card agreement + labels (Dana, Dec 27, 2026, What's
+// New 2026.12.59): the card printed the SAFE projected depart but
+// figured its Variance against the middle estimate (pointDepartTime),
+// a time the card never shows, so the printed times and the printed
+// variance disagreed. The variance is now figured against the same
+// projectedDepartTime the card prints, and shows a dash when that
+// time is absent (no fallback to the middle estimate; that fallback
+// was the bug). Labels are Dana's ruled words from the Start Route
+// pop-up design: Projected leave, Actual leave.
+{
+  const cardStart = today.indexOf('>Leave Office</p>');
+  assert.ok(cardStart !== -1, 'TodayScreen renders the Leave Office card');
+  const card = today.slice(cardStart, today.indexOf('today-start-744', cardStart));
+  assert.ok(card.includes('>Projected leave</p>'), 'card labels the projected time Projected leave');
+  assert.ok(card.includes('>Actual leave</p>'), 'card labels the actual time Actual leave');
+  assert.ok(card.includes('>Variance (vs projected leave)</p>'), 'variance label names projected leave');
+  assert.ok(
+    card.includes('new Date(streetTimeSession.start_time) - new Date(prediction.projectedDepartTime)'),
+    'variance is figured against the printed projectedDepartTime'
+  );
+  assert.ok(card.includes('prediction?.projectedDepartTime'), 'variance is gated on projectedDepartTime');
+  assert.ok(!card.includes('pointDepartTime'), 'card variance no longer reads the middle estimate');
+  assert.ok(!card.includes('Projected Depart (load included)'), 'old projected label is gone from the card');
+  assert.ok(!card.includes('Actual 721 Start'), 'old actual label is gone from the card');
+  assert.ok(!card.includes('Variance (vs projected depart)'), 'old variance label is gone from the card');
+  assert.ok(!today.includes('Projected Depart (load included)'), 'old projected label is gone from TodayScreen');
+  assert.ok(!today.includes('Actual 721 Start'), 'old actual label is gone from TodayScreen');
+}
+
+// What's New 2026.12.59, pinned by id: the entry names the card
+// agreement fix and the two labels, with no em dashes.
+{
+  const { RELEASES } = await import('../src/whatsNew.js');
+  const release = RELEASES.find((r) => r.id === '2026.12.59');
+  assert.ok(release, "What's New 2026.12.59 exists");
+  const text = release.bullets.join(' ');
+  assert.ok(text.includes('Leave Office card'), 'entry names the Leave Office card');
+  assert.ok(text.includes('Projected leave'), 'entry names the Projected leave label');
+  assert.ok(text.includes('Actual leave'), 'entry names the Actual leave label');
+  for (const b of release.bullets) assert.ok(!b.includes('—'), 'no em dashes in 2026.12.59 bullets');
+}
+
+console.log('tab-labels ok: Office, Street, Routes lead the bar; History tops Stats; header Report a problem gone (.57); Leave Office card agrees with itself (.59)');

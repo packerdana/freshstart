@@ -4,7 +4,12 @@ export const USPS_STANDARDS = {
   FLATS_MULTIPLIER: 3,
   LETTERS_MULTIPLIER: 2,
   PULLDOWN_RATE: 70,
-  LOAD_TRUCK_TIME: 0.4,
+  // No-loading-history fallback only (prediction study, Dec 27, 2026):
+  // minutes per piece (parcels + SPRs) priced until a carrier has load
+  // history of their own. The old 0.4 ran about twice the observed
+  // rates (0.14 to 0.21 per carrier, 0.18 pooled, ratio of sums over
+  // 379 loading_history rows); 0.2 sits inside the observed range.
+  LOAD_TRUCK_TIME: 0.2,
 
   LUNCH_DURATION: 30,
   LUNCH_MIN_START: 180,

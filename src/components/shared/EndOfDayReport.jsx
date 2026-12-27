@@ -2,6 +2,7 @@ import { CheckCircle, Package, Clock, Calendar, AlertCircle, FileText, TrendingU
 import { formatMinutesAsTime } from '../../utils/time';
 import { helpingSuffix } from '../../utils/offRoute';
 import { calculatePercentToStandard } from '../../utils/percentToStandard';
+import { sprsForOffice } from '../../utils/sprSplit';
 import Card from './Card';
 import Button from './Button';
 import WhereTheDayWentCard from './eod/WhereTheDayWentCard';
@@ -35,16 +36,21 @@ export default function EndOfDayReport({ reportData, onClose }) {
     mailNotDelivered,
     notes,
     weekTotal,
+    sprHandling,
   } = reportData;
 
-  // Calculate % to Standard for office performance
+  // Calculate % to Standard for office performance. SPRs enter
+  // through the route's SPR handling answer (Dec 27, 2026): a
+  // carrier who loads them straight to the truck never cased
+  // them, so the evening grade prices zero, exactly as the
+  // morning office estimate did. A missing answer reads 'case'.
   let officePerformance = null;
   if (mailVolumes && officeTime722 > 0 && (mailVolumes.letters > 0 || mailVolumes.flats > 0)) {
     officePerformance = calculatePercentToStandard(
       mailVolumes.letters,
       mailVolumes.flats,
       officeTime722,
-      mailVolumes.sprs || 0,
+      sprsForOffice(mailVolumes.sprs || 0, sprHandling),
       predictedOfficeTime // Use predicted time as the standard, not DOIS formula
     );
   }
@@ -168,17 +174,11 @@ export default function EndOfDayReport({ reportData, onClose }) {
                         </td>
                       </tr>
                     )}
-                    {workOffRouteTime > 0 && (
-                      <tr className="border-b border-gray-200 bg-blue-50">
-                        <td className="py-2 px-2">
-                          <div className="font-medium text-gray-900">Work Off Route</div>
-                          <div className="text-xs text-gray-500">Additional assignments</div>
-                        </td>
-                        <td className="text-right py-2 px-2 font-semibold text-blue-700 tabular-nums">
-                          {formatMinutesAsTime(workOffRouteTime)}
-                        </td>
-                      </tr>
-                    )}
+                    {/* The old Work Off Route table row is gone
+                        (Dana, Dec 27, 2026): it showed the same
+                        helping minutes the Special Conditions card
+                        below shows as "Helping other routes". One
+                        place only. Display fold, no math changed. */}
                     {penaltyOvertime > 0 && (
                       <tr className="border-b-2 border-amber-300 bg-amber-50">
                         <td className="py-2 px-2">
@@ -428,6 +428,27 @@ export default function EndOfDayReport({ reportData, onClose }) {
                           -
                         </td>
                       </tr>
+                      {/* Fixed tasks row (Dana, Dec 27, 2026): the rest of
+                          the standard used, so the itemized rows add up
+                          to the Total below. The figure comes from
+                          calculatePercentToStandard (total minus the
+                          DOIS split); the Actual cell is a dash like the
+                          other components, because the app records one
+                          722 total and never times the pieces apart. */}
+                      {officePerformance.fixedTasksMinutes > 0 && (
+                        <tr className="border-b border-gray-200">
+                          <td className="py-2 px-2">
+                            <div className="font-medium text-gray-900">Fixed tasks</div>
+                            <div className="text-xs text-gray-500">Vehicle check, hot case, accountables, and other fixed office work</div>
+                          </td>
+                          <td className="text-right py-2 px-2 font-semibold text-gray-900 tabular-nums">
+                            {officePerformance.fixedTasksMinutes} min
+                          </td>
+                          <td className="text-right py-2 px-2 font-semibold text-gray-900 tabular-nums">
+                            -
+                          </td>
+                        </tr>
+                      )}
                       <tr className="bg-indigo-50">
                         <td className="py-2 px-2">
                           <div className="font-bold text-indigo-900">Total</div><div className="text-xs text-gray-500">Standard used vs your actual 722</div>
@@ -445,7 +466,8 @@ export default function EndOfDayReport({ reportData, onClose }) {
 
                 <div className="mt-3 p-2 bg-blue-50 border border-blue-300 rounded text-xs">
                   <p className="text-blue-800">
-                    <strong>Note:</strong> Letters, flats and pull-down above are the DOIS standard split only.
+                    <strong>Note:</strong> Letters, flats and pull-down above are the DOIS standard split.
+                    Fixed tasks is the rest of the standard used, the fixed office work inside the predicted office time that does not grow with the mail.
                     The app records one 722 total, it does not time those pieces separately, so their Actual cells are dashes rather than invented numbers.
                     For carrier reference only, not contractually binding.
                   </p>

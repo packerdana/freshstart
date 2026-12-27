@@ -1,5 +1,6 @@
 import { getDayType, isDecemberDate } from '../utils/holidays.js';
 import { helpAdjustedStreetMinutes, isAssistanceDay } from '../utils/assistance.js';
+import { daysOnOrAfterRouteChange } from '../utils/routeChange.js';
 
 /**
  * perRouteModelService — TEST BUILD (branch: per-route-model-test)
@@ -31,6 +32,10 @@ import { helpAdjustedStreetMinutes, isAssistanceDay } from '../utils/assistance.
  *     The parcels/SPRs combined term is used for the prediction because
  *     the split comes from one scan count and is unstable route to route;
  *     a separate split fit is still computed for the breakdown display.
+ *     When the fit is for a specific prediction day, past days are
+ *     recency-weighted in the averages and the OLS (75-day half-life,
+ *     see RECENCY_HALF_LIFE_DAYS), so the fit tracks the route as it is
+ *     now rather than as it was months ago.
  *  3. Shrinkage toward the pooled all-routes weights: a route's own slopes
  *     are blended with the pooled weights by w = n / (n + ROUTE_SHRINKAGE_K),
  *     so a thin route borrows the pooled pattern and a deep route stands
@@ -77,9 +82,55 @@ export const MIN_DECEMBER_DAYS = 4;
 // Route-vs-pooled weight blending: route weight = n / (n + ROUTE_SHRINKAGE_K).
 export const ROUTE_SHRINKAGE_K = 30;
 
-// Minimum clean days before the per-route model is used at all. Below this
-// the caller falls back to the existing similar-day prediction.
-export const MIN_DAYS_FOR_MODEL = 15;
+// Recency weighting (prediction study recommendation 2, Dec 27, 2026):
+// in the street fit for a specific prediction day, a past day's pull
+// fades with age — a day 75 days before the target counts half, 150
+// days a quarter — because routes change level over time (a route
+// grows, a route lightens) and an unweighted fit keeps answering for
+// the route as it was months ago. The expanding-window backtest in the
+// Dec 27, 2026 prediction study measured street MedAE 14.8 to 14.4
+// minutes with this half-life, improving all four main routes. Pool
+// selection is NOT weighted: the December rule picks the pool exactly
+// as before, and the weighting applies inside the chosen pool,
+// relative to the day being predicted.
+export const RECENCY_HALF_LIFE_DAYS = 75;
+
+// Whole days from one YYYY-MM-DD to another (toStr minus fromStr),
+// computed in UTC so daylight-saving shifts never make a "day" 23 or
+// 25 hours long.
+function daysBetweenDateStrs(fromStr, toStr) {
+  const parse = (s) => {
+    const [y, m, d] = String(s || '').split('-').map(Number);
+    return Date.UTC(y, (m || 1) - 1, d || 1);
+  };
+  return Math.round((parse(toStr) - parse(fromStr)) / 86400000);
+}
+
+// A past day's weight in the street fit for a prediction on
+// targetDateStr: 1 on the day itself, halving every
+// RECENCY_HALF_LIFE_DAYS of age. No target date (fits that predict
+// nothing, like the Stats impact summary) or an unparseable date means
+// weight 1 — the unweighted fit, exactly as before. A day dated after
+// the target clamps to 1: a weight above 1 would let a data error
+// shout, and history never postdates the prediction in practice.
+export function recencyWeight(dateStr, targetDateStr) {
+  if (!dateStr || !targetDateStr) return 1;
+  const age = daysBetweenDateStrs(dateStr, targetDateStr);
+  if (!Number.isFinite(age) || age <= 0) return 1;
+  return Math.pow(0.5, age / RECENCY_HALF_LIFE_DAYS);
+}
+
+// Minimum clean days before the per-route model is used at all. Below
+// this the caller falls back to the route's own running mean (the
+// cold-start path, prediction study recommendation 4, Dec 27, 2026).
+// The minimum used to be 15. The study's cold-start backtest (history
+// restricted to the first N clean days, the next 30 days predicted)
+// found that at 5 days the route's own mean still wins (MedAE 23.7,
+// against 26.1 for this model and 25.8 for pooled similar days), but
+// by 10 days this model already leads (22.8), so the old 15-day entry
+// was a few days late. The model takes over at 10; the mean carries
+// the route until then.
+export const MIN_DAYS_FOR_MODEL = 10;
 
 // Day flags (Dana, Dec 22, 2026): a carrier-named marker on a day (a
 // weekly newspaper, ADVO days) whose street cost the model learns the
@@ -358,20 +409,25 @@ function solveLinearSystem(A, b) {
   return M.map((row) => row[n]);
 }
 
-function ols(rows, columns) {
+function ols(rows, columns, weights = null) {
   // rows: array of day objects; columns: array of functions day -> number.
+  // weights: optional per-row recency weights (see recencyWeight);
+  // the normal equations accumulate w * x * x and w * x * y, which is
+  // the weighted least squares the prediction study tested. The
+  // solvability guard stays on the RAW row count, as in the study.
   // Returns coefficient array aligned with columns, or null if not solvable.
   const k = columns.length;
   if (rows.length < k + 2) return null;
   const A = Array.from({ length: k }, () => new Array(k).fill(0));
   const b = new Array(k).fill(0);
-  for (const day of rows) {
+  rows.forEach((day, idx) => {
+    const wgt = weights ? weights[idx] : 1;
     const x = columns.map((f) => f(day));
     for (let i = 0; i < k; i++) {
-      b[i] += x[i] * day.streetTime;
-      for (let j = 0; j < k; j++) A[i][j] += x[i] * x[j];
+      b[i] += wgt * x[i] * day.streetTime;
+      for (let j = 0; j < k; j++) A[i][j] += wgt * x[i] * x[j];
     }
-  }
+  });
   return solveLinearSystem(A, b);
 }
 
@@ -380,6 +436,16 @@ const DAY_TYPES = ['normal', 'monday', 'saturday', 'day-after-holiday'];
 function mean(values) {
   if (!values.length) return 0;
   return values.reduce((s, v) => s + v, 0) / values.length;
+}
+
+function weightedMean(values, weights) {
+  let sw = 0;
+  let sv = 0;
+  for (let i = 0; i < values.length; i++) {
+    sw += weights[i];
+    sv += weights[i] * values[i];
+  }
+  return sw > 0 ? sv / sw : mean(values);
 }
 
 /**
@@ -392,20 +458,28 @@ function mean(values) {
  * below the minimum is reported back as still learning and contributes
  * nothing. Flag coefficients are used as fitted — there is no pooled
  * weight to shrink them toward (see MIN_FLAG_DAYS).
+ *
+ * `targetDateStr`, when given, recency-weights the fit (see
+ * RECENCY_HALF_LIFE_DAYS): the pool averages and the OLS are weighted
+ * by each day's age relative to the day being predicted. Shrinkage
+ * stays on the raw day count, exactly as the study's backtest ran it.
+ * Callers fitting for no particular day (the Stats impact summary)
+ * omit it and get the unweighted fit, unchanged.
  */
-export function fitRouteModel(days, flagDefs = []) {
+export function fitRouteModel(days, flagDefs = [], targetDateStr = null) {
   if (!days || days.length === 0) return null;
 
   const n = days.length;
+  const dayWeights = days.map((d) => recencyWeight(d.date, targetDateStr));
   const averages = {
-    streetTime: mean(days.map((d) => d.streetTime)),
-    dps: mean(days.map((d) => d.dps)),
-    pieces: mean(days.map((d) => d.pieces)),
-    parcels: mean(days.map((d) => d.parcels)),
-    sprs: mean(days.map((d) => d.sprs)),
-    boxholderShare: mean(days.map((d) => (d.hasBoxholder ? 1 : 0))),
+    streetTime: weightedMean(days.map((d) => d.streetTime), dayWeights),
+    dps: weightedMean(days.map((d) => d.dps), dayWeights),
+    pieces: weightedMean(days.map((d) => d.pieces), dayWeights),
+    parcels: weightedMean(days.map((d) => d.parcels), dayWeights),
+    sprs: weightedMean(days.map((d) => d.sprs), dayWeights),
+    boxholderShare: weightedMean(days.map((d) => (d.hasBoxholder ? 1 : 0)), dayWeights),
     dayTypeShare: Object.fromEntries(
-      DAY_TYPES.map((t) => [t, mean(days.map((d) => (d.dayType === t ? 1 : 0)))])
+      DAY_TYPES.map((t) => [t, weightedMean(days.map((d) => (d.dayType === t ? 1 : 0)), dayWeights)])
     ),
   };
 
@@ -422,7 +496,14 @@ export function fitRouteModel(days, flagDefs = []) {
         id: f.id,
         name: f.name || 'Flag',
         days: count,
-        share: n ? count / n : 0,
+        // The share is the flag term's average in the fit, so it takes
+        // the same recency weights as every other average above. The
+        // raw count above stays raw: the MIN_FLAG_DAYS learning gate
+        // counts days, not weight.
+        share: weightedMean(
+          days.map((d) => (Array.isArray(d.dayFlags) && d.dayFlags.includes(f.id) ? 1 : 0)),
+          dayWeights
+        ),
         learned: count >= MIN_FLAG_DAYS,
         minutes: null,
       };
@@ -456,7 +537,7 @@ export function fitRouteModel(days, flagDefs = []) {
 
   let coef = null;
   let fittedFlagTerms = flagTerms;
-  const full = ols(days, [( ) => 1, ...baseTerms.map((t) => t.f), ...flagTerms.map((t) => t.f)]);
+  const full = ols(days, [( ) => 1, ...baseTerms.map((t) => t.f), ...flagTerms.map((t) => t.f)], dayWeights);
   if (full) {
     coef = { intercept: full[0] };
     baseTerms.forEach((t, i) => { coef[t.key] = full[i + 1]; });
@@ -468,7 +549,7 @@ export function fitRouteModel(days, flagDefs = []) {
     // and refit the base model, so flags simply stay unlearned rather
     // than taking the whole fit down with them.
     fittedFlagTerms = [];
-    const baseOnly = ols(days, [( ) => 1, ...baseTerms.map((t) => t.f)]);
+    const baseOnly = ols(days, [( ) => 1, ...baseTerms.map((t) => t.f)], dayWeights);
     if (baseOnly) {
       coef = { intercept: baseOnly[0] };
       baseTerms.forEach((t, i) => { coef[t.key] = baseOnly[i + 1]; });
@@ -494,7 +575,7 @@ export function fitRouteModel(days, flagDefs = []) {
       { key: 'sprsPer', f: (d) => d.sprs },
     ].filter((t) => hasVariance(t.f));
     if (splitTerms.length === 2) {
-      const split = ols(days, [( ) => 1, (d) => d.dps / 100, ...splitTerms.map((t) => t.f)]);
+      const split = ols(days, [( ) => 1, (d) => d.dps / 100, ...splitTerms.map((t) => t.f)], dayWeights);
       if (split) {
         splitCoef = { parcelsPer: split[2], sprsPer: split[3] };
       }
@@ -645,13 +726,25 @@ const fmtMin = (mins) => {
  * fitted weights and averages. Returns { insufficient: true, cleanDays }
  * when the route does not have enough clean history yet.
  */
-export function getRouteImpactSummary(history, flagDefs = []) {
-  const clean = cleanHistoryForModel(history);
+export function getRouteImpactSummary(history, flagDefs = [], opts = {}) {
+  // Route change (checklist item 52): with a street_reset_date
+  // stamp, the summary describes the changed route only, so the
+  // clean set stops at the stamp. The stamp is echoed back so
+  // Stats can label the card.
+  const clean = daysOnOrAfterRouteChange(
+    cleanHistoryForModel(history),
+    opts.streetResetDate ?? null
+  );
   if (clean.length < MIN_DAYS_FOR_MODEL) {
-    return { insufficient: true, cleanDays: clean.length, daysNeeded: MIN_DAYS_FOR_MODEL };
+    return {
+      insufficient: true,
+      cleanDays: clean.length,
+      daysNeeded: MIN_DAYS_FOR_MODEL,
+      streetResetDate: opts.streetResetDate ?? null,
+    };
   }
   const fit = fitRouteModel(clean, flagDefs);
-  if (!fit) return { insufficient: true, cleanDays: clean.length, daysNeeded: MIN_DAYS_FOR_MODEL };
+  if (!fit) return { insufficient: true, cleanDays: clean.length, daysNeeded: MIN_DAYS_FOR_MODEL, streetResetDate: opts.streetResetDate ?? null };
   const { averages, weights } = fit;
 
   const lines = [];
@@ -705,6 +798,7 @@ export function getRouteImpactSummary(history, flagDefs = []) {
   return {
     insufficient: false,
     cleanDays: clean.length,
+    streetResetDate: opts.streetResetDate ?? null,
     biggestDriver: swings[0],
     swings,
     lines,
@@ -900,8 +994,20 @@ function describeWeather(w) {
  * @returns prediction object compatible with predictionService, or null when
  *          there is not enough clean history (caller falls back).
  */
-export function calculatePerRouteModelPrediction(todayMail, history, targetDateStr, weatherCtx = null) {
-  const clean = cleanHistoryForModel(history);
+export function calculatePerRouteModelPrediction(todayMail, history, targetDateStr, weatherCtx = null, opts = {}) {
+  // Route change (checklist item 52): with a street_reset_date
+  // stamp on the route, only days on or after it exist for
+  // street learning. This one filter covers the fit level, the
+  // flag costs learned inside the fit, the December pool
+  // selection below (the pool re-earns its 4 days from
+  // post-change days), the weather stage, and the safe bias,
+  // because all of them run on the cleaned set. The cold-start
+  // gate below therefore counts post-change days only. No
+  // office consumer reads the stamp (utils/routeChange.js).
+  const clean = daysOnOrAfterRouteChange(
+    cleanHistoryForModel(history),
+    opts.streetResetDate ?? null
+  );
   if (clean.length < MIN_DAYS_FOR_MODEL) return null;
 
   // Effective weather for every clean day: yesterday's snow + that day's
@@ -929,9 +1035,9 @@ export function calculatePerRouteModelPrediction(todayMail, history, targetDateS
 
   const flagDefs = Array.isArray(todayMail.flagDefs) ? todayMail.flagDefs : [];
   const decemberFit =
-    decemberDays.length >= MIN_DECEMBER_DAYS ? fitRouteModel(decemberDays, flagDefs) : null;
+    decemberDays.length >= MIN_DECEMBER_DAYS ? fitRouteModel(decemberDays, flagDefs, targetDateStr) : null;
   const previousMonthsFit = previousMonthsDays.length
-    ? fitRouteModel(previousMonthsDays, flagDefs)
+    ? fitRouteModel(previousMonthsDays, flagDefs, targetDateStr)
     : null;
   const fit = usingDecember ? decemberFit : previousMonthsFit;
   if (!fit) return null;
