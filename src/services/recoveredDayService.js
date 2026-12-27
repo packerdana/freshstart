@@ -1,0 +1,316 @@
+import { supabase } from '../lib/supabase';
+import { getLocalDateString } from '../utils/time';
+import { deriveOfficeTimeMinutes } from '../utils/deriveOfficeTime';
+import {
+  groupOrphanDays,
+  pickEndEvidence,
+  isReturnToOfficeWaypoint,
+  withRecoveredStamp,
+  RECOVERED_EXCLUSION_REASON,
+} from '../utils/recoveredDay';
+import { getOperationCodeRowsForDate } from './streetTimeHistoryService';
+import { getWaypointsForRoute } from './waypointsService';
+import { pmOfficeService } from './pmOfficeService';
+import { saveRouteHistory, getTodayRouteHistory } from './routeHistoryService';
+import { setExcludeFromAverages } from './dataQualityService';
+
+/**
+ * Recovered days: closing a day whose End Tour was forgotten
+ * (team proposal, Dec 27, 2026; the pure rules live in
+ * utils/recoveredDay.js).
+ *
+ * Detection is one extra lookup beside the ones the Office screen
+ * already runs: any open 721 row dated before today, on any of the
+ * carrier's routes. The close path is the carrier's, never a
+ * sweep's: it closes the open 721 at the time the carrier
+ * confirmed (end_time and duration computed exactly the way
+ * streetTimeService.endSession computes them), runs the day
+ * through the normal End of Day save (saveRouteHistory, the same
+ * call End Tour makes), stamps the day recovered in its
+ * daily_log, and sets exclude_from_averages with the reason
+ * "recovered". Pay counts the day in full; averages, learning,
+ * and the accuracy report never see it.
+ */
+
+function sessionPatternFor(user) {
+  return `rw_%_${user.email?.split('@')[0] || user.id}`;
+}
+
+async function requireUser() {
+  const { data: { session } } = await supabase.auth.getSession();
+  return session?.user || null;
+}
+
+/**
+ * Every orphaned street day for this carrier, oldest first:
+ * [{ routeId, date, openSegments, streetStartMs, firstStreetStartMs }].
+ * Today's open session is not an orphan and never appears here.
+ */
+export async function findOrphanedStreetDays() {
+  const user = await requireUser();
+  if (!user) return [];
+  const today = getLocalDateString();
+
+  const { data, error } = await supabase
+    .from('operation_codes')
+    .select('*')
+    .eq('code', '721')
+    .is('end_time', null)
+    .like('session_id', sessionPatternFor(user))
+    .lt('date', today)
+    .order('date', { ascending: true })
+    .order('start_time', { ascending: true });
+
+  if (error) throw error;
+  return groupOrphanDays(data || [], today);
+}
+
+async function getRouteConfig(routeId) {
+  const { data } = await supabase
+    .from('routes')
+    .select('start_time, tour_length, lunch_duration')
+    .eq('id', routeId)
+    .maybeSingle();
+  return {
+    startTime: data?.start_time || '07:30',
+    tourLength: Number(data?.tour_length) || 8.5,
+    lunchDuration: Number(data?.lunch_duration) || 30,
+  };
+}
+
+async function getPmSessionsForDate(date) {
+  const start = new Date(`${date}T00:00:00`);
+  if (isNaN(start.getTime())) return [];
+  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000 - 1);
+  try {
+    return await pmOfficeService.getSessionsForDateRange(start, end);
+  } catch {
+    return [];
+  }
+}
+
+/** The day's raw material, read once and shared by evidence,
+ *  preview, and close so all three see the same day. */
+async function loadOrphanDay(orphan) {
+  const [rows, waypoints, pmSessions, existing, route] = await Promise.all([
+    getOperationCodeRowsForDate(orphan.routeId, orphan.date),
+    getWaypointsForRoute(orphan.routeId, orphan.date).catch(() => []),
+    getPmSessionsForDate(orphan.date),
+    getTodayRouteHistory(orphan.routeId, orphan.date).catch(() => null),
+    getRouteConfig(orphan.routeId),
+  ]);
+  return { rows: rows || [], waypoints: waypoints || [], pmSessions: pmSessions || [], existing, route };
+}
+
+/**
+ * The best evidence of when the orphaned day really ended, per
+ * the ranking in utils/recoveredDay.js. Returns
+ * { kind, timeMs, isFloor } or null when the day left no sign.
+ */
+export async function getOrphanEvidence(orphan) {
+  const { rows, waypoints, pmSessions } = await loadOrphanDay(orphan);
+
+  const pmOfficeStarts = pmSessions.map((s) => new Date(s.started_at).getTime());
+  const officeRestarts = rows
+    .filter((r) => r.code === '722' && r.start_time)
+    .map((r) => new Date(r.start_time).getTime());
+
+  const completed = (waypoints || []).filter((w) => w?.status === 'completed' && w?.delivery_time);
+  const returnTaps = completed
+    .filter((w) => isReturnToOfficeWaypoint(w))
+    .map((w) => new Date(w.delivery_time).getTime());
+  const deliveries = completed.map((w) => new Date(w.delivery_time).getTime());
+
+  // The end of the day's last closed timer row: street rows are
+  // the thing being closed, and break/lunch ends are mid-day
+  // events the proposal counts as corroboration only, so both
+  // stay out of this candidate.
+  const closedEnds = rows
+    .filter((r) => r.end_time && r.code !== '721' && !String(r.code || '').startsWith('BRK_'))
+    .map((r) => new Date(r.end_time).getTime());
+
+  return pickEndEvidence({
+    streetStartMs: orphan.streetStartMs,
+    pmOfficeStarts,
+    officeRestarts,
+    returnTapMs: returnTaps.length ? Math.max(...returnTaps) : null,
+    lastClosedRowEndMs: closedEnds.length ? Math.max(...closedEnds) : null,
+    lastDeliveryMs: deliveries.length ? Math.max(...deliveries) : null,
+  });
+}
+
+/**
+ * The totals the day will save with, figured without writing
+ * anything: the card runs the End of Day sanity warnings against
+ * these before the carrier confirms, the same warnings End Tour
+ * shows. An open 721 segment counts at the proposed end time,
+ * with endSession's duration math (rounded, never under a
+ * minute once closed).
+ */
+function computeDayTotals({ rows, pmSessions, existing, route }, endMs) {
+  let streetMinutes = 0;
+  let officeMinutes = 0;
+  let first721StartMs = null;
+
+  for (const row of rows || []) {
+    const startMs = row.start_time ? new Date(row.start_time).getTime() : null;
+    if (row.code === '721') {
+      if (startMs != null && (first721StartMs == null || startMs < first721StartMs)) {
+        first721StartMs = startMs;
+      }
+      if (row.end_time) {
+        streetMinutes += Number(row.duration_minutes) || 0;
+      } else if (startMs != null && endMs != null) {
+        streetMinutes += Math.max(1, Math.round((endMs - startMs) / 60000));
+      }
+    } else if (row.code === '722') {
+      officeMinutes += Number(row.duration_minutes) || 0;
+    }
+  }
+
+  // No 722 timer rows: derive the morning office the way History
+  // does, from the route start to the first 721 start.
+  if (officeMinutes <= 0 && first721StartMs != null) {
+    const derived = deriveOfficeTimeMinutes(route.startTime, new Date(first721StartMs).toISOString());
+    if (derived > 0) officeMinutes = derived;
+  }
+
+  const endedPmSeconds = (pmSessions || [])
+    .filter((s) => s.ended_at)
+    .reduce((sum, s) => sum + (Number(s.duration_seconds) || 0), 0);
+  const pmOfficeMinutes = endedPmSeconds > 0
+    ? Math.round(endedPmSeconds / 60)
+    : Math.round(Number(existing?.pmOfficeTime) || 0);
+
+  return {
+    officeMinutes: Math.round(officeMinutes),
+    streetMinutes: Math.round(streetMinutes),
+    pmOfficeMinutes,
+    totalMinutes: Math.round(officeMinutes) + Math.round(streetMinutes) + pmOfficeMinutes,
+    first721StartMs,
+  };
+}
+
+export async function previewOrphanClose(orphan, endMs) {
+  const day = await loadOrphanDay(orphan);
+  return computeDayTotals(day, endMs);
+}
+
+const hhmm = (ms) => new Date(ms).toLocaleTimeString('en-US', {
+  hour12: false,
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+/**
+ * Close the orphaned day at the carrier-confirmed time. Steps,
+ * in order: close the open 721 row(s) at that time, run the day
+ * through the normal End of Day save, stamp it recovered, and
+ * exclude it from averages with the reason "recovered". The 721
+ * closes first on purpose: if the save then fails, the day still
+ * shows its real totals in History from the timer rows, and no
+ * orphan is left to close twice.
+ */
+export async function closeOrphanedDay({ orphan, endMs, evidence }) {
+  if (!orphan?.routeId || !orphan?.date) throw new Error('Missing orphaned day');
+  if (!Number.isFinite(endMs)) throw new Error('Missing finish time');
+
+  const day = await loadOrphanDay(orphan);
+  const { rows, waypoints, existing, route } = day;
+  const endISO = new Date(endMs).toISOString();
+
+  // 1) Close every open 721 segment for the day at the confirmed
+  // time, duration figured exactly as endSession figures it.
+  for (const row of rows) {
+    if (row.code !== '721' || row.end_time) continue;
+    const startedAt = new Date(row.start_time);
+    const durationMinutes = Math.max(1, Math.round((endMs - startedAt.getTime()) / 60000));
+    const { error } = await supabase
+      .from('operation_codes')
+      .update({
+        end_time: endISO,
+        duration_minutes: durationMinutes,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', row.id);
+    if (error) throw error;
+  }
+
+  // 2) Totals, from the same computation the preview showed.
+  const totals = computeDayTotals(day, endMs);
+  const tourLengthMinutes = route.tourLength * 60;
+
+  // 3) The recovered stamp rides the day's daily_log into the
+  // save, merged over whatever the day already recorded (the
+  // morning snapshot, day marks, boxholder footage).
+  const dailyLog = withRecoveredStamp(existing?.dailyLog || null, {
+    evidence: evidence?.kind || 'none',
+    evidenceTimeMs: evidence?.timeMs ?? null,
+    confirmedEndMs: endMs,
+    confirmedAtMs: Date.now(),
+  });
+
+  // The morning's own prediction, when the day captured one, so
+  // the record keeps its predicted times beside the actuals. The
+  // day is excluded from averages, so the accuracy report never
+  // grades these against the rebuilt finish.
+  const snap = dailyLog?.morningPrediction && dailyLog.morningPrediction.date === orphan.date
+    ? dailyLog.morningPrediction
+    : null;
+
+  const historyData = {
+    date: orphan.date,
+    dps: existing?.dps || 0,
+    flats: existing?.flats || 0,
+    letters: existing?.letters || 0,
+    parcels: existing?.parcels || 0,
+    sprs: existing?.sprs || 0,
+    curtailed: existing?.curtailed || 0,
+    curtailedLetters: existing?.curtailedLetters || 0,
+    curtailedFlats: existing?.curtailedFlats || 0,
+    safetyTalk: existing?.safetyTalk || 0,
+    officeTime: totals.officeMinutes,
+    streetTime: totals.streetMinutes,
+    pmOfficeTime: totals.pmOfficeMinutes,
+    overtime: Math.max(0, totals.totalMinutes - tourLengthMinutes),
+    actualLeaveTime: totals.first721StartMs != null ? hhmm(totals.first721StartMs) : null,
+    actualClockOut: hhmm(endMs),
+    streetTimerStartTime: totals.first721StartMs != null ? new Date(totals.first721StartMs).toISOString() : null,
+    predictedOfficeTime: snap?.officeMinutes ?? 0,
+    predictedClockOut: snap?.clockOut ?? null,
+    predictedReturnTime: snap?.pointClockOut ?? snap?.clockOut ?? null,
+    auxiliaryAssistance: existing?.auxiliaryAssistance || false,
+    assistanceMinutes: existing?.assistanceMinutes ?? null,
+    mailNotDelivered: existing?.mailNotDelivered || false,
+    notes: existing?.notes ?? null,
+    hasBoxholder: existing?.hasBoxholder || false,
+    casedBoxholder: existing?.casedBoxholder || false,
+    casedBoxholderType: existing?.casedBoxholderType || null,
+    dayFlags: existing?.dayFlags || [],
+    dailyLog,
+  };
+
+  const waypointsForSave = (waypoints || []).map((w) => ({
+    id: w.id,
+    name: w.address,
+    order: w.sequence_number,
+    status: w.status,
+    completedAt: w.delivery_time,
+  }));
+
+  const saved = await saveRouteHistory(orphan.routeId, historyData, waypointsForSave);
+
+  // 4) Out of averages and learning, with the reason History
+  // already renders. Pay is untouched by this flag: History sums
+  // the day's codes either way, and the paid-hours computation
+  // counts a recovered day's worked minutes under the same
+  // rescue that counts a marked short day's (utils/routeStats).
+  await setExcludeFromAverages({
+    routeId: orphan.routeId,
+    date: orphan.date,
+    exclude: true,
+    reason: RECOVERED_EXCLUSION_REASON,
+  });
+
+  return saved;
+}

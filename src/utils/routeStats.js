@@ -55,12 +55,20 @@
  *    3996 card above the workweek card keeps the shared
  *    computation, because its per-weekday figures are averages
  *    and no average may ever see a filled day.
+ *  - Recovered days (Dec 27, 2026): a day whose End Tour was
+ *    forgotten and later closed from evidence (utils/recoveredDay.js)
+ *    counts its net worked minutes in the same paid totals, per
+ *    Dana's ruling that pay counts a recovered day in full while
+ *    averages never see it. paidMinutesOfDay and usableDays keep
+ *    it out, so the 3996 card, the model, and every learning
+ *    input never see the reconstructed finish.
  *
  * Nothing here ranks carriers or scores anyone against a standard.
  * It is one route's own days, counted plainly.
  */
 
 import { lunchDeduction, isNoLunch, grossDayMinutes, shortDayReasonOf, markExcludesFromAverages } from './dayMarks.js';
+import { isRecoveredDay, RECOVERED_EXCLUSION_REASON } from './recoveredDay.js';
 
 // Default lunch length when a caller does not pass the route's own
 // (routes.lunch_duration). Kept exported: paidCrossings still reads
@@ -164,8 +172,42 @@ export function paidMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES, helpingMinut
  * untouched, so the 3996 card's averages, the model, and every
  * learning input keep seeing actual worked minutes, and a
  * leave-marked day keeps its exclude_from_averages behavior there.
+ *
+ * A RECOVERED day (Dec 27, 2026: End Tour forgotten, the day
+ * closed the next morning from the app's best evidence and
+ * stamped recovered in its daily_log) rides the same rescue for
+ * the same reason. Dana's ruling in the approved proposal: pay
+ * counts in full, averages never see it. So the paid path counts
+ * the day's net worked minutes (no fill; a recovered day is a
+ * full worked day, not a short one) whenever the day's exclusion
+ * is the recovered stamp's own doing: exclusion_reason
+ * "recovered", or no reason carried, where the stamp in the log
+ * is the attribution, the same reading the leave marks get. An
+ * exclusion_reason naming any other cause keeps the day out.
+ * The implausibility guards stay in force; the under-120 street
+ * guard lifts, because a carrier who confirms a near-zero close
+ * for an accidental 721 tap has explained the short street time
+ * the same way a mark explains a short day.
  */
 export function paidHoursMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES, helpingMinutes = 0) {
+  if (isRecoveredDay(day)) {
+    if (day?.excludeFromAverages || day?.exclude_from_averages) {
+      const reason = day?.exclusionReason ?? day?.exclusion_reason ?? null;
+      if (reason && reason !== RECOVERED_EXCLUSION_REASON) return null;
+    }
+    const am722 = num(day.officeTime ?? day.office_time);
+    const street721 = num(day.streetTime ?? day.street_time);
+    const pm744 = num(day.pmOfficeTime ?? day.pm_office_time);
+    if (am722 <= 0 || am722 > 240) return null;
+    if (street721 > 840) return null;
+    if (pm744 < 0 || pm744 > 180) return null;
+    const own = am722 + street721 + pm744;
+    const help = Math.max(0, num(helpingMinutes));
+    const gross = grossDayMinutes({ '722': am722, '721': street721, '744': pm744, '736': help });
+    const net = own - lunchDeduction({ grossMinutes: gross, lunchMinutes, noLunch: isNoLunch(day) });
+    if (net <= 0 || net > 16 * 60) return null;
+    return net;
+  }
   const mark = shortDayReasonOf(day);
   if (!mark) return paidMinutesOfDay(day, lunchMinutes, helpingMinutes);
   if (day?.excludeFromAverages || day?.exclude_from_averages) {

@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.34',
+    date: 'December 27, 2026',
+    bullets: [
+      'Forgot to hit End Tour? The next morning, a Close yesterday card waits at the top of the Office screen, so the day you worked no longer goes missing from your history and your pay totals.',
+      'The card fills in the finish time from the last sign of that day, a PM office start, a Return to Office tap, or your last stop, and names which one it used. A last-stop time does not include the drive back, and the card says so.',
+      'Nothing closes on its own. You check the time, change it if it is off, and tap once to close the day. Not now puts the card away until tomorrow.',
+      'A day closed this way is marked recovered. It counts in your pay in full, and it stays out of your averages, because a rebuilt finish time should not teach the model.',
+    ],
+  },
+  {
     id: '2026.12.33',
     date: 'December 27, 2026',
     bullets: [

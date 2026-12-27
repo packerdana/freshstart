@@ -47,6 +47,9 @@ import { DayNoteModal } from '../shared/DayNotes';
 import { decemberNumbersLine } from '../../services/perRouteModelService';
 import { listDayFlags, createDayFlag } from '../../services/dayFlagsService';
 import { getSegmentReviewForDate } from '../../services/segmentTossService';
+import CloseYesterdayCard from '../shared/CloseYesterdayCard';
+import { findOrphanedStreetDays } from '../../services/recoveredDayService';
+import { orphanSnoozeKey, isOrphanSnoozed } from '../../utils/recoveredDay';
 import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { activeDayFlags, canAddDayFlag, isUsuallyOn, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX } from '../../utils/dayFlags';
 
@@ -123,6 +126,44 @@ export default function TodayScreen() {
   }
 
   const [showAssistancePrompt, setShowAssistancePrompt] = useState(false);
+  // Close yesterday (Dec 27, 2026): a past date whose street
+  // session is still open (End Tour forgotten) gets a card at the
+  // top of this screen. Detection is one lookup on load, here;
+  // the card itself (shared/CloseYesterdayCard) does the rest.
+  // Orphans surface one at a time, oldest first; "Not now"
+  // snoozes one for the rest of today and it returns tomorrow.
+  const [orphanDays, setOrphanDays] = useState([]);
+  const [orphanReload, setOrphanReload] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const found = await findOrphanedStreetDays();
+        if (cancelled) return;
+        const todayKey = getLocalDateString();
+        setOrphanDays((found || []).filter((o) => {
+          let snoozedOn = null;
+          try { snoozedOn = window.localStorage.getItem(orphanSnoozeKey(o.routeId, o.date)); } catch { /* no storage, show the card */ }
+          return !isOrphanSnoozed(snoozedOn, todayKey);
+        }));
+      } catch (e) {
+        // A failed lookup just means no card; the morning proceeds.
+        console.warn('[TodayScreen] Orphaned day lookup failed:', e?.message || e);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [orphanReload]);
+  const handleOrphanSnooze = (orphan) => {
+    try {
+      window.localStorage.setItem(orphanSnoozeKey(orphan.routeId, orphan.date), getLocalDateString());
+    } catch { /* storage unavailable: the state filter below still hides it for this visit */ }
+    setOrphanDays((prev) => prev.filter((o) => !(o.routeId === orphan.routeId && o.date === orphan.date)));
+  };
+  const handleOrphanClosed = () => {
+    // Re-run detection: the next orphaned day, if any, surfaces,
+    // and the closed one is gone from the lookup for good.
+    setOrphanReload((n) => n + 1);
+  };
   const [assistanceMinutesInput, setAssistanceMinutesInput] = useState('');
   const assistancePrefillRef = useRef({ auxiliaryAssistance: false, assistanceMinutes: 0 });
   const [showWorkOffRouteModal, setShowWorkOffRouteModal] = useState(false);
@@ -2151,6 +2192,19 @@ export default function TodayScreen() {
         routeId={currentRouteId}
         routeLabel={routes?.[currentRouteId]?.routeNumber || null}
       />
+
+      {/* Close yesterday (Dec 27, 2026): sits above the morning
+          prediction, because closing yesterday is the first job
+          of the morning. One orphan at a time, oldest first. */}
+      {orphanDays.length > 0 ? (
+        <CloseYesterdayCard
+          key={`${orphanDays[0].routeId}|${orphanDays[0].date}`}
+          orphan={orphanDays[0]}
+          routeLabel={routes?.[orphanDays[0].routeId]?.routeNumber || null}
+          onClosed={handleOrphanClosed}
+          onSnooze={handleOrphanSnooze}
+        />
+      ) : null}
 
       {prediction?.clockOutTime && !routeStarted && (
         <Card className="border-2 border-blue-600 shadow-md">
