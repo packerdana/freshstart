@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.52',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your Stats averages now figure lunch the same way your History totals do on days you helped on another route. Before, a day that passed six hours only because helping time counted could keep its lunch in the Stats averages while History took it out. Now both use your whole worked day.',
+      'The 744 PM Office figure in Average Times is now your typical day, the middle value of your last 30 days, the same number your prediction uses. The P85 figure still shows, labeled as the cushion the safe headline adds, instead of quietly capping the average.',
+      'The 3996 card now counts a day you marked annual or sick leave as a full paid day, the same as your workweek totals, instead of leaving that day out. Days marked LWOP or left early count the hours you worked.',
+    ],
+  },
+  {
     id: '2026.12.51',
     date: 'December 27, 2026',
     bullets: [

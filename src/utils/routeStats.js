@@ -185,10 +185,12 @@ export function paidMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES, helpingMinut
  * over 180.
  *
  * The fill is a PAY figure only. This function feeds the workweek
- * totals and nothing else: paidMinutesOfDay and usableDays are
- * untouched, so the 3996 card's averages, the model, and every
- * learning input keep seeing actual worked minutes, and a
- * leave-marked day keeps its exclude_from_averages behavior there.
+ * totals and, since the Dec 27, 2026 follow-up Dana approved, the
+ * 3996 card (overEightByWeekday), which counts paid days and
+ * minutes past eight. paidMinutesOfDay and usableDays are
+ * untouched, so the model, every learning input, and the shared
+ * averages keep seeing actual worked minutes, and a leave-marked
+ * day keeps its exclude_from_averages behavior there.
  *
  * A RECOVERED day (Dec 27, 2026: End Tour forgotten, the day
  * closed the next morning from the app's best evidence and
@@ -348,9 +350,10 @@ export function usableDays(history, today = new Date(), lunchMinutes = LUNCH_MIN
 /** Usable completed days for the paid-hours totals, newest first:
  *  usableDays with paidHoursMinutesOfDay in place of
  *  paidMinutesOfDay, so a marked short day counts in the workweek
- *  totals under Dana's pay rule (Dec 27, 2026). Same date
- *  discipline: no future rows, and today only once it is a
- *  plausible completed day. */
+ *  totals under Dana's pay rule (Dec 27, 2026). The 3996 card
+ *  (overEightByWeekday) reads this same path since the Dec 27,
+ *  2026 follow-up. Same date discipline: no future rows, and
+ *  today only once it is a plausible completed day. */
 export function usablePaidDays(history, today = new Date(), lunchMinutes = LUNCH_MINUTES, offRouteMap = {}) {
   const todayKey = dateKeyOf(today);
   return (history || [])
@@ -371,9 +374,20 @@ export function usablePaidDays(history, today = new Date(), lunchMinutes = LUNCH
  * How often this route goes over 8 paid hours, by weekday.
  * Returns rows for weekdays that have at least one usable day,
  * Monday-first (the carrier's week as lived, Sunday last if present).
+ *
+ * The days come from the PAID path (usablePaidDays), the same one
+ * the workweek totals read (Dec 27, 2026 follow-up, Dana approved):
+ * a day marked annual or sick counts its filled paid 480 here too,
+ * so it shows as a paid day that did not go over, and LWOP and
+ * left-early days count the hours they worked. In the .33 build
+ * this card deliberately stayed on the worked-minutes path; Dana
+ * has since ruled the card follows the same pay rule as the
+ * workweek totals. The fill still reaches no average: this card
+ * counts days and minutes past eight on days that went over, and
+ * a filled day sits at exactly 480, never over.
  */
 export function overEightByWeekday(history, today = new Date(), sample = WEEKDAY_SAMPLE, lunchMinutes = LUNCH_MINUTES, offRouteMap = {}) {
-  const days = usableDays(history, today, lunchMinutes, offRouteMap);
+  const days = usablePaidDays(history, today, lunchMinutes, offRouteMap);
   const assistanceLeftOut = days.filter((d) => d.assistance).length;
   const own = days.filter((d) => !d.assistance);
 

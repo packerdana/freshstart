@@ -27,7 +27,8 @@ import { formatUtcAsChicago } from '../../utils/timezone';
 import { deriveOfficeTimeMinutes, findFirst721 } from '../../utils/deriveOfficeTime';
 import { buildExpandedDayHistoryRows, shouldUseFixedCoreRows } from '../../utils/dayHistoryDisplay';
 import { isSidewaysDay } from '../../utils/sideways';
-import { lunchDeduction, isNoLunch } from '../../utils/dayMarks';
+import { lunchDeduction, isNoLunch, grossDayMinutes } from '../../utils/dayMarks';
+import { typicalPmOfficeMinutes } from '../../utils/paidCrossings';
 import { isSalvagedDay } from '../../utils/recoveredDay';
 import { isBeforeRouteChange, formatRouteChangeDate } from '../../utils/routeChange';
 import { offRouteService } from '../../services/offRouteService';
@@ -609,20 +610,18 @@ export default function StatsScreen() {
     const street721Raw = streetSubset.length
       ? meanOfUsable(streetSubset.map((d) => streetByDay.get(d)))
       : null;
-    const pm744Samples = days
-      .map((d) => Number(d.pmOfficeTime ?? d.pm_office_time ?? 0) || 0)
-      .filter((n) => n > 0)
-      .slice(0, 30);
-
-    const pm744 = avg(pm744Samples.length ? pm744Samples : days.map((d) => Number(d.pmOfficeTime ?? d.pm_office_time ?? 0) || 0));
-
-    // P85 cap for 744 (last 30 days) to reduce "helping others" outliers.
-    let pm744P85 = 0;
-    if (pm744Samples.length) {
-      const sorted = [...pm744Samples].sort((a, b) => a - b);
-      const idx = Math.max(0, Math.min(sorted.length - 1, Math.ceil(0.85 * sorted.length) - 1));
-      pm744P85 = Math.round(sorted[idx]);
-    }
+    // 744 the way the prediction itself figures it (aligned to
+    // the .38 setup, Dec 27, 2026): the typical PM office is the
+    // route MEDIAN of the last 30 days, from the one place the
+    // rule lives (utils/paidCrossings.js typicalPmOfficeMinutes),
+    // and P85 survives only as the labeled cushion the safe
+    // headline adds on top. This block used to cap its own average
+    // at its own inline P85, a second and different 744 rule; the
+    // average is still returned for display, but the composition
+    // below builds on the median, the figure the app itself uses.
+    const pmTypical = typicalPmOfficeMinutes(days);
+    const pm744 = pmTypical.avg;
+    const pm744P85 = pmTypical.p85;
 
     // Lunch rule (Dana, Dec 25, 2026; utils/dayMarks.js): a day's
     // lunch comes out of its total only when the day ran over six
@@ -635,15 +634,26 @@ export default function StatsScreen() {
     // out of, so on a changed route it averages the same
     // post-change subset; unstamped it is every day, as before.
     const lunchAvg = avg(streetSubset.map((d) => lunchDeduction({
-      grossMinutes: (Number(d.officeTime ?? d.office_time ?? 0) || 0)
-        + (Number(d.streetTime ?? d.street_time ?? 0) || 0)
-        + (Number(d.pmOfficeTime ?? d.pm_office_time ?? 0) || 0),
+      // The floor test sees the WHOLE worked day (Dana, Dec 26,
+      // 2026, .30): the shared grossDayMinutes over the day's
+      // fields under their codes, the day's recorded helping
+      // minutes (736) included, built exactly the way
+      // paidMinutesOfDay builds it. This site used to test
+      // own-route minutes only, so a day that crossed six hours
+      // only with helping counted kept its lunch in this average
+      // while History and the pay paths took it out.
+      grossMinutes: grossDayMinutes({
+        '722': Number(d.officeTime ?? d.office_time ?? 0) || 0,
+        '721': Number(d.streetTime ?? d.street_time ?? 0) || 0,
+        '744': Number(d.pmOfficeTime ?? d.pm_office_time ?? 0) || 0,
+        '736': Number(offRouteMap?.[d.date]?.minutes || 0) || 0,
+      }),
       lunchMinutes: routeLunch,
       noLunch: isNoLunch(d),
     })));
     const street721Adjusted = street721Raw == null ? null : Math.max(0, street721Raw - lunchAvg);
 
-    const total = street721Adjusted == null ? null : am722 + street721Adjusted + pm744;
+    const total = street721Adjusted == null ? null : am722 + street721Adjusted + pmTypical.used;
 
     return {
       days: days.length,
@@ -654,11 +664,11 @@ export default function StatsScreen() {
       street721: street721Adjusted == null ? null : Math.round(street721Adjusted),
       pm744: Math.round(pm744),
       pm744P85,
-      pm744Used: pm744P85 ? Math.min(Math.round(pm744), pm744P85) : Math.round(pm744),
+      pm744Used: pmTypical.used,
       total: total == null ? null : Math.round(total),
       lunchDeductedMinutes: Math.round(lunchAvg),
     };
-  }, [history, routeChangeStamp]);
+  }, [history, routeChangeStamp, offRouteMap]);
 
   const predictionAccuracy = useMemo(() => {
     const safeHistory = (history || []).filter(Boolean);
@@ -1381,9 +1391,10 @@ export default function StatsScreen() {
             </div>
             <div className="bg-white/70 rounded-lg p-4">
               <p className="text-sm text-gray-600 mb-1">744 PM Office</p>
-              <p className="text-xl font-bold text-gray-900">{averageTimes.pm744}m</p>
+              <p className="text-xl font-bold text-gray-900">{averageTimes.pm744Used}m</p>
+              <p className="text-sm text-gray-500 mt-1">Typical day (median). Average: {averageTimes.pm744}m</p>
               {averageTimes.pm744P85 ? (
-                <p className="text-sm text-gray-500 mt-1">P85 cap: {averageTimes.pm744P85}m</p>
+                <p className="text-sm text-gray-500 mt-1">P85 cushion: {averageTimes.pm744P85}m</p>
               ) : null}
             </div>
             <div className="bg-white/70 rounded-lg p-4 border border-indigo-200">
@@ -1391,7 +1402,7 @@ export default function StatsScreen() {
               <p className="text-xl font-bold text-indigo-700">{averageTimes.total != null ? formatMinutesAsTime(averageTimes.total) : '—'}</p>
               <p className="text-sm text-gray-500 mt-1">(722 + 721 − 30 + 744)</p>
               {averageTimes.pm744P85 ? (
-                <p className="text-sm text-gray-500 mt-1">Prediction uses min(avg 744, P85) = {averageTimes.pm744Used}m</p>
+                <p className="text-sm text-gray-500 mt-1">Your prediction figures the return with this typical 744. The safe headline adds the P85 cushion on top.</p>
               ) : null}
             </div>
           </div>
@@ -1451,8 +1462,15 @@ export default function StatsScreen() {
 
               // Same lunch rule as the History totals (utils/dayMarks.js):
               // out only over six hours, never on a No lunch taken day.
+              // The floor test sees the WHOLE worked day (Dana, Dec 26,
+              // 2026, .30): the shared grossDayMinutes over this day's
+              // full code map, helping codes in and break rows out, the
+              // same gross History itself stored for the day. This site
+              // used to test 722 + 721 + 744 only, so a day that crossed
+              // six hours only with helping counted kept its lunch in
+              // this detail while the History total took it out.
               const lunch = lunchDeduction({
-                grossMinutes: m722 + m721 + m744,
+                grossMinutes: grossDayMinutes(codes),
                 lunchMinutes: Number(routes?.[currentRouteId]?.lunchDuration ?? 30) || 0,
                 noLunch: isNoLunch(hist),
               });

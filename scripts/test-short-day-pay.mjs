@@ -27,8 +27,10 @@ import {
  *  - left early, no leave type: worked minutes only.
  *  - unmarked: paidMinutesOfDay exactly, guards and all.
  * The fill is a pay figure only: the shared computation
- * (paidMinutesOfDay, usableDays, the 3996 card) is pinned unchanged
- * below, so no average ever sees a filled day.
+ * (paidMinutesOfDay, usableDays) is pinned unchanged below, so no
+ * average ever sees a filled day. The 3996 card joined the paid
+ * path in the Dec 27, 2026 follow-up and is pinned at its new
+ * behavior in section (g).
  *
  * Week = Sat-Fri service week. Today is Thu Dec 17, 2026; its
  * service week is Sat Dec 12 - Fri Dec 18, 2026. The short day
@@ -187,16 +189,24 @@ const lwop = shortDay({
     null, 'an unrelated exclusion keeps a left-early day out');
 }
 
-// (g) The fill never leaks into averages. The annual day stays out
-// of the shared usable days and out of the 3996 card entirely, and
-// no average anywhere is computed from 480 for it.
+// (g) The fill never leaks into the shared averages: the annual
+// day stays out of usableDays, and no learning input or shared
+// average is computed from 480 for it. The 3996 card is a pay
+// surface, though, and since the Dec 27, 2026 follow-up (Dana
+// approved) it reads the same paid path as the workweek totals:
+// the filled day counts there as a paid day at exactly 480, a day
+// logged and never a day over eight.
 {
   assert.equal(usableDays([annual], today).length, 0);
   assert.equal(usablePaidDays([annual], today).length, 1);
   assert.equal(usablePaidDays([annual], today)[0].paidMinutes, 480);
   const over = overEightByWeekday([annual], today);
-  assert.equal(over.rows.length, 0, 'the 3996 card never sees the filled day');
-  assert.equal(over.last30.days, 0);
+  assert.equal(over.rows.length, 1, 'the 3996 card counts the filled day as a paid day');
+  assert.equal(over.rows[0].days, 1);
+  assert.equal(over.rows[0].overDays, 0, 'a filled day sits at 480, never over');
+  assert.equal(over.rows[0].avgPaidMinutes, 480);
+  assert.equal(over.last30.days, 1);
+  assert.equal(over.last30.overDays, 0);
 }
 
 console.log('test-short-day-pay: all assertions passed');

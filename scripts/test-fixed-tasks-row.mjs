@@ -113,7 +113,6 @@ assert.ok(
 assert.ok(!eod.includes('Fixed tasks is the rest of the standard used —'), 'em dash crept into the EOD note');
 const release = RELEASES.find((r) => r.id === '2026.12.51');
 assert.ok(release, "What's New lost the 2026.12.51 entry");
-assert.equal(RELEASES[0].id, '2026.12.51');
 assert.ok(release.bullets.some((b) => b.includes('Fixed tasks')));
 assert.ok(release.bullets.every((b) => !b.includes('—')), 'em dash in a 2026.12.51 bullet');
 
