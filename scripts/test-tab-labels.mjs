@@ -148,3 +148,35 @@ assert.ok(
 }
 
 console.log('tab-labels ok: Office, Street, Routes lead the bar; History tops Stats; header Report a problem gone (.57); Leave Office card agrees with itself (.59)');
+
+// Item 56 (.63, Dana, Dec 27, 2026): the Daily Volume Log and Day
+// History cards retire from Stats; the Daily Timeline in History is
+// the one day-by-day view, and the Fix Day editor moves there as
+// the shared FixDayEditor, opened through the fixDayStore.
+assert.ok(!stats.includes('Daily Volume Log'), 'the Daily Volume Log card is gone from Stats');
+assert.ok(!stats.includes('Day History'), 'the Day History card is gone from Stats');
+assert.ok(!stats.includes('from Supabase'), 'the debugging card header is gone from Stats');
+assert.ok(!stats.includes('Edit this day'), 'Stats no longer carries the Edit this day button');
+assert.ok(!stats.includes('fixDayOpen') && !stats.includes('Fix This Day'), 'Stats no longer contains the Fix Day editor');
+assert.ok(stats.includes('useFixDayStore'), 'the surviving Casing Fix button opens the shared editor through the store');
+
+const history = read('../src/components/screens/StreetTimeHistoryScreen.jsx');
+assert.ok(history.includes('Edit this day'), 'the Timeline carries the Edit this day button');
+assert.ok(history.includes('openDay(item.date)'), 'the Timeline button opens the editor for that day');
+assert.ok(history.includes('<FixDayEditor />'), 'History renders the one shared Fix Day editor');
+
+const fixDayStore = read('../src/stores/fixDayStore.js');
+assert.ok(fixDayStore.includes('ensureRouteHistoryDay'), 'the shared opener keeps the no-history-row fallback');
+assert.ok(fixDayStore.includes('formFromRecord'), 'the shared opener builds the editor form from the record');
+
+const fixDayEditor = read('../src/components/shared/FixDayEditor.jsx');
+assert.ok(fixDayEditor.includes('Fix This Day'), 'the shared editor is the Fix This Day editor');
+assert.ok(fixDayEditor.includes('updateRouteHistory') && fixDayEditor.includes('moveDayToRoute'),
+  'the shared editor keeps the save and the move-day flow');
+
+const whatsNew63 = read('../src/whatsNew.js');
+assert.ok(whatsNew63.includes("id: '2026.12.63'"), "What's New carries the 2026.12.63 release");
+const entry63 = whatsNew63.slice(whatsNew63.indexOf("id: '2026.12.63'"), whatsNew63.indexOf("id: '2026.12.62'"));
+assert.ok(!entry63.includes('—'), "What's New 2026.12.63 has no em dashes");
+
+console.log('OK: tab labels + item 56 Stats cleanup');

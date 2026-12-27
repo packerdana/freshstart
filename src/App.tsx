@@ -329,7 +329,7 @@ function AppContent() {
 
     switch (activeTab) {
       case 'today':
-        return <TodayScreen />;
+        return <TodayScreen onOpenWaypoints={() => setActiveTab('waypoints')} />;
       case 'routes':
         return <RoutesScreen />;
       case 'waypoints':
@@ -345,7 +345,7 @@ function AppContent() {
       case 'settings':
         return <SettingsScreen />;
       default:
-        return <TodayScreen />;
+        return <TodayScreen onOpenWaypoints={() => setActiveTab('waypoints')} />;
     }
   };
 

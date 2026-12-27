@@ -14,6 +14,7 @@ import Reason3996Modal from '../shared/Reason3996Modal';
 import { confidenceToMinutes } from '../../utils/predictionConfidence';
 import { createLatestRunGuard } from '../../utils/latestRunGuard';
 import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCapture';
+import { buildStartRouteSnapshot } from '../../utils/startRouteSnapshot';
 import { resolveCompletionClockOut } from '../../utils/completionClockOut';
 import { applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
 import useRouteStore from '../../stores/routeStore';
@@ -53,9 +54,10 @@ import { findOrphanedStreetDays } from '../../services/recoveredDayService';
 import { orphanSnoozeKey, isOrphanSnoozed } from '../../utils/recoveredDay';
 import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { activeDayFlags, applyFlagToggle, canAddDayFlag, isUsuallyOn, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX } from '../../utils/dayFlags';
-import { learnedSprShare, autoSplitPackages, normalizeSprHandling } from '../../utils/sprSplit';
+import { learnedSprShare, autoSplitPackages, normalizeSprHandling, splitSourceFor } from '../../utils/sprSplit';
 
-export default function TodayScreen() {
+/** @param {{ onOpenWaypoints?: () => void }} [props] */
+export default function TodayScreen({ onOpenWaypoints } = {}) {
   const { todayInputs, updateTodayInputs, history, getCurrentRouteConfig, currentRouteId, addHistoryEntry, waypoints, routeStarted, setRouteStarted, routes, switchToRoute, preRouteLoadingMinutes, streetPreloadSeconds, setStreetPreloadSeconds } = useRouteStore();
   const today = getLocalDateString();
   // The learned SPR share for the Morning Inputs auto-split
@@ -185,6 +187,10 @@ export default function TodayScreen() {
   const [amOfficeSession, setAmOfficeSession] = useState(null);
   const [amOfficeTime, setAmOfficeTime] = useState(0);
   const [showBackToOfficeChoice, setShowBackToOfficeChoice] = useState(false);
+  // Start Route pop-up (Dana, Dec 27, 2026): the frozen pair of
+  // times shown once, on the first Start Route of the day. Null
+  // while no pop-up is up. See utils/startRouteSnapshot.
+  const [startRoutePopup, setStartRoutePopup] = useState(null);
   const [backToOffice744, setBackToOffice744] = useState(() => {
     try { return sessionStorage.getItem('rw-back-to-office-744') === '1'; } catch { return false; }
   });
@@ -722,42 +728,17 @@ export default function TodayScreen() {
         const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus, weatherCtx, { officeTimeBasis: officeBasis, splitDay: splitDayInfo });
         // A newer run started while this one was computing: its
         // result wins. Drop this stale one silently, before it can
-        // set the prediction or write the morning snapshot below.
+        // set the prediction.
         if (!predictionRunGuardRef.current.isNewest(runId)) return;
         setPrediction(pred);
 
-        // Morning-number capture (prediction study recommendation
-        // 7, Dec 27, 2026; it replaces the Dec 17, 2026 snapshot,
-        // which kept updating until the first mark and recorded no
-        // inputs). The live prediction recomputes all day, so the
-        // number a day is later judged against has to be frozen
-        // the first time the morning prediction is computed and
-        // shown, together with the mail inputs that produced it,
-        // and never overwritten after: first capture wins for the
-        // day (utils/morningCapture.js). It rides dailyLog, which
-        // already autosaves to route_history, so no new column.
-        // The write stays behind the latest-run guard above, so
-        // only the newest run can capture, and it fires only under
-        // morning conditions (route not started, no waypoint
-        // marked): a mid-day recompute is not a morning number and
-        // can never become the capture.
-        try {
-          const state = useRouteStore.getState();
-          const anyMarked = (state.waypoints || []).some((w) => w.status === 'completed' && w.delivery_time);
-          if (pred?.clockOutTime instanceof Date && !state.routeStarted && !anyMarked) {
-            const capture = buildMorningCapture({
-              prediction: pred,
-              mail: todayMail,
-              startTime: routeConfigForPrediction.startTime,
-              date: today,
-            });
-            const currentLog = state.todayInputs?.dailyLog || null;
-            const nextLog = applyMorningCapture(currentLog, capture);
-            if (nextLog && nextLog !== currentLog) {
-              updateTodayInputs({ dailyLog: nextLog });
-            }
-          }
-        } catch (e) { console.warn('[TodayScreen] Morning capture skipped:', e?.message || e); }
+        // No morning capture is written here anymore (Dec 27,
+        // 2026, build .62): the capture freezes at the Leave Post
+        // Office tap on the Waypoints screen, with the inputs as
+        // they stand at leaving, and falls back to the End Tour
+        // save below for a day that never gets the tap
+        // (utils/morningCapture.js). A prediction run, morning or
+        // mid-day, never becomes the capture by itself.
       } catch (error) {
         // A superseded run that fails must not clear the newer
         // run's prediction either.
@@ -1028,6 +1009,14 @@ export default function TodayScreen() {
         // leave casingWithdrawalMinutes for user to enter (optional)
       });
 
+      // Start Route pop-up: freeze the morning's projected leave
+      // (the safe, load-included time the Leave Office card
+      // prints) beside the actual leave just recorded, and show
+      // the pair once. Only this first-start branch reaches
+      // here: a split day's later starts returned at the guard
+      // above, so restarts and Back to Office never re-pop it.
+      setStartRoutePopup(buildStartRouteSnapshot(prediction, session.start_time));
+
       if (preRouteLoadingMinutes > 0) {
       }
 
@@ -1041,6 +1030,13 @@ export default function TodayScreen() {
       console.error('Error starting route:', error);
       alert(error.message || 'Failed to start street time tracking');
     }
+  };
+
+  // Start Route pop-up OK: close it and go straight to the
+  // street screen, the move the carrier was about to make anyway.
+  const handleStartRoutePopupOk = () => {
+    setStartRoutePopup(null);
+    if (onOpenWaypoints) onOpenWaypoints();
   };
 
   const handleCancelRoute = async () => {
@@ -1641,6 +1637,57 @@ export default function TodayScreen() {
       // still records none.
       const actualClockOut = resolveCompletionClockOut(completionData.actualClockOut, new Date());
 
+      // Morning capture fallback (Dec 27, 2026, build .62): the
+      // capture normally freezes at the Leave Post Office tap on
+      // the Waypoints screen. A day that never got that tap (a
+      // no-waypoint route, or a day where it simply never
+      // happened) still ends with exactly one capture: freeze
+      // here, at day close, from the prediction and the inputs as
+      // they stand now, split mark included. Write-once still
+      // holds: when the log already carries today's capture,
+      // applyMorningCapture returns it untouched and this changes
+      // nothing. A day with no usable prediction builds no
+      // capture; there is no number to freeze and none is invented.
+      const dailyLogForSave = (() => {
+        const baseLog = todayInputs.dailyLog || null;
+        try {
+          const routeConfig = getCurrentRouteConfig();
+          const capture = buildMorningCapture({
+            prediction,
+            mail: {
+              dps: todayInputs.dps || 0,
+              flats: todayInputs.flats || 0,
+              letters: todayInputs.letters || 0,
+              parcels: todayInputs.parcels || 0,
+              sprs: todayInputs.sprs || 0,
+              curtailedLetters: todayInputs.curtailedLetters || 0,
+              curtailedFlats: todayInputs.curtailedFlats || 0,
+              safetyTalk: todayInputs.safetyTalk || 0,
+              hasBoxholder: todayInputs.hasBoxholder || false,
+              casedBoxholder: todayInputs.casedBoxholder || false,
+              casedBoxholderType: todayInputs.casedBoxholderType || '',
+              casedBoxholderFeet: todayInputs.dailyLog?.casedBoxholderFeet || 0,
+              dayFlags: todayInputs.dayFlags || [],
+              routeStops: routeConfig?.stops || 0,
+            },
+            startTime: todayInputs.startTimeOverride || routeConfig?.startTime || '07:30',
+            date: today,
+            splitSource: splitSourceFor({
+              scannerTotal: todayInputs.scannerTotal || 0,
+              parcels: todayInputs.parcels || 0,
+              sprs: todayInputs.sprs || 0,
+              packagesManuallyUpdated: !!todayInputs.packagesManuallyUpdated,
+            }),
+          });
+          const nextLog = applyMorningCapture(baseLog, capture);
+          if (nextLog && nextLog !== baseLog) {
+            updateTodayInputs({ dailyLog: nextLog });
+            return nextLog;
+          }
+        } catch (e) { console.warn('[TodayScreen] Morning capture fallback skipped:', e?.message || e); }
+        return baseLog;
+      })();
+
       const historyData = {
         date: today,
         dayType: getDayType(today),
@@ -1676,7 +1723,7 @@ export default function TodayScreen() {
         hasBoxholder: todayInputs.hasBoxholder || false,
         dayFlags: todayInputs.dayFlags || [],
         casingWithdrawalMinutes: todayInputs.casingWithdrawalMinutes || null,
-        dailyLog: todayInputs.dailyLog || null,
+        dailyLog: dailyLogForSave,
       };
       
       try {
@@ -3250,6 +3297,37 @@ export default function TodayScreen() {
           </Button>
         )}
       </Card>
+
+      {startRoutePopup && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
+          <div className="bg-white rounded-lg max-w-lg w-full overflow-hidden">
+            <div className="p-6">
+              <h2 className="text-xl font-bold text-gray-900 mb-4">Route started</h2>
+
+              <div className="grid grid-cols-2 gap-3 mb-6">
+                {startRoutePopup.projectedLeave && (
+                  <div>
+                    <p className="text-xs text-gray-500">Projected leave</p>
+                    <p className="text-lg font-bold text-blue-700">
+                      {new Date(startRoutePopup.projectedLeave).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                    </p>
+                  </div>
+                )}
+                <div>
+                  <p className="text-xs text-gray-500">Actual leave</p>
+                  <p className="text-lg font-bold text-gray-900">
+                    {new Date(startRoutePopup.actualLeave).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                  </p>
+                </div>
+              </div>
+
+              <Button onClick={handleStartRoutePopupOk} className="w-full py-4 text-lg">
+                OK
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showBackToOfficeChoice && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">

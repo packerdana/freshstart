@@ -85,18 +85,20 @@ import { createLatestRunGuard } from '../src/utils/latestRunGuard.js';
 }
 
 // Wiring pins: both effects take a run id from the shared guard
-// and check it before landing results. The Office pin also
-// checks the guard sits ahead of the morning snapshot write, so
-// a stale run can never freeze the morning number.
+// and check it before landing results. The Office pin used to
+// also check the guard sat ahead of the morning snapshot write;
+// that write left the effect with build .62 (the capture now
+// freezes at the Leave Post Office tap and at the End Tour save),
+// so the pin now checks no capture write remains in the Today
+// prediction path for a stale run to land.
 {
   const today = readFileSync(new URL('../src/components/screens/TodayScreen.jsx', import.meta.url), 'utf8');
   assert.ok(today.includes("from '../../utils/latestRunGuard'"), 'TodayScreen imports the shared guard');
   assert.ok(today.includes('predictionRunGuardRef.current.begin()'), 'TodayScreen starts a guarded run per effect');
   const todayGuard = today.indexOf('predictionRunGuardRef.current.isNewest(runId)');
   const todayLand = today.indexOf('setPrediction(pred)');
-  const todaySnapshot = today.indexOf('applyMorningCapture(currentLog, capture)');
   assert.ok(todayGuard !== -1 && todayGuard < todayLand, 'TodayScreen checks the guard before setting the prediction');
-  assert.ok(todayGuard < todaySnapshot, 'TodayScreen checks the guard before the morning capture write');
+  assert.ok(!today.includes('applyMorningCapture(currentLog, capture)'), 'no capture write remains in the Today prediction path');
 
   const street = readFileSync(new URL('../src/components/screens/WaypointsScreen.jsx', import.meta.url), 'utf8');
   assert.ok(street.includes("from '../../utils/latestRunGuard'"), 'WaypointsScreen imports the shared guard');

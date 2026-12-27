@@ -424,7 +424,10 @@ const MAIL = { dps: 2000, parcels: 100, sprs: 50, hasBoxholder: false };
     'Stats passes the stamp to the impact summary');
   assert.ok(statsScreen.includes('bestPerformanceDay(safeHistory, { streetResetDate: routeChangeStamp })'),
     'Stats passes the stamp to Best Performance');
-  assert.ok(statsScreen.includes('Before the change'), 'Stats labels pre-change days');
+  // Item 56 (.63) retired the Stats day cards (Day History, Daily
+  // Volume Log), so Stats no longer renders day cards to label; the
+  // History pin below is the surviving label check.
+  assert.ok(!statsScreen.includes('Before the change'), 'Stats no longer labels pre-change days (item 56); History does');
 
   const historyScreen = read('../src/components/screens/StreetTimeHistoryScreen.jsx');
   assert.ok(historyScreen.includes('street_reset_date'), 'History reads the stamp off the route row');

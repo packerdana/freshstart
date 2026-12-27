@@ -10,6 +10,51 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.65',
+    date: 'December 27, 2026',
+    bullets: [
+      'A fix on the Record Day Performance card: the SPRs record was missing, and the new Packages record was not counting your SPRs, so it just matched your Parcels record.',
+      'Both read right now. Your SPRs record is back on the card, and Packages counts your parcels and SPRs together, the way it should.',
+      'Nothing else on the card changed. Your other records are just as they were.',
+    ],
+  },
+  {
+    id: '2026.12.64',
+    date: 'December 27, 2026',
+    bullets: [
+      'Record Day Performance now leaves out the days you excluded from your averages. A day you marked off no longer holds one of your records.',
+      'There is a new Packages record on the same card: your biggest day for parcels and SPRs combined, with the date it happened.',
+      'Your separate Parcels and SPRs records are still there, right under it.',
+    ],
+  },
+  {
+    id: '2026.12.63',
+    date: 'December 27, 2026',
+    bullets: [
+      'Stats is shorter now. The Day History and Daily Volume Log cards are gone from it, because History already shows every day you have run, organized by month and year.',
+      'The Daily Timeline in History is the one place for your day-by-day history now: your mail volumes, your 722, 721, and 744 times, and your day marks, all on the same day card.',
+      'Edit this day moved with it. Open any day in the Timeline and tap Edit this day to fix that day\'s volumes or times. It is the same editor as before, just in its new home.',
+    ],
+  },
+  {
+    id: '2026.12.62',
+    date: 'December 27, 2026',
+    bullets: [
+      'The morning number your day is measured against now freezes when you tap Leave Post Office, with your mail counts as they stand at that moment. It used to freeze at the first estimate of the morning, before late parcels had finished arriving.',
+      'So if your package count keeps climbing while you case, keep updating it as often as you need. Your live estimate keeps moving all day, same as always. The frozen number simply waits until you actually leave.',
+      'On a day you never tap Leave Post Office, the number freezes at End Tour instead, so every finished day still has exactly one. Nothing on your screens changes.',
+    ],
+  },
+  {
+    id: '2026.12.61',
+    date: 'December 27, 2026',
+    bullets: [
+      'Tapping Start Route now shows you the morning in one glance: your projected leave time and your actual leave time, side by side. Tap OK and you land on the Street screen with your stops.',
+      'The projected leave in that pop-up is the same number your Leave Office card shows, frozen at the moment you tapped Start Route, so the two always agree.',
+      'On a morning with no estimate, the pop-up shows your actual leave time on its own. Same one tap, same move to your stops. Split days and trips back to the office never bring it up a second time.',
+    ],
+  },
+  {
     id: '2026.12.60',
     date: 'December 27, 2026',
     bullets: [

@@ -32,9 +32,27 @@
  *    number or its inputs. A capture left over from a different
  *    date is stale and is replaced.
  *
+ * WHEN it freezes moved on Dec 27, 2026 (build .62, Dana's
+ * ruling): not at the first morning prediction, but at the Leave
+ * Post Office tap. Some carriers load their parcels after they
+ * hit 721, so their counts keep climbing until they actually
+ * leave; the graded number is the estimate as it stood at
+ * leaving, with the inputs as they stood at that moment
+ * (including the parcel/SPR split and its splitSource mark,
+ * 'estimated' or 'entered', the same mark build .60 saves with
+ * the day). A day that never gets the tap (a no-waypoint route,
+ * or a day where it simply never happens) freezes instead at
+ * End Tour, with whatever stands then, so every completed day
+ * ends with exactly one capture. The first freeze still wins:
+ * on a sideways day the carrier leaves, comes back for more
+ * parcels, and leaves again, and the capture stays at the first
+ * leave. The wiring lives at those two moments only (the
+ * Waypoints tap handler and the Today completion save); nothing
+ * in the prediction path builds a capture anymore.
+ *
  * The prediction itself is untouched: same computation, same
  * numbers on screen, all day. This module only decides what gets
- * RECORDED as the morning number, and it records the first one.
+ * RECORDED as the morning number, and when.
  */
 
 const hhmm = (d) => (d instanceof Date && Number.isFinite(d.getTime()))
@@ -46,10 +64,15 @@ const hhmm = (d) => (d instanceof Date && Number.isFinite(d.getTime()))
  * mail inputs that produced it. Returns null when the prediction
  * carries no usable clock-out (nothing worth recording).
  *
- * `mail` is the TodayScreen todayMail object; only the recorded
- * subset is kept, so the capture stays a plain JSON record.
+ * `mail` is the todayMail object (built the same way on Today and
+ * on Waypoints); only the recorded subset is kept, so the capture
+ * stays a plain JSON record. `splitSource` is the day's split
+ * mark at the freeze moment (utils/sprSplit.splitSourceFor):
+ * 'estimated' while the parcel/SPR split is still the auto-split
+ * of the scanner total, 'entered' once the carrier typed the
+ * parcel count, null when the day carries no split at all.
  */
-export function buildMorningCapture({ prediction, mail, startTime, date, capturedAt } = {}) {
+export function buildMorningCapture({ prediction, mail, startTime, date, capturedAt, splitSource } = {}) {
   if (!prediction || !(prediction.clockOutTime instanceof Date) || !Number.isFinite(prediction.clockOutTime.getTime())) {
     return null;
   }
@@ -78,6 +101,7 @@ export function buildMorningCapture({ prediction, mail, startTime, date, capture
       routeStops: m.routeStops || 0,
       startTime: startTime || null,
       dayFlags: Array.isArray(m.dayFlags) ? [...m.dayFlags] : [],
+      splitSource: splitSource || null,
     },
     date: date || null,
     capturedAt: capturedAt || new Date().toISOString(),

@@ -4,13 +4,17 @@
 // follow a rule Dana already set:
 //
 // 1. Item 3 follow-up (.30): the two StatsScreen lunchDeduction
-//    call sites still floor-tested an own-route gross. Both now run
+//    call sites still floor-tested an own-route gross. Both ran
 //    the floor test on grossDayMinutes, the whole worked day,
 //    helping included: the average-day composition builds it from
 //    the day's fields under their codes with the day's recorded
 //    helping minutes (736) fed from the off-route map, and the Day
-//    History detail runs it over the day's full code map, the same
-//    gross History stores for the day.
+//    History detail ran it over the day's full code map, the same
+//    gross History stores for the day. SUPERSEDED IN PART by item
+//    56 (.63): the Day History card is retired from Stats, so one
+//    site remains (the average-day composition); the Timeline's
+//    own totals come from the history service, whose gross is
+//    pinned in test-gross-minutes.mjs.
 // 2. Item 6 follow-up (.33): the 3996 card (overEightByWeekday)
 //    now reads the paid path (usablePaidDays /
 //    paidHoursMinutesOfDay), the same one the workweek totals use,
@@ -50,14 +54,14 @@ const statsScreen = read('src/components/screens/StatsScreen.jsx');
 assert.ok(statsScreen.includes('grossDayMinutes'),
   'StatsScreen imports grossDayMinutes');
 assert.equal(
-  (statsScreen.match(/grossMinutes: grossDayMinutes\(/g) || []).length, 2,
-  'both StatsScreen lunchDeduction sites floor-test grossDayMinutes');
+  (statsScreen.match(/grossMinutes: grossDayMinutes\(/g) || []).length, 1,
+  'the one remaining StatsScreen lunchDeduction site (the average-day composition) floor-tests grossDayMinutes; the Day History site retired with its card (item 56)');
 assert.ok(statsScreen.includes("'736': Number(offRouteMap?.[d.date]?.minutes || 0) || 0"),
   'the average-day composition feeds recorded helping (736) into the gross');
-assert.ok(statsScreen.includes('grossMinutes: grossDayMinutes(codes)'),
-  'the Day History detail floor-tests the day\'s full code map');
+assert.ok(!statsScreen.includes('grossMinutes: grossDayMinutes(codes)'),
+  'the Day History detail is gone from StatsScreen (item 56); its floor test retired with the card');
 assert.ok(!statsScreen.includes('grossMinutes: m722 + m721 + m744'),
-  'the own-route-only gross is gone from the Day History detail');
+  'the own-route-only gross never returned');
 assert.ok(!statsScreen.includes('+ (Number(d.pmOfficeTime ?? d.pm_office_time ?? 0) || 0),\n      lunchMinutes: routeLunch'),
   'the own-route-only gross is gone from the average-day composition');
 
@@ -133,5 +137,160 @@ console.log('item 3 (average-day 744 median) ok');
     'each route reports its capture and saved day counts');
 }
 console.log('item 4 (accuracy report capture grading) ok');
+
+// --- 5. Item 58 (.64): records respect exclusions + Packages record --
+// Dana found his Parcels record (333, Nov 18, 2026) sitting on a day
+// he had already excluded from averages, whose saved split was the
+// combined scanner total in the parcels box. Two rulings, Dec 27,
+// 2026: a day marked off holds no record, and the card gains a
+// Packages record (parcels + SPRs combined; parcels are the
+// bigger-than-a-shoebox pieces, SPRs the small ones).
+{
+  const { calculateRecordDays, formatRecordValue } = await import('../src/services/recordStatsService.js');
+
+  // The Dana-shaped fixture: the excluded Nov 18 day must not hold
+  // the parcels record; Dec 21 holds packages, parcels, and SPRs;
+  // Oct 13 keeps DPS. (Shapes from his real route 25 data, verified
+  // Dec 27, 2026; fixtures, not live data.)
+  const danaShape = [
+    { date: '2026-10-13', dps: 2945, letters: 0.5, flats: 1, parcels: 50, spurs: 40 },
+    { date: '2026-11-18', dps: 1175, letters: 0.25, flats: 1.25, parcels: 333, spurs: 0, exclude_from_averages: true },
+    { date: '2026-12-21', dps: 1718, letters: 0.35, flats: 1.5, parcels: 146, spurs: 186 },
+  ];
+  const rec = calculateRecordDays(danaShape);
+  assert.equal(rec.parcels.value, 146, 'the excluded 333 day holds no parcels record');
+  assert.equal(rec.parcels.date, '2026-12-21', 'parcels record date is the December day');
+  assert.equal(rec.spurs.value, 186, 'SPRs record value');
+  assert.equal(rec.spurs.date, '2026-12-21', 'SPRs record date');
+  assert.equal(rec.packages.value, 332, 'packages record is parcels + SPRs combined');
+  assert.equal(rec.packages.date, '2026-12-21', 'packages record date');
+  assert.equal(rec.dps.value, 2945, 'DPS record value');
+  assert.equal(rec.dps.date, '2026-10-13', 'DPS record date');
+
+  // An excluded day holding the max in EVERY category (camelCase
+  // spelling, as converted history rows carry it) yields every
+  // record to the non-excluded day.
+  const camelExcluded = [
+    { date: '2026-12-01', dps: 9999, letters: 9, flats: 9, parcels: 900, spurs: 900, excludeFromAverages: true },
+    { date: '2026-12-02', dps: 100, letters: 1, flats: 1, parcels: 10, spurs: 10 },
+  ];
+  const rec2 = calculateRecordDays(camelExcluded);
+  for (const k of ['dps', 'letters', 'flats', 'parcels', 'spurs', 'packages']) {
+    assert.equal(rec2[k].date, '2026-12-02', `excluded day holds no ${k} record (camelCase flag)`);
+  }
+  assert.equal(rec2.packages.value, 20, 'packages sums the surviving day only');
+
+  // The packages winner need not be the parcels or SPRs winner:
+  // the date tracks the day with the biggest combined total.
+  const splitWinners = [
+    { date: '2026-12-03', dps: 0, letters: 0, flats: 0, parcels: 100, spurs: 0 },
+    { date: '2026-12-04', dps: 0, letters: 0, flats: 0, parcels: 0, spurs: 100 },
+    { date: '2026-12-05', dps: 0, letters: 0, flats: 0, parcels: 60, spurs: 60 },
+  ];
+  const rec3 = calculateRecordDays(splitWinners);
+  assert.equal(rec3.packages.value, 120, 'packages is the max daily sum');
+  assert.equal(rec3.packages.date, '2026-12-05', 'packages date tracks the combined winner');
+  assert.equal(rec3.parcels.date, '2026-12-03', 'parcels winner is its own day');
+  assert.equal(rec3.spurs.date, '2026-12-04', 'SPRs winner is its own day');
+
+  // Every day excluded means no records at all.
+  assert.equal(
+    calculateRecordDays([{ date: '2026-12-06', dps: 500, parcels: 50, spurs: 50, exclude_from_averages: true }]),
+    null,
+    'all days excluded returns null');
+
+  // The Packages line formats as pieces, like parcels.
+  assert.equal(formatRecordValue(332, 'packages'), '332 pieces', 'packages formats as pieces');
+
+  // Source pins: the service checks both flag spellings (the
+  // predictionService / routeStats precedent), and the card renders
+  // the Packages line ahead of the Parcels line.
+  const recordService = read('src/services/recordStatsService.js');
+  assert.ok(recordService.includes('day.exclude_from_averages || day.excludeFromAverages'),
+    'calculateRecordDays skips excluded days under both flag spellings');
+  const pkgIdx = statsScreen.indexOf('recordDays.packages');
+  const parcelsIdx = statsScreen.indexOf('recordDays.parcels');
+  assert.ok(pkgIdx > -1, 'the Record Day card renders the Packages line');
+  assert.ok(pkgIdx < parcelsIdx, 'the Packages line sits before the Parcels line');
+  assert.ok(statsScreen.includes("formatRecordValue(recordDays.packages.value, 'packages')"),
+    'the Packages line formats through the packages category');
+
+  // What's New 2026.12.64 pinned, no em dashes.
+  assert.ok(RELEASES.some((r) => r.id === '2026.12.64'), 'What\'s New carries the 2026.12.64 release');
+  const whatsNewSrc = read('src/whatsNew.js');
+  const entry64 = whatsNewSrc.slice(whatsNewSrc.indexOf("id: '2026.12.64'"), whatsNewSrc.indexOf("id: '2026.12.63'"));
+  assert.ok(!entry64.includes('—'), 'What\'s New 2026.12.64 has no em dashes');
+}
+console.log('item 58 (records respect exclusions + packages record) ok');
+
+// --- 6. Item 58 follow-up (.65): SPRs ride the converted shape -----
+// Dana checked .64 on his phone and found Packages and Parcels
+// identical and no SPRs line at all. Root cause: the history the
+// Stats screen actually receives has been through
+// convertHistoryFieldNames, which maps the database column `spurs`
+// to `sprs`. The section 5 fixtures used the raw `spurs` spelling,
+// so they passed while every real converted day read day.spurs as
+// undefined: the SPRs record stayed 0 (line never renders) and the
+// packages sum lost its SPR half. These fixtures mirror the REAL
+// converted shape (sprs, no spurs key).
+{
+  const { calculateRecordDays, formatRecordValue } = await import('../src/services/recordStatsService.js');
+
+  // The Dana acceptance shape, converted spelling: Dec 21 holds all
+  // three package records; the excluded Nov 18 day holds nothing.
+  const convertedShape = [
+    { date: '2026-10-13', dps: 2945, letters: 0.5, flats: 1, parcels: 50, sprs: 40 },
+    { date: '2026-11-18', dps: 1175, letters: 0.25, flats: 1.25, parcels: 333, sprs: 0, exclude_from_averages: true },
+    { date: '2026-12-21', dps: 1718, letters: 0.35, flats: 1.5, parcels: 146, sprs: 186 },
+  ];
+  for (const day of convertedShape) {
+    assert.ok(!('spurs' in day), 'fixture mirrors the converted shape: no spurs key');
+  }
+  const rec = calculateRecordDays(convertedShape);
+  assert.equal(rec.packages.value, 332, 'converted shape: packages counts SPRs (146 + 186)');
+  assert.equal(rec.packages.date, '2026-12-21', 'converted shape: packages date');
+  assert.equal(rec.parcels.value, 146, 'converted shape: parcels record');
+  assert.equal(rec.parcels.date, '2026-12-21', 'converted shape: parcels date');
+  assert.equal(rec.spurs.value, 186, 'converted shape: SPRs record reads day.sprs');
+  assert.equal(rec.spurs.date, '2026-12-21', 'converted shape: SPRs date');
+  assert.equal(rec.dps.value, 2945, 'converted shape: DPS record untouched');
+  assert.equal(rec.dps.date, '2026-10-13', 'converted shape: DPS date');
+
+  // An excluded day under the converted spelling holds nothing,
+  // even with the biggest SPR count in the list.
+  const convertedExcluded = [
+    { date: '2026-11-18', dps: 0, letters: 0, flats: 0, parcels: 333, sprs: 500, exclude_from_averages: true },
+    { date: '2026-12-21', dps: 0, letters: 0, flats: 0, parcels: 146, sprs: 186 },
+  ];
+  const recX = calculateRecordDays(convertedExcluded);
+  assert.equal(recX.spurs.value, 186, 'excluded converted day holds no SPRs record');
+  assert.equal(recX.packages.value, 332, 'excluded converted day holds no packages record');
+  assert.equal(recX.parcels.value, 146, 'excluded converted day holds no parcels record');
+
+  // The raw spelling still works through the same dual check
+  // (section 5 pins it in depth; this is the direct branch pin).
+  const rawShape = [
+    { date: '2026-12-21', dps: 0, letters: 0, flats: 0, parcels: 146, spurs: 186 },
+  ];
+  const recR = calculateRecordDays(rawShape);
+  assert.equal(recR.spurs.value, 186, 'raw shape: SPRs record reads day.spurs');
+  assert.equal(recR.packages.value, 332, 'raw shape: packages counts SPRs');
+
+  // SPRs format as pieces, like everything else on the card (the
+  // old 'routes' wording was a leftover hidden by the missing line).
+  assert.equal(formatRecordValue(186, 'spurs'), '186 pieces', 'SPRs format as pieces, not routes');
+
+  // Source pin: the SPR count resolves both spellings.
+  const recordService = read('src/services/recordStatsService.js');
+  assert.ok(recordService.includes('day.sprs ?? day.spurs ?? 0'),
+    'calculateRecordDays resolves SPRs under both spellings');
+
+  // What's New 2026.12.65 pinned, no em dashes.
+  assert.ok(RELEASES.some((r) => r.id === '2026.12.65'), 'What\'s New carries the 2026.12.65 release');
+  const whatsNewSrc = read('src/whatsNew.js');
+  const entry65 = whatsNewSrc.slice(whatsNewSrc.indexOf("id: '2026.12.65'"), whatsNewSrc.indexOf("id: '2026.12.64'"));
+  assert.ok(!entry65.includes('—'), 'What\'s New 2026.12.65 has no em dashes');
+}
+console.log('item 58 follow-up (SPRs converted-shape fix) ok');
 
 console.log('test-stats-followups: all assertions passed');

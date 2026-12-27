@@ -1,0 +1,83 @@
+import { create } from 'zustand';
+import useRouteStore from './routeStore';
+import { ensureRouteHistoryDay } from '../services/routeHistoryService';
+
+// Fix Day editor state (checklist item 56, Dec 27, 2026).
+//
+// The editor used to live inside StatsScreen, where three buttons
+// opened it: "Edit this day" on the Daily Volume Log, "Fix this day"
+// on the Day History card, and "Fix" on the Casing Performance card.
+// Item 56 retired the first two cards, so the editor moved into the
+// History Daily Timeline, the one day-by-day view left. Its state
+// lives here, in one shared store, so every screen that offers the
+// editor (the Timeline's Edit this day, Stats' Casing Fix button)
+// opens the SAME editor (components/shared/FixDayEditor.jsx) with
+// the same behavior. Nothing about the save or move paths changed;
+// they run exactly as they ran inside StatsScreen.
+
+export function formFromRecord(record) {
+  return {
+    dps: record.dps ?? '',
+    flats: record.flats ?? '',
+    letters: record.letters ?? '',
+    parcels: record.parcels ?? '',
+    sprs: record.sprs ?? '',
+    safetyTalk: record.safetyTalk ?? '',
+    amOfficeTime: record.officeTime ?? record.office_time ?? '',
+    streetTime: record.streetTimeNormalized ?? record.street_time_normalized ?? record.streetTime ?? record.street_time ?? '',
+    pmOfficeTime: record.pmOfficeTime ?? record.pm_office_time ?? '',
+    hasBoxholder: !!record.hasBoxholder,
+    excludeFromAverages: !!record.excludeFromAverages,
+    assistance: !!record.auxiliaryAssistance,
+    assistanceMinutes: record.assistanceMinutes ?? '',
+    notes: record.notes ?? '',
+  };
+}
+
+const useFixDayStore = create((set) => ({
+  open: false,
+  record: null,
+  form: null,
+  moveRouteId: '',
+  saving: false,
+  moving: false,
+  // Bumped after every save or move, so a host screen showing its
+  // own copy of the days (the Timeline's summary) can reload.
+  savedCount: 0,
+
+  // Open the editor for one date on the current route. Finds the
+  // day's route_history row in the store; a day with no row yet
+  // (a code-only day in the Timeline) gets one through
+  // ensureRouteHistoryDay, then the store history reloads, exactly
+  // as the old StatsScreen buttons did it.
+  openDay: async (date) => {
+    const { history, currentRouteId, loadRouteHistory } = useRouteStore.getState();
+    if (!currentRouteId || !date) return;
+    let record = (history || []).find((h) => h?.date === date) || null;
+    if (!record) {
+      try {
+        record = await ensureRouteHistoryDay(currentRouteId, date);
+        await loadRouteHistory(currentRouteId);
+      } catch (e) {
+        alert(e?.message || 'No saved day record found yet for that date.');
+        return;
+      }
+    }
+    set({
+      record,
+      form: formFromRecord(record),
+      moveRouteId: currentRouteId || '',
+      open: true,
+    });
+  },
+
+  close: () => set({ open: false, record: null }),
+  setForm: (updater) =>
+    set((s) => ({ form: typeof updater === 'function' ? updater(s.form) : updater })),
+  setMoveRouteId: (id) => set({ moveRouteId: id }),
+  setSaving: (v) => set({ saving: v }),
+  setMoving: (v) => set({ moving: v }),
+  markSaved: () => set((s) => ({ savedCount: s.savedCount + 1 })),
+}));
+
+export default useFixDayStore;

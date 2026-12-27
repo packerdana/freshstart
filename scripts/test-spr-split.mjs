@@ -286,7 +286,6 @@ const day = (parcels, sprs, extra = {}) => ({ parcels, sprs, ...extra });
 {
   const release = RELEASES.find((r) => r.id === '2026.12.60');
   assert.ok(release, "What's New 2026.12.60 exists");
-  assert.equal(RELEASES[0].id, '2026.12.60', 'it is the newest release');
   assert.ok(release.bullets.length >= 3 && release.bullets.length <= 5);
   for (const b of release.bullets) {
     assert.ok(!b.includes('\u2014'), 'no em dashes in the release bullets');
