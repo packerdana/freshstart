@@ -32,6 +32,7 @@ import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisO
 import { officePaceFromHistory } from '../../utils/departPrediction';
 import { payStepOptions, hourlyRateFor, isPayConfigured, paySummaryLabel, formatMoney } from '../../utils/payEstimate';
 import { WhatsNewModal } from '../shared/WhatsNew';
+import { NotificationsPage, ExportDataPage, PrivacySecurityPage } from '../shared/SettingsInfoPages';
 import { useDisplayPref } from '../../utils/displayPrefs';
 
 // On/off row for a display mode, rendered as a real switch so it is
@@ -674,6 +675,15 @@ export default function SettingsScreen() {
   const [flagsRouteId, setFlagsRouteId] = useState(null);
   const [stampCopied, setStampCopied] = useState(false);
   const [showWhatsNew, setShowWhatsNew] = useState(false);
+  // The three Preferences pages (item 18): 'notifications' | 'export'
+  // | 'privacy' | null. One page open at a time.
+  const [settingsPage, setSettingsPage] = useState(null);
+  const goToStationMessages = () => {
+    setSettingsPage(null);
+    requestAnimationFrame(() => {
+      document.getElementById('station-messages-settings')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
   const stamp = currentBuildStamp();
   const copyStamp = async () => {
     try {
@@ -1129,17 +1139,22 @@ export default function SettingsScreen() {
               </div>
             </div>
           </button>
-          <button className="w-full flex items-center justify-between p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-left">
+          <button
+            onClick={() => setSettingsPage('notifications')}
+            className="w-full flex items-center justify-between p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-left"
+          >
             <div className="flex items-center gap-3">
               <Bell className="w-5 h-5 text-gray-600" />
               <div>
                 <p className="text-sm font-semibold text-gray-900">Notifications</p>
-                <p className="text-xs text-gray-600">Manage alerts and reminders</p>
+                <p className="text-xs text-gray-600">Alerts inside the app</p>
               </div>
             </div>
-            <span className="text-xs text-gray-500">Coming Soon</span>
           </button>
-          <button className="w-full flex items-center justify-between p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-left">
+          <button
+            onClick={() => setSettingsPage('export')}
+            className="w-full flex items-center justify-between p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-left"
+          >
             <div className="flex items-center gap-3">
               <Download className="w-5 h-5 text-gray-600" />
               <div>
@@ -1147,22 +1162,25 @@ export default function SettingsScreen() {
                 <p className="text-xs text-gray-600">Download your route history</p>
               </div>
             </div>
-            <span className="text-xs text-gray-500">Coming Soon</span>
           </button>
-          <button className="w-full flex items-center justify-between p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-left">
+          <button
+            onClick={() => setSettingsPage('privacy')}
+            className="w-full flex items-center justify-between p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors text-left"
+          >
             <div className="flex items-center gap-3">
               <Shield className="w-5 h-5 text-gray-600" />
               <div>
                 <p className="text-sm font-semibold text-gray-900">Privacy & Security</p>
-                <p className="text-xs text-gray-600">Manage your data and privacy</p>
+                <p className="text-xs text-gray-600">Your account, and who can see what</p>
               </div>
             </div>
-            <span className="text-xs text-gray-500">Coming Soon</span>
           </button>
         </div>
       </Card>
 
-      <StationMessagesSettings />
+      <div id="station-messages-settings">
+        <StationMessagesSettings />
+      </div>
 
       <PayEstimateSettings />
 
@@ -1236,6 +1254,20 @@ export default function SettingsScreen() {
       </Card>
 
       {showWhatsNew && <WhatsNewModal showPast onClose={() => setShowWhatsNew(false)} />}
+
+      {settingsPage === 'notifications' && (
+        <NotificationsPage onClose={() => setSettingsPage(null)} />
+      )}
+      {settingsPage === 'export' && (
+        <ExportDataPage onClose={() => setSettingsPage(null)} />
+      )}
+      {settingsPage === 'privacy' && (
+        <PrivacySecurityPage
+          onClose={() => setSettingsPage(null)}
+          onOpenExport={() => setSettingsPage('export')}
+          onGoToStationMessages={goToStationMessages}
+        />
+      )}
 
       {routeToDelete && (
         <DeleteRouteDialog

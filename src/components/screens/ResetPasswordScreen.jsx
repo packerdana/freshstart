@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Lock, KeyRound } from 'lucide-react';
 import Button from '../shared/Button';
 import useAuthStore from '../../stores/authStore';
+import { PASSWORD_RULE_HINT, passwordRuleError } from '../../utils/passwordRule.js';
 
 export default function ResetPasswordScreen() {
   const [newPassword, setNewPassword] = useState('');
@@ -31,8 +32,9 @@ export default function ResetPasswordScreen() {
       return;
     }
 
-    if (newPassword.length < 8) {
-      setError('Please use at least 8 characters for your new password');
+    const ruleError = passwordRuleError(newPassword);
+    if (ruleError) {
+      setError(ruleError);
       return;
     }
 
@@ -120,7 +122,7 @@ export default function ResetPasswordScreen() {
                       disabled={saving}
                     />
                   </div>
-                  <p className="text-xs text-gray-500 mt-1">Use at least 8 characters.</p>
+                  <p className="text-xs text-gray-500 mt-1">{PASSWORD_RULE_HINT}</p>
                 </div>
 
                 <div>

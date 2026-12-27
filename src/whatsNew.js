@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.49',
+    date: 'December 27, 2026',
+    bullets: [
+      'Three Settings rows that used to say Coming Soon are real pages now. Notifications, Export Data, and Privacy & Security, all under Preferences in Settings, all working.',
+      'Notifications has the one alert the app really has: the new text message banner and the count on the Texts tab. It is on unless you turn it off. The page also says plainly that alerts that buzz your lock screen come with the store version.',
+      'Export Data builds spreadsheet files of your own days on your phone: your history, your day notes, and your pay estimates with ESTIMATED written into the file itself. Pick the dates and the route. Your text messages are never in an export, and your stop-by-stop times stay out unless you check that box yourself.',
+      'Privacy & Security shows the email you are signed in with, lets you change your password, and prints the rule in plain words: your numbers are yours, and RouteWise never sends anything to management. Passwords now follow one rule everywhere, at least 8 characters, at sign-up, at reset, and here.',
+    ],
+  },
+  {
     id: '2026.12.48',
     date: 'December 27, 2026',
     bullets: [
