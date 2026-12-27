@@ -12,6 +12,7 @@ import EndOfDayReport from '../shared/EndOfDayReport';
 import ForgotRouteDialog from '../shared/ForgotRouteDialog';
 import Reason3996Modal from '../shared/Reason3996Modal';
 import { confidenceToMinutes } from '../../utils/predictionConfidence';
+import { createLatestRunGuard } from '../../utils/latestRunGuard';
 import { applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
 import useRouteStore from '../../stores/routeStore';
 import { upsertTodayVolumes } from '../../services/todayVolumesService';
@@ -110,6 +111,14 @@ export default function TodayScreen() {
   // BreaksScreen on mount; if Today is the first screen of the day, the
   // prediction below requests it once per mount instead.
   const loadHistoryRequestedRef = useRef(false);
+  // Stale-prediction race guard (Dec 26, 2026): loadPrediction is
+  // async and re-runs on every input change, so a slow earlier run
+  // can finish after a newer one. Only the newest run may land its
+  // prediction or write the morning snapshot.
+  const predictionRunGuardRef = useRef(null);
+  if (!predictionRunGuardRef.current) {
+    predictionRunGuardRef.current = createLatestRunGuard();
+  }
 
   const [showAssistancePrompt, setShowAssistancePrompt] = useState(false);
   const [assistanceMinutesInput, setAssistanceMinutesInput] = useState('');
@@ -508,6 +517,10 @@ export default function TodayScreen() {
   };
 
   useEffect(() => {
+    // Every run takes the next id, including the no-input run
+    // below: starting a newer run supersedes any run still in
+    // flight, whenever it happens to finish.
+    const runId = predictionRunGuardRef.current.begin();
     async function loadPrediction() {
       const hasInput = todayInputs.dps || todayInputs.flats || todayInputs.letters ||
                        todayInputs.parcels || todayInputs.sprs;
@@ -649,6 +662,10 @@ export default function TodayScreen() {
       try {
         const pauseMinutes = Math.round((waypointPausedSeconds || 0) / 60);
         const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus, weatherCtx, { officeTimeBasis: officeBasis, splitDay: splitDayInfo });
+        // A newer run started while this one was computing: its
+        // result wins. Drop this stale one silently, before it can
+        // set the prediction or write the morning snapshot below.
+        if (!predictionRunGuardRef.current.isNewest(runId)) return;
         setPrediction(pred);
 
         // Morning-number snapshot (Dana, Dec 17 2026). The live
@@ -683,6 +700,9 @@ export default function TodayScreen() {
           }
         } catch (e) { console.warn('[TodayScreen] Morning snapshot skipped:', e?.message || e); }
       } catch (error) {
+        // A superseded run that fails must not clear the newer
+        // run's prediction either.
+        if (!predictionRunGuardRef.current.isNewest(runId)) return;
         console.error('[TodayScreen] Error calculating prediction:', error);
         setPrediction(null);
       }

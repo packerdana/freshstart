@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.29',
+    date: 'December 26, 2026',
+    bullets: [
+      'Your morning number can no longer be replaced by an older one. If you change a volume while the app is still figuring your finish time, the newest answer is the one that stays on the screen, and the one saved as your morning number for the day.',
+      'Before, a slower first pass could finish after a faster second one and quietly put its older clock-out back up, even though you had already moved on to the newer answer.',
+      'The same guard now covers the schedule times on the Street screen. Your estimates are figured exactly the same way as before; only the mix-up about which answer lands is fixed.',
+    ],
+  },
+  {
     id: '2026.12.28',
     date: 'December 26, 2026',
     bullets: [

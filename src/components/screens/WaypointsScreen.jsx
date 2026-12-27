@@ -1,10 +1,11 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { Search, Plus, Download, Trash2, MapPin, Check, Clock, TrendingUp, TrendingDown, Calendar, Copy, AlertCircle, Flag, ChevronDown, ChevronRight } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import useRouteStore from '../../stores/routeStore';
 import { parseLocalDate, formatMinutesAsTime, getLocalDateString } from '../../utils/time';
 import { isValidPredictedMinutes, applyLiveOffsetToPredictedTime, shouldApplyLiveOffset, applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
+import { createLatestRunGuard } from '../../utils/latestRunGuard';
 import { computeEndOfTourTimes } from '../../utils/endOfTour';
 
 function hhmmFromDate(date) {
@@ -63,6 +64,14 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   const [waypointPredictions, setWaypointPredictions] = useState([]);
   const [waypointInfo, setWaypointInfo] = useState(null);
   const [anchorNote, setAnchorNote] = useState(null);
+  // Stale-schedule race guard (Dec 26, 2026): the schedule effect
+  // below is async and re-runs on every waypoint or input change,
+  // so a slow earlier run can finish after a newer one. Only the
+  // newest run may land its predictions.
+  const scheduleRunGuardRef = useRef(null);
+  if (!scheduleRunGuardRef.current) {
+    scheduleRunGuardRef.current = createLatestRunGuard();
+  }
   const [paceBaseline, setPaceBaseline] = useState(null);
   const [paceComparison, setPaceComparison] = useState(null);
   // Stop just tapped done this visit. Kept visible even on the Pending
@@ -489,6 +498,10 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   }, [viewMode, waypointPredictions, todayInputs.startTimeOverride, routeConfig, history, breakEvents, scheduleOffset]);
 
   useEffect(() => {
+    // Every run takes the next id, including the empty-list run
+    // below: starting a newer run supersedes any run still in
+    // flight, whenever it happens to finish.
+    const runId = scheduleRunGuardRef.current.begin();
     async function loadPredictions() {
       if (!waypoints || waypoints.length === 0 || !currentRouteId) {
         setWaypointPredictions([]);
@@ -568,6 +581,10 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
           note = 'No volumes in yet, so these times still run off route start. Put today\'s mail in and they will run off your projected depart.';
         }
       }
+      // A newer run started while this one was computing: its
+      // schedule wins. Drop this stale one silently, before it can
+      // set the anchor note or the predictions below.
+      if (!scheduleRunGuardRef.current.isNewest(runId)) return;
       setAnchorNote(note);
 
       try {
@@ -576,9 +593,13 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
           waypoints, startTimeForSchedule, currentRouteId, pauseMinutes, null,
           { todayMail, history: history || [], breakEvents }
         );
+        if (!scheduleRunGuardRef.current.isNewest(runId)) return;
         setWaypointPredictions(predictions);
         setWaypointInfo(info);
       } catch (error) {
+        // A superseded run that fails must not clear the newer
+        // run's schedule either.
+        if (!scheduleRunGuardRef.current.isNewest(runId)) return;
         console.error('[UI] Error loading predictions:', error);
         setWaypointPredictions([]);
         setWaypointInfo(null);
