@@ -4,7 +4,9 @@ import { getUserRoutes, getRouteHistory } from '../services/routeHistoryService'
 import { backfillDayTypesForRoute } from '../services/dayTypeBackfillService';
 import { calculateRouteAverages } from '../services/routeAveragesService';
 import { getWaypointsForRoute, createWaypoint, updateWaypoint, deleteWaypoint, deleteAllWaypoints } from '../services/waypointsService';
-import { createRoute as createRouteService, updateRoute as updateRouteService, deleteRoute as deleteRouteService, setActiveRoute as setActiveRouteService } from '../services/routeManagementService';
+import { createRoute as createRouteService, updateRoute as updateRouteService, setActiveRoute as setActiveRouteService } from '../services/routeManagementService';
+import { deleteRouteEverywhere } from '../services/routeDeleteService';
+import { clearRouteLocalKeys } from '../utils/routeDelete';
 import { getTemplatesForRoute, saveCurrentWaypointsAsTemplate, instantiateTemplates, ensureRouteWaypointsForToday } from '../services/waypointTemplateService';
 import { getLocalDateString } from '../utils/time';
 
@@ -613,28 +615,27 @@ const useRouteStore = create(
       },
 
       deleteRoute: async (routeId) => {
+        // The one shared delete (services/routeDeleteService.js,
+        // checklist item 51): it refuses the route the carrier
+        // is currently on and any route with a day still open,
+        // removes the enumerated record set with verification,
+        // and moves the server's active flag when the deleted
+        // route held it. The current route is never the deleted
+        // one (the service refuses it), so the device's current
+        // pointer is left exactly as it is; the old silent
+        // switch to the first remaining route is gone.
         try {
-          await deleteRouteService(routeId);
-
-          const state = get();
-          const newRoutes = { ...state.routes };
-          delete newRoutes[routeId];
-
-          const remainingRoutes = Object.values(newRoutes);
-          const newCurrentRouteId = remainingRoutes.length > 0 ? remainingRoutes[0].id : null;
-          const newCurrentRoute = remainingRoutes.length > 0 ? remainingRoutes[0].routeNumber : null;
-
-          set({
-            routes: newRoutes,
-            currentRouteId: newCurrentRouteId,
-            currentRoute: newCurrentRoute,
-            history: remainingRoutes.length > 0 ? remainingRoutes[0].history || [] : [],
-            averages: remainingRoutes.length > 0 ? remainingRoutes[0].averages || {} : {},
+          const result = await deleteRouteEverywhere(routeId, {
+            currentRouteId: get().currentRouteId,
           });
 
-          if (newCurrentRouteId && (!remainingRoutes[0].history || remainingRoutes[0].history.length === 0)) {
-            await get().loadRouteHistory(newCurrentRouteId);
-          }
+          const newRoutes = { ...get().routes };
+          delete newRoutes[routeId];
+          set({ routes: newRoutes });
+
+          try { clearRouteLocalKeys(routeId); } catch { /* best effort */ }
+
+          return result;
         } catch (error) {
           console.error('Error deleting route:', error);
           throw error;

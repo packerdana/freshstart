@@ -110,28 +110,10 @@ export async function updateRoute(routeId, updates) {
   }
 }
 
-export async function deleteRoute(routeId) {
-  try {
-    const session = await getAuthenticatedSession();
-    const user = session.user;
-    
-    const { error } = await supabase
-      .from('routes')
-      .delete()
-      .eq('id', routeId)
-      .eq('user_id', user.id);
-    
-    if (error) {
-      console.error('Error deleting route:', error);
-      throw new Error(`Failed to delete route: ${error.message}`);
-    }
-    
-    return true;
-  } catch (error) {
-    console.error('deleteRoute error:', error);
-    throw error;
-  }
-}
+// Route deletion deliberately does NOT live here anymore: the
+// one shared implementation is services/routeDeleteService.js
+// (checklist item 51), used by both the Routes screen and
+// Settings through the store and the shared dialog.
 
 export async function setActiveRoute(routeId) {
   try {

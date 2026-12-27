@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.45',
+    date: 'December 27, 2026',
+    bullets: [
+      'Deleting a route works now. The trash button on the Routes screen, and Delete in Settings, open one clear confirmation that says exactly what will be removed: the route, all of its history, its waypoints, its templates, and its day flags. Your day notes stay saved.',
+      'The confirmation asks you to type the route number, right in the app, and it waits for you. No more tap that quietly expires, and no more prompt that can vanish without a word.',
+      'Two protections come with it. You cannot delete the route you are on; switch to another route first. And a route with a day still open cannot be deleted until that day is finished or closed. If you delete your only route, the confirmation says up front that your account will have no routes until you create a new one.',
+    ],
+  },
+  {
     id: '2026.12.44',
     date: 'December 27, 2026',
     bullets: [

@@ -10,7 +10,8 @@ import DiagnosticsModal from '../shared/DiagnosticsModal';
 import RouteWaypointSetupModal from '../shared/RouteWaypointSetupModal';
 import useAuthStore from '../../stores/authStore';
 import useRouteStore from '../../stores/routeStore';
-import { createRoute, updateRoute, deleteRoute } from '../../services/routeHistoryService';
+import { createRoute, updateRoute } from '../../services/routeHistoryService';
+import DeleteRouteDialog from '../shared/DeleteRouteDialog';
 import { getRouteLocation, saveRouteLocation } from '../../services/weatherService';
 import { listDayFlags, createDayFlag, updateDayFlag } from '../../services/dayFlagsService';
 import { MIN_FLAG_DAYS } from '../../services/perRouteModelService';
@@ -624,6 +625,7 @@ export default function SettingsScreen() {
   const [showDeleteDataModal, setShowDeleteDataModal] = useState(false);
   const [showDiagnosticsModal, setShowDiagnosticsModal] = useState(false);
   const [editingRoute, setEditingRoute] = useState(null);
+  const [routeToDelete, setRouteToDelete] = useState(null);
   const [waypointRoute, setWaypointRoute] = useState(null);
   const [flagsRouteId, setFlagsRouteId] = useState(null);
   const [stampCopied, setStampCopied] = useState(false);
@@ -761,21 +763,14 @@ export default function SettingsScreen() {
     setShowRouteModal(true);
   };
 
-  const handleDeleteRoute = async (route) => {
-    if (route.id === currentRouteId) {
-      alert('Cannot delete the active route. Please set another route as active first.');
-      return;
-    }
-
-    if (confirm(`Delete Route ${route.routeNumber}? This will also delete all history for this route.`)) {
-      try {
-        await deleteRoute(route.id);
-        await loadUserRoutes();
-      } catch (error) {
-        console.error('Failed to delete route:', error);
-        alert('Failed to delete route. Please try again.');
-      }
-    }
+  // Deleting a route opens the shared in-app confirmation
+  // (checklist item 51), the same one the Routes screen uses.
+  // Settings used to run its own native confirm over a second,
+  // divergent delete implementation; both are gone, and the
+  // guard refusals (the route you are on, a day still open)
+  // live in the shared flow where both screens get them.
+  const handleDeleteRoute = (route) => {
+    setRouteToDelete(route);
   };
 
   const handleDeleteDataSuccess = async (results) => {
@@ -1202,6 +1197,14 @@ export default function SettingsScreen() {
       </Card>
 
       {showWhatsNew && <WhatsNewModal showPast onClose={() => setShowWhatsNew(false)} />}
+
+      {routeToDelete && (
+        <DeleteRouteDialog
+          route={routeToDelete}
+          onClose={() => setRouteToDelete(null)}
+          onDeleted={async () => { await loadUserRoutes(); }}
+        />
+      )}
 
       <RouteSetupModal
         isOpen={showRouteModal}

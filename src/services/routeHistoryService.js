@@ -891,39 +891,11 @@ export async function updateRoute(routeId, updates) {
   }
 }
 
-export async function deleteRoute(routeId) {
-  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-  const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-
-  try {
-    const { error } = await withTimeout(
-      supabase.from('routes').delete().eq('id', routeId),
-      10000,
-      'deleteRoute'
-    );
-
-    if (error) throw error;
-    return true;
-  } catch (e) {
-    console.warn('[deleteRoute] Falling back to REST:', e?.message || e);
-    if (!supabaseUrl || !supabaseAnonKey) throw e;
-
-    const token = getAccessTokenFromStorage();
-    await restWrite({
-      supabaseUrl,
-      anonKey: supabaseAnonKey,
-      token,
-      path: '/rest/v1/routes',
-      method: 'DELETE',
-      query: { id: `eq.${routeId}` },
-      timeoutMs: 12000,
-      label: 'REST deleteRoute',
-      prefer: null,
-    });
-
-    return true;
-  }
-}
+// Route deletion deliberately does NOT live here anymore: the
+// one shared implementation is services/routeDeleteService.js
+// (checklist item 51). This file's bare deleteRoute was the
+// second, divergent implementation Settings used to run; it is
+// gone so the two entry points can never drift apart again.
 
 export async function getWeekTotalMinutes() {
   // SECURITY/Correctness: must filter by the user's route(s).
