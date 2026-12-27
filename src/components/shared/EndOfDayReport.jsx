@@ -168,17 +168,11 @@ export default function EndOfDayReport({ reportData, onClose }) {
                         </td>
                       </tr>
                     )}
-                    {workOffRouteTime > 0 && (
-                      <tr className="border-b border-gray-200 bg-blue-50">
-                        <td className="py-2 px-2">
-                          <div className="font-medium text-gray-900">Work Off Route</div>
-                          <div className="text-xs text-gray-500">Additional assignments</div>
-                        </td>
-                        <td className="text-right py-2 px-2 font-semibold text-blue-700 tabular-nums">
-                          {formatMinutesAsTime(workOffRouteTime)}
-                        </td>
-                      </tr>
-                    )}
+                    {/* The old Work Off Route table row is gone
+                        (Dana, Dec 27, 2026): it showed the same
+                        helping minutes the Special Conditions card
+                        below shows as "Helping other routes". One
+                        place only. Display fold, no math changed. */}
                     {penaltyOvertime > 0 && (
                       <tr className="border-b-2 border-amber-300 bg-amber-50">
                         <td className="py-2 px-2">

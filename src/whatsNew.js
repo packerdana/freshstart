@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.50',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your End of Day report shows your helping time in one place now. The old Work Off Route row in the time table is gone. The same minutes still show once, as "Helping other routes", in the Special Conditions card.',
+      'Nothing about the math changed. Helping minutes still count in your hours and overtime exactly as before, and they still stay out of your own route\'s street time, averages, and morning number.',
+      'Recording help works the same way it always did: the Work Off Route button on the street screen is still where you enter it.',
+    ],
+  },
+  {
     id: '2026.12.49',
     date: 'December 27, 2026',
     bullets: [
