@@ -51,8 +51,11 @@ assert.ok(today.includes('Work Off Route'), 'TodayScreen lost the Work Off Route
 const modal = read('src/components/shared/WorkOffRouteModal.jsx');
 assert.ok(modal.includes('Work Off Route'), 'WorkOffRouteModal lost its title');
 
-/* What's New carries the fold as the current release. */
-assert.equal(RELEASES[0].id, '2026.12.50');
-assert.ok(RELEASES[0].bullets.some((b) => b.includes('Helping other routes')));
+/* What's New carries the fold as its own release entry. (Pinned by
+   id, not by position, so later releases landing on top do not break
+   this script; adjusted when 2026.12.51 shipped.) */
+const foldRelease = RELEASES.find((r) => r.id === '2026.12.50');
+assert.ok(foldRelease, 'What\'s New lost the 2026.12.50 entry');
+assert.ok(foldRelease.bullets.some((b) => b.includes('Helping other routes')));
 
 console.log('work-off-route-fold ok: EOD renders helping minutes once, as Helping other routes');

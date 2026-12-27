@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.51',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your End of Day report now shows a Fixed tasks row in the Office Performance table. Letters, flats, and pull-down are the casing standards. Fixed tasks is the rest of the standard used: the fixed office work inside your predicted office time, like the vehicle check, the hot case, and accountables, that does not grow with the mail.',
+      'The rows add up now. Letters, flats, pull-down, and Fixed tasks together equal the standard total your percent to standard is figured against.',
+      'Nothing about the math changed. Your predicted office time, your percent to standard, and your totals are figured exactly as before. This only names a piece that was already inside the number.',
+    ],
+  },
+  {
     id: '2026.12.50',
     date: 'December 27, 2026',
     bullets: [
