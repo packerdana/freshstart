@@ -1,4 +1,5 @@
 import { toLocalDateKey } from '../utils/dateKey';
+import { isReturnToOfficeWaypoint } from '../utils/recoveredDay';
 import { fetchWaypointHistory, calculateWaypointAveragesFromDeliveries } from './waypointHistoryService';
 import {
   rankSimilarDays,
@@ -204,11 +205,14 @@ export async function predictWaypointTimesDetailed(waypoints, startTime, routeId
 }
 
 export function estimateReturnTime(waypoints, predictions, startTime) {
-  const returnWaypoint = predictions.find(p => {
-    const name = p.address || p.name;
-    const lower = name?.toLowerCase?.() || '';
-    return name === 'Return to PO' || name === 'Return to Post Office' || lower.includes('return');
-  });
+  // The one Return to Office finder (utils/recoveredDay, shared with
+  // the Street screen and the recovered-day close): sequence 99, or a
+  // name carrying both "return" and "post office". The loose
+  // name-contains-"return" match that used to live here could anchor
+  // the headline clock-out to a mid-route return-to-sender stop
+  // (checklist item 8, Dec 27, 2026). No match keeps the old answer:
+  // null, no return estimate, rather than a guess.
+  const returnWaypoint = predictions.find(p => isReturnToOfficeWaypoint(p));
 
   if (!returnWaypoint || !returnWaypoint.predictedTime) {
     return null;

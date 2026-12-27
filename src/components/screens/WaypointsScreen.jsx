@@ -6,6 +6,7 @@ import useRouteStore from '../../stores/routeStore';
 import { parseLocalDate, formatMinutesAsTime, getLocalDateString } from '../../utils/time';
 import { isValidPredictedMinutes, applyLiveOffsetToPredictedTime, shouldApplyLiveOffset, applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
 import { createLatestRunGuard } from '../../utils/latestRunGuard';
+import { isReturnToOfficeWaypoint } from '../../utils/recoveredDay';
 import { computeEndOfTourTimes } from '../../utils/endOfTour';
 
 function hhmmFromDate(date) {
@@ -359,13 +360,13 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
        * No need to calculate — just use the Return to PO waypoint's predicted time (with live offset).
        */
 
-      // Find Return to Post Office waypoint (seq 99, must include "return")
-      const returnToPostOffice = waypointPredictions.find(p => {
-        const seqNum = Number(p.sequence_number || 0);
-        const name = (p.address || p.name || '').toLowerCase();
-        // Be specific: must be seq 99 OR contain "return to" to avoid matching "Leave Post Office"
-        return seqNum === 99 || (name.includes('return') && name.includes('post office'));
-      });
+      // Find the Return to Post Office waypoint with the one shared
+      // finder (utils/recoveredDay): sequence 99, or a name carrying
+      // both "return" and "post office". The headline estimate
+      // (predictionService, through estimateReturnTime) uses the same
+      // finder, so the headline and this screen can no longer point
+      // at different stops (checklist item 8, Dec 27, 2026).
+      const returnToPostOffice = waypointPredictions.find(p => isReturnToOfficeWaypoint(p));
 
       if (!returnToPostOffice || !returnToPostOffice.predictedTime) {
         return null;

@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.36',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your finish time is now figured from the real Return to Office stop, every time. Two parts of the app used to look for that stop two different ways, and the looser one could grab a mid-route stop with "return" in its name, like a return-to-sender stop, and anchor your clock-out to it.',
+      'The Office headline and the Street screen now share one way of finding that stop: the stop numbered 99, or the one named Return to Post Office. They can no longer point at two different ends of your day.',
+      'Nothing else about your predictions changed. When no stop matches, the app still shows no return estimate rather than guessing, same as before.',
+    ],
+  },
+  {
     id: '2026.12.35',
     date: 'December 27, 2026',
     bullets: [
