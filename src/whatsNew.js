@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.30',
+    date: 'December 26, 2026',
+    bullets: [
+      'Every screen now measures your day the same way before lunch is figured. History, the paid-hours cards, and the End of Day day details all count the whole worked day, including time you spent helping another route.',
+      'Before, the screens used different rulers. A day could pass six hours in History and have lunch taken out, while the paid-hours cards counted only your own route, stayed under six hours, and left lunch in, so the same day read two different ways.',
+      'The lunch rule itself did not change: at six hours or less nothing comes out, over six hours your route\u2019s lunch comes out once, and a day marked No lunch taken keeps its full time.',
+    ],
+  },
+  {
     id: '2026.12.29',
     date: 'December 26, 2026',
     bullets: [

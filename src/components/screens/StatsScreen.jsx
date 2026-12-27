@@ -340,8 +340,10 @@ export default function StatsScreen() {
   // currentTime ticks every second and these do not need to.
   // Paid hours follow the one lunch rule (utils/dayMarks.js) at this
   // route's own lunch length, same as the History totals (Dec 25, 2026).
+  // The off-route map rides into all three cards so the lunch floor
+  // test sees the whole worked day, helping included (Dec 26, 2026).
   const statsLunchMinutes = Number(getCurrentRouteConfig()?.lunchDuration ?? 30) || 0;
-  const overEight = useMemo(() => overEightByWeekday(history || [], new Date(), undefined, statsLunchMinutes), [history, statsLunchMinutes]);
+  const overEight = useMemo(() => overEightByWeekday(history || [], new Date(), undefined, statsLunchMinutes, offRouteMap), [history, statsLunchMinutes, offRouteMap]);
   const weekHours = useMemo(() => workweekHours(hoursHistory || history || [], new Date(), offRouteMap, statsLunchMinutes), [hoursHistory, history, offRouteMap, statsLunchMinutes]);
   const hoursByWeek = useMemo(() => recentWorkweeks(hoursHistory || history || [], new Date(), 10, offRouteMap, statsLunchMinutes), [hoursHistory, history, offRouteMap, statsLunchMinutes]);
 

@@ -33,6 +33,7 @@ import { withSplitDay, buildTimeline, totalOfficeMinutes, isSplitDay } from '../
 import { deriveOfficeTimeMinutes } from '../../utils/deriveOfficeTime';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate, helpingRoutesOf } from '../../utils/offRoute';
+import { grossDayMinutes } from '../../utils/dayMarks';
 import { DEFAULT_ROUTE_CONFIG } from '../../utils/constants';
 import { getLocalDateString, formatTimeAMPM, parseLocalDate } from '../../utils/time';
 import { supabase } from '../../lib/supabase';
@@ -1713,15 +1714,25 @@ export default function TodayScreen() {
         weekTotal: 0,
         timeline: dayTimeline,
         segmentReview,
-        // Day details card (Dana, Dec 25 2026): the gross is the day as
-        // saved (722 + 721 + 744, the History spine's own three), the
-        // lunch is this route's, and the log carries any marks already
-        // set today. The card does the lunch math and the saving.
+        // Day details card (Dana, Dec 25 2026): the gross is the
+        // whole worked day under the one shared definition
+        // (utils/dayMarks.js grossDayMinutes): the day as saved
+        // (722 + 721 + 744) plus today's recorded helping (732/736),
+        // the same gross History computes for this day, so the lunch
+        // call matches on every screen (Dana, Dec 26, 2026). The
+        // lunch is this route's, and the log carries any marks
+        // already set today. The card does the lunch math and the
+        // saving.
         dayDetails: {
           routeId: currentRouteId,
           routeLabel: currentRoute?.routeNumber || null,
           date: historyData.date,
-          grossMinutes: (historyData.officeTime || 0) + (historyData.streetTime || 0) + (historyData.pmOfficeTime || 0),
+          grossMinutes: grossDayMinutes({
+            '722': historyData.officeTime || 0,
+            '721': historyData.streetTime || 0,
+            '744': historyData.pmOfficeTime || 0,
+            '736': todayOffRoute.minutes || 0,
+          }),
           lunchMinutes: currentRoute?.lunchDuration ?? 30,
           dailyLog: historyData.dailyLog || null,
         },

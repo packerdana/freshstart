@@ -2,7 +2,7 @@ import { supabase } from '../lib/supabase';
 import { fetchRestJSON, getAccessTokenFromStorage, withTimeout } from './supabaseRestFallback';
 import { deriveOfficeTimeMinutes, findFirst721 } from '../utils/deriveOfficeTime';
 import { mergeHistoryDays } from '../utils/historySummary';
-import { lunchDeduction } from '../utils/dayMarks';
+import { lunchDeduction, grossDayMinutes } from '../utils/dayMarks';
 
 /**
  * Street Time History Service
@@ -107,11 +107,12 @@ export async function getStreetTimeSummaryByDate(currentRouteId) {
       if (derived > 0) {
         // The derived office minutes are part of the day's gross, so
         // the lunch rule runs again on the new gross (a day can cross
-        // the 6-hour floor on these minutes). Same single subtraction.
+        // the 6-hour floor on these minutes). Same single subtraction,
+        // and the gross comes from the one shared definition
+        // (utils/dayMarks.js grossDayMinutes), the same sum
+        // mergeHistoryDays ran before the derived minutes existed.
         const codes = { ...r.codes, '722': derived };
-        const gross = Object.entries(codes)
-          .filter(([code]) => !String(code).startsWith('BRK_'))
-          .reduce((s, [, m]) => s + (Number(m) || 0), 0);
+        const gross = grossDayMinutes(codes);
         const lunch = lunchDeduction({ grossMinutes: gross, lunchMinutes: routeLunchDuration, noLunch: r.no_lunch });
         return { ...r, codes, gross_minutes: gross, lunch_minutes: lunch,
                  total_minutes: gross - lunch };

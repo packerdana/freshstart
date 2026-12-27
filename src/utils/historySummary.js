@@ -1,4 +1,4 @@
-import { isNoLunch, shortDayReasonOf, lunchDeduction } from './dayMarks.js';
+import { isNoLunch, shortDayReasonOf, lunchDeduction, grossDayMinutes } from './dayMarks.js';
 
 // Merge Daily Timeline days from BOTH tables.
 //
@@ -142,10 +142,9 @@ export function mergeHistoryDays({ operationCodes = [], routeHistory = [], route
       if ((d.codes[code] || 0) <= 0 && mins > 0) d.codes[code] = mins;
     }
     delete d._stored;
-    // Break rows (BRK_*) are timeline detail, not tour time.
-    d.gross_minutes = Object.entries(d.codes)
-      .filter(([code]) => !String(code).startsWith('BRK_'))
-      .reduce((s, [, m]) => s + num(m), 0);
+    // Gross is the one shared definition (utils/dayMarks.js
+    // grossDayMinutes): all worked codes, breaks out, helping in.
+    d.gross_minutes = grossDayMinutes(d.codes);
     // Lunch comes out of the displayed total, once, here and nowhere
     // else (utils/dayMarks.js has the rule: over 6 hours gross, the
     // day's own route's lunch, never on a No lunch taken day). The

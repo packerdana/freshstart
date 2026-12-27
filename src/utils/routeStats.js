@@ -11,7 +11,14 @@
  *    no lunch comes out of a day at or under six hours, the route's
  *    own lunch comes out of a longer day, and a day marked No lunch
  *    taken keeps its full time. That makes "over 8" mean over 8
- *    paid hours, which is what a 3996 is about.
+ *    paid hours, which is what a 3996 is about. The six-hour floor
+ *    test reads the day's gross from the one shared definition
+ *    (grossDayMinutes, unified Dec 26, 2026): the whole worked day,
+ *    recorded helping (732/736) included, so a day that crosses six
+ *    hours only with helping counted has lunch out here exactly as
+ *    it does in History. The deduction itself still lands on the
+ *    own-route minutes; helping shows as its own line, recorded
+ *    as-is, in the workweek split below.
  *  - Usable days only: not excluded, office and street actually
  *    logged and plausible, no future rows, and today only once it
  *    is a plausible completed day (a day in progress is not a short day).
@@ -42,7 +49,7 @@
  * It is one route's own days, counted plainly.
  */
 
-import { lunchDeduction, isNoLunch } from './dayMarks.js';
+import { lunchDeduction, isNoLunch, grossDayMinutes } from './dayMarks.js';
 
 // Default lunch length when a caller does not pass the route's own
 // (routes.lunch_duration). Kept exported: paidCrossings still reads
@@ -79,13 +86,21 @@ function num(v) {
 /**
  * Paid minutes for one logged day, or null when the day is unusable.
  * Lunch comes out through the one rule (utils/dayMarks.js): the
- * floor test uses the day's gross (722 + raw 721 + 744), at or under
- * six hours nothing comes out, over six hours the route's lunch
- * comes out once, and the day's No lunch taken mark cancels it. The
+ * floor test uses the day's gross (the shared grossDayMinutes: the
+ * whole worked day, this day's recorded helping minutes included),
+ * at or under six hours nothing comes out, over six hours the
+ * route's lunch comes out once, and the day's No lunch taken mark
+ * cancels it. Helping minutes reach this function as a number
+ * because route_history rows do not carry them; callers who hold
+ * the off-route map pass the day's recorded 732/736 minutes in.
+ * They count toward the floor because lunch came out of the whole
+ * day (Dana, Dec 26, 2026), but the deduction itself comes out of
+ * the own-route minutes: the workweek split shows helping as its
+ * own line at its recorded length and adds it back on top. The
  * day's operation codes are never read here, so a BRK_LUNCH timer
  * row cannot take lunch out a second time.
  */
-export function paidMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES) {
+export function paidMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES, helpingMinutes = 0) {
   if (!day || day.excludeFromAverages || day.exclude_from_averages) return null;
   const am722 = num(day.officeTime ?? day.office_time);
   // Raw street on purpose: streetTimeNormalized adjusts for
@@ -96,8 +111,10 @@ export function paidMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES) {
   if (am722 <= 0 || am722 > 240) return null;
   if (street721 < 120 || street721 > 840) return null;
   if (pm744 < 0 || pm744 > 180) return null;
-  const gross = am722 + street721 + pm744;
-  const paid = gross - lunchDeduction({ grossMinutes: gross, lunchMinutes, noLunch: isNoLunch(day) });
+  const own = am722 + street721 + pm744;
+  const help = Math.max(0, num(helpingMinutes));
+  const gross = grossDayMinutes({ '722': am722, '721': street721, '744': pm744, '736': help });
+  const paid = own - lunchDeduction({ grossMinutes: gross, lunchMinutes, noLunch: isNoLunch(day) });
   if (paid <= 0 || paid > 16 * 60) return null;
   return paid;
 }
@@ -125,19 +142,24 @@ export function bestPerformanceDay(days) {
   }, eligible[0]);
 }
 
-/** Usable completed days, newest first. */
-export function usableDays(history, today = new Date(), lunchMinutes = LUNCH_MINUTES) {
+/** Usable completed days, newest first. The off-route map, when a
+ *  caller holds it, feeds each day's recorded helping minutes into
+ *  paidMinutesOfDay so the lunch floor test sees the whole worked
+ *  day (Dana, Dec 26, 2026). */
+export function usableDays(history, today = new Date(), lunchMinutes = LUNCH_MINUTES, offRouteMap = {}) {
   const todayKey = dateKeyOf(today);
   return (history || [])
     .map((day) => {
       const date = parseDateKey(day?.date);
-      const paid = paidMinutesOfDay(day, lunchMinutes);
-      if (!date || paid == null) return null;
+      if (!date) return null;
+      const key = dateKeyOf(date);
+      const paid = paidMinutesOfDay(day, lunchMinutes, offRouteMinutesFor(offRouteMap, key));
+      if (paid == null) return null;
       // Future rows are out. Today counts only if it is already a
       // plausible completed day (the filters above): a day in
       // progress has no finished street time logged.
-      if (dateKeyOf(date) > todayKey) return null;
-      return { day, date, key: dateKeyOf(date), paidMinutes: paid, assistance: hasAssistance(day) };
+      if (key > todayKey) return null;
+      return { day, date, key, paidMinutes: paid, assistance: hasAssistance(day) };
     })
     .filter(Boolean)
     .sort((a, b) => (a.key < b.key ? 1 : -1));
@@ -148,8 +170,8 @@ export function usableDays(history, today = new Date(), lunchMinutes = LUNCH_MIN
  * Returns rows for weekdays that have at least one usable day,
  * Monday-first (the carrier's week as lived, Sunday last if present).
  */
-export function overEightByWeekday(history, today = new Date(), sample = WEEKDAY_SAMPLE, lunchMinutes = LUNCH_MINUTES) {
-  const days = usableDays(history, today, lunchMinutes);
+export function overEightByWeekday(history, today = new Date(), sample = WEEKDAY_SAMPLE, lunchMinutes = LUNCH_MINUTES, offRouteMap = {}) {
+  const days = usableDays(history, today, lunchMinutes, offRouteMap);
   const assistanceLeftOut = days.filter((d) => d.assistance).length;
   const own = days.filter((d) => !d.assistance);
 
@@ -207,6 +229,10 @@ function summarizeWorkweek(usable, start, offRouteMap = {}) {
   // Recorded 732/736 is then ADDED here, for hours worked only: he
   // worked the helper/collections time, but it is never street time
   // and this function never feeds a prediction or street average.
+  // The lunch floor test inside paidMinutesOfDay already saw those
+  // minutes (usableDays passed this same map in), so a day that
+  // crosses six hours only with helping counted has lunch out of
+  // its own-route line, matching History (Dana, Dec 26, 2026).
   const days = usable.filter((d) => d.key >= startKey && d.key <= endKey)
     .sort((a, b) => (a.key < b.key ? -1 : 1))
     .map((d) => {
@@ -230,7 +256,9 @@ function summarizeWorkweek(usable, start, offRouteMap = {}) {
     // the total. routePaidMinutes + offRouteMinutes === totalMinutes
     // by construction: the lunch rule already ran inside each day's
     // own-route paid minutes, so the whole deduction sits on the
-    // own-route line and the helping line is the recorded time as-is.
+    // own-route line and the helping line is the recorded time
+    // as-is. The rule's floor test counts the whole worked day,
+    // helping included (unified Dec 26, 2026).
     routePaidMinutes: days.reduce((sum, d) => sum + d.routePaidMinutes, 0),
     offRouteMinutes: days.reduce((sum, d) => sum + d.offRouteMinutes, 0),
     totalMinutes: total,
@@ -243,12 +271,12 @@ function summarizeWorkweek(usable, start, offRouteMap = {}) {
 
 /** Sat-Fri service week containing `today`, logged days only. */
 export function workweekHours(history, today = new Date(), offRouteMap = {}, lunchMinutes = LUNCH_MINUTES) {
-  return summarizeWorkweek(usableDays(history, today, lunchMinutes), serviceWeekStart(today), offRouteMap);
+  return summarizeWorkweek(usableDays(history, today, lunchMinutes, offRouteMap), serviceWeekStart(today), offRouteMap);
 }
 
 /** Current Sat-Fri week first, then earlier service weeks. */
 export function recentWorkweeks(history, today = new Date(), count = 10, offRouteMap = {}, lunchMinutes = LUNCH_MINUTES) {
-  const usable = usableDays(history, today, lunchMinutes);
+  const usable = usableDays(history, today, lunchMinutes, offRouteMap);
   const current = serviceWeekStart(today);
   return Array.from({ length: Math.max(1, count) }, (_, i) => {
     const start = new Date(current); start.setDate(start.getDate() - i * 7);
