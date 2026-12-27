@@ -193,7 +193,9 @@ export async function predictWaypointTimesDetailed(waypoints, startTime, routeId
   // timestamps do the work through breakEvents above). Anchors are
   // positions only: nothing here touches waypointPauseMinutes, so an
   // anchor can never stack a second pause on top of the one already
-  // inside the learned segment times.
+  // inside the learned segment times. A mark before the first stop
+  // resolves to no segment end (that stretch is never pace evidence)
+  // and only shows up in the resolution's active/replaced slots.
   const anchors = activeAnchorSegments({
     anchors: options?.usualPauses ?? null,
     recordedSlots: recordedPauseSlots(options?.breakEvents || []),

@@ -10,15 +10,24 @@
  *   "I take my lunch after this stop"
  *   "I take my second break after this stop"
  *
- * The two end positions are stops too: after Leave Post Office
- * (sequence 0) is Dana's own first break, after Last Stop
- * (sequence 98) is his second. Nothing about his pattern is baked in;
- * the marks are each carrier's own, on their own stops.
+ * The end positions are covered too. After Last Stop (sequence 98)
+ * is a mark like any other. And a pause can sit BEFORE the first
+ * stop: Dana's own first break is after loading, before he taps
+ * Leave Post Office, which is before stop 0 exists. That position
+ * is stored as the sentinel BEFORE_FIRST_STOP (-1). It is a
+ * position, not a stop number: the stretch before the first stop
+ * is never a pace segment, so a mark there resolves to no segment
+ * (the same as a mark after the final stop) while still counting
+ * the slot as the day's usual pause for the replacement rule.
+ * A mark after Leave Post Office (sequence 0) stays what it always
+ * was: a pause inside the first driving segment. Nothing about
+ * Dana's pattern is baked in; the marks are each carrier's own.
  *
  * Storage: routes.usual_pauses (jsonb, migration
  * 20261227020000), shaped { break1: seq|null, lunch: seq|null,
  * break2: seq|null }, where seq is the sequence_number of the stop
- * the pause comes AFTER. Absent or null means unset.
+ * the pause comes AFTER, or BEFORE_FIRST_STOP for the position
+ * before the first stop. Absent or null means unset.
  *
  * What an anchor does, and only this: the segment the pause sits in
  * (the segment ENDING at the stop after the marked one) is left out
@@ -45,16 +54,30 @@ export const USUAL_PAUSE_LABELS = {
   break2: 'Second break',
 };
 
+/**
+ * The position before the first stop, stored in place of a sequence
+ * number. Not a stop: no stop carries it, reorder swaps never move
+ * it, and it resolves to no pace segment. -1 is the only negative
+ * value that is a mark; any other negative is not.
+ */
+export const BEFORE_FIRST_STOP = -1;
+
 /** The carrier-words line for a marked stop, e.g. "Usual lunch after this stop". */
 export const usualPauseLine = (slot) =>
   `Usual ${USUAL_PAUSE_LABELS[slot].toLowerCase()} after this stop`;
+
+/** The carrier-words line for the before-first-stop row, e.g. "Usual first break before your first stop". */
+export const usualPauseBeforeFirstLine = (slot) =>
+  `Usual ${USUAL_PAUSE_LABELS[slot].toLowerCase()} before your first stop`;
 
 const seqOrNull = (v) => {
   // Number(null) is 0, and 0 is a real stop (Leave Post Office):
   // an unset value must never become a mark on it.
   if (v == null || v === '') return null;
   const n = Number(v);
-  return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : null;
+  if (!Number.isFinite(n)) return null;
+  const t = Math.trunc(n);
+  return t === BEFORE_FIRST_STOP || t >= 0 ? t : null;
 };
 
 export const emptyUsualPauses = () => ({ break1: null, lunch: null, break2: null });
@@ -63,8 +86,9 @@ export const emptyUsualPauses = () => ({ break1: null, lunch: null, break2: null
  * Normalize whatever came back from the routes row (object, JSON
  * string, or nothing, including a row from before the migration)
  * into { break1, lunch, break2 } of sequence numbers or null.
- * One stop can hold only one pause: if two slots claim the same
- * sequence, the earlier slot in USUAL_PAUSE_SLOTS order keeps it.
+ * One position can hold only one pause: if two slots claim the same
+ * sequence (the before-first-stop position included), the earlier
+ * slot in USUAL_PAUSE_SLOTS order keeps it.
  */
 export function normalizeUsualPauses(raw) {
   let obj = raw;
@@ -87,9 +111,20 @@ export function normalizeUsualPauses(raw) {
 export function slotAfterSequence(anchors, sequenceNumber) {
   const a = normalizeUsualPauses(anchors);
   const seq = seqOrNull(sequenceNumber);
-  if (seq == null) return null;
+  // The before-first-stop position is not a stop and never answers
+  // for one; slotBeforeFirstStop is the way to ask about it.
+  if (seq == null || seq === BEFORE_FIRST_STOP) return null;
   for (const slot of USUAL_PAUSE_SLOTS) {
     if (a[slot] === seq) return slot;
+  }
+  return null;
+}
+
+/** The slot marked before the first stop, or null. */
+export function slotBeforeFirstStop(anchors) {
+  const a = normalizeUsualPauses(anchors);
+  for (const slot of USUAL_PAUSE_SLOTS) {
+    if (a[slot] === BEFORE_FIRST_STOP) return slot;
   }
   return null;
 }
@@ -97,8 +132,10 @@ export function slotAfterSequence(anchors, sequenceNumber) {
 /**
  * Anchors with `slot` moved to after `sequenceNumber` (or cleared
  * when sequenceNumber is null). Setting a slot on a sequence another
- * slot already holds takes the spot over (one pause per stop), and
- * the moved slot leaves its old stop.
+ * slot already holds takes the spot over (one pause per position),
+ * and the moved slot leaves its old position. BEFORE_FIRST_STOP is
+ * a position like any other here: a slot can be moved onto it and
+ * off it, and setting one slot there takes it from another.
  */
 export function withUsualPause(anchors, slot, sequenceNumber) {
   const out = normalizeUsualPauses(anchors);
@@ -115,13 +152,16 @@ export function withUsualPause(anchors, slot, sequenceNumber) {
  * Anchors after two stops swap sequence numbers (the waypoint setup
  * reorder): the marks follow the STOPS, not the numbers, because the
  * carrier marked a place. A mark after sequence `a` moves to `b` and
- * the other way around.
+ * the other way around. The before-first-stop mark is a position,
+ * not a stop number, so a swap never moves it (and a swap asked
+ * about it is a no-op).
  */
 export function swapUsualPauseSequences(anchors, a, b) {
   const out = normalizeUsualPauses(anchors);
   const sa = seqOrNull(a);
   const sb = seqOrNull(b);
   if (sa == null || sb == null || sa === sb) return out;
+  if (sa === BEFORE_FIRST_STOP || sb === BEFORE_FIRST_STOP) return out;
   for (const slot of USUAL_PAUSE_SLOTS) {
     if (out[slot] === sa) out[slot] = sb;
     else if (out[slot] === sb) out[slot] = sa;
@@ -161,8 +201,12 @@ export function recordedPauseSlots(breakEvents) {
  *   segmentEnds: indexes into `waypoints` whose INCOMING segment
  *   holds an active usual pause (the pause after stop j sits in the
  *   segment ending at j+1). These are positions only, never minutes.
- *   A mark on the final stop resolves to nothing: the pause after it
- *   sits in no segment the pace math uses.
+ *   A mark on the final stop resolves to no segment: the pause after
+ *   it sits in no segment the pace math uses. A mark before the
+ *   first stop resolves to no segment either (pace evidence starts
+ *   with the segment ending at the second stop), but the slot still
+ *   counts as active: the day's usual pause is in place, it just
+ *   lives in a stretch the pace math never reads.
  */
 export function activeAnchorSegments({ anchors, recordedSlots, waypoints } = {}) {
   const a = normalizeUsualPauses(anchors);
@@ -178,6 +222,10 @@ export function activeAnchorSegments({ anchors, recordedSlots, waypoints } = {})
     if (seq == null) continue;
     if (recorded.has(slot)) {
       replacedSlots.push(slot);
+      continue;
+    }
+    if (seq === BEFORE_FIRST_STOP) {
+      activeSlots.push(slot);
       continue;
     }
     const j = rows.findIndex((w) => seqOrNull(w?.sequence_number) === seq);

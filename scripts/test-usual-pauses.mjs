@@ -4,11 +4,14 @@ import { readFileSync } from 'node:fs';
 import {
   normalizeUsualPauses,
   slotAfterSequence,
+  slotBeforeFirstStop,
   withUsualPause,
   swapUsualPauseSequences,
   recordedPauseSlots,
   activeAnchorSegments,
   usualPauseLine,
+  usualPauseBeforeFirstLine,
+  BEFORE_FIRST_STOP,
   USUAL_PAUSE_SLOTS,
 } from '../src/utils/usualPauses.js';
 import {
@@ -44,6 +47,10 @@ import { RELEASES } from '../src/whatsNew.js';
  *     first recorded pause on a route with an established history,
  *     and only once per route on a device.
  *  6. The End of Day lunch wording states the normal case.
+ *  7. The before-first-stop position (.54): stored as -1, one pause
+ *     per position, swaps never move it, it resolves to no pace
+ *     segment while still counting its slot active, and a recorded
+ *     pause replaces it for the day like any other anchor.
  */
 
 // ---------- 4 (marks) first, the rest build on them ----------
@@ -109,6 +116,67 @@ for (const slot of USUAL_PAUSE_SLOTS) {
   assert.ok(!usualPauseLine(slot).includes('—'), 'no em dashes in carrier copy');
 }
 
+// ---------- 4b. The before-first-stop position (Dec 27, 2026, .54) ----------
+// Dana's own first break is after loading, before he taps Leave
+// Post Office: before stop 0 exists. The spec promised that
+// position; .53 quietly mapped it to "after Leave Post Office".
+// It is stored as BEFORE_FIRST_STOP (-1), a position, not a stop.
+
+assert.equal(BEFORE_FIRST_STOP, -1);
+assert.deepEqual(
+  normalizeUsualPauses({ break1: -1, lunch: 12, break2: 98 }),
+  { break1: -1, lunch: 12, break2: 98 },
+  'the before-first-stop position is a mark'
+);
+assert.deepEqual(
+  normalizeUsualPauses('{"break1":-1}'),
+  { break1: -1, lunch: null, break2: null },
+  'a stored JSON string with the position parses'
+);
+assert.deepEqual(
+  normalizeUsualPauses({ break1: -1, lunch: -1, break2: -2 }),
+  { break1: -1, lunch: null, break2: null },
+  'one pause per position: the earlier slot keeps the shared before-first position, and -2 is not a mark'
+);
+
+{
+  let a = withUsualPause(null, 'break1', BEFORE_FIRST_STOP);
+  assert.deepEqual(a, { break1: -1, lunch: null, break2: null }, 'a slot can be set before the first stop');
+  a = withUsualPause(a, 'lunch', BEFORE_FIRST_STOP);
+  assert.deepEqual(a, { break1: null, lunch: -1, break2: null },
+    'setting another slot there takes the position over');
+  a = withUsualPause(a, 'lunch', 12);
+  assert.deepEqual(a, { break1: null, lunch: 12, break2: null },
+    'a slot moves off the position onto a stop');
+  a = withUsualPause({ break1: -1, lunch: null, break2: null }, 'break1', null);
+  assert.deepEqual(a, { break1: null, lunch: null, break2: null }, 'null clears a mark on the position');
+}
+
+assert.equal(slotBeforeFirstStop({ break1: -1, lunch: 12 }), 'break1');
+assert.equal(slotBeforeFirstStop({ break1: 0, lunch: 12 }), null);
+assert.equal(slotAfterSequence({ break1: -1, lunch: 12 }, 0), null,
+  'the before-first mark never answers for a real stop, not even Leave Post Office');
+assert.equal(slotAfterSequence({ break1: -1, lunch: 12 }, -1), null,
+  'and it is not read back as "after" the position either');
+
+{
+  const a = { break1: -1, lunch: 12, break2: 98 };
+  assert.deepEqual(
+    swapUsualPauseSequences(a, 12, 98),
+    { break1: -1, lunch: 98, break2: 12 },
+    'a reorder swap moves the stop marks and leaves the before-first mark where it is'
+  );
+  assert.deepEqual(swapUsualPauseSequences(a, -1, 12), a,
+    'a swap asked about the position is a no-op: it is not a stop number');
+  assert.deepEqual(swapUsualPauseSequences(a, 12, -1), a);
+}
+
+assert.equal(usualPauseBeforeFirstLine('break1'), 'Usual first break before your first stop');
+assert.equal(usualPauseBeforeFirstLine('lunch'), 'Usual lunch before your first stop');
+for (const slot of USUAL_PAUSE_SLOTS) {
+  assert.ok(!usualPauseBeforeFirstLine(slot).includes('—'), 'no em dashes in carrier copy');
+}
+
 // ---------- 3. Replacement rule ----------
 
 const stops = [
@@ -172,6 +240,39 @@ const danaAnchors = { break1: 0, lunch: 2, break2: 98 };
   });
   assert.deepEqual(r.segmentEnds, []);
   assert.deepEqual(r.activeSlots, []);
+}
+
+{
+  // Dana's own setup with the .54 position: first break before the
+  // first stop, lunch after Maple, second break after Last Stop.
+  // The before-first mark holds NO segment (pace evidence starts at
+  // the segment ending at the second stop), but the slot is active:
+  // the day's usual first break is in place.
+  const r = activeAnchorSegments({
+    anchors: { break1: -1, lunch: 2, break2: 98 },
+    recordedSlots: new Set(),
+    waypoints: stops,
+  });
+  assert.deepEqual(r.segmentEnds, [3, 5],
+    'no segment end for the before-first mark; the other marks resolve as before');
+  assert.deepEqual(r.activeSlots, ['break1', 'lunch', 'break2']);
+  assert.deepEqual(r.replacedSlots, []);
+}
+
+{
+  // A recorded first break elsewhere replaces the before-first
+  // anchor for the day, exactly like a mark after a stop.
+  const recorded = recordedPauseSlots([
+    { kind: 'break', allocation: 'break1', startTime: 1, endTime: 2, seconds: 600 },
+  ]);
+  const r = activeAnchorSegments({
+    anchors: { break1: -1, lunch: 2, break2: 98 },
+    recordedSlots: recorded,
+    waypoints: stops,
+  });
+  assert.deepEqual(r.segmentEnds, [3, 5]);
+  assert.deepEqual(r.replacedSlots, ['break1']);
+  assert.deepEqual(r.activeSlots, ['lunch', 'break2']);
 }
 
 // ---------- 1. Anchor pace treatment ----------
@@ -299,6 +400,17 @@ const daySegments = [seg(1, 20, 20), seg(2, 20, 50), seg(3, 20, 20), seg(4, 20, 
   const release = RELEASES.find((r) => r.id === '2026.12.53');
   assert.ok(release, 'What\'s New 2026.12.53 exists');
   assert.ok(release.bullets.length >= 3 && release.bullets.length <= 5);
+  for (const b of release.bullets) {
+    assert.ok(!b.includes('—'), 'no em dashes in What\'s New copy');
+  }
+}
+
+{
+  const release = RELEASES.find((r) => r.id === '2026.12.54');
+  assert.ok(release, 'What\'s New 2026.12.54 exists');
+  assert.ok(release.bullets.length >= 3 && release.bullets.length <= 5);
+  assert.ok(release.bullets.join(' ').includes('before your first stop'),
+    'the .54 entry names the new position in carrier words');
   for (const b of release.bullets) {
     assert.ok(!b.includes('—'), 'no em dashes in What\'s New copy');
   }

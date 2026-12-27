@@ -115,8 +115,9 @@ export async function updateRoute(routeId, updates) {
  * Save the route's usual breaks and lunch anchors (Dec 27, 2026,
  * utils/usualPauses.js): { break1, lunch, break2 } of sequence
  * numbers or null, stored on routes.usual_pauses (jsonb, migration
- * 20261227020000). A focused write, so marking a pause never has to
- * round-trip the whole route form. Until the migration is applied
+ * 20261227020000). A value can also be BEFORE_FIRST_STOP (-1), the
+ * position before the first stop. A focused write, so marking a
+ * pause never has to round-trip the whole route form. Until the migration is applied
  * this write errors and the caller says so plainly; reads of a row
  * without the column simply come back with no anchors.
  */

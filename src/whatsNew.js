@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.54',
+    date: 'December 27, 2026',
+    bullets: [
+      'A usual pause can now sit before your first stop. If your first break is right after loading, before you head out, there was no way to mark it: the marks only went after a stop. The waypoint list for your route now starts with a "Before your first stop" row. Set it to first break, lunch, or second break, the same as any stop.',
+      'Nothing about your times changes. That stretch is before your first stop, so it never counted in your pace between stops. RouteWise just knows that slot is your usual one, so the day reads right.',
+      'A day you record that pause somewhere else, the recorded one counts for that slot that day and the before-your-first-stop mark sits out, the same replacement rule as your other marks. Nothing doubles up.',
+    ],
+  },
+  {
     id: '2026.12.53',
     date: 'December 27, 2026',
     bullets: [

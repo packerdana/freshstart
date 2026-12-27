@@ -23,9 +23,12 @@ import {
 import {
   USUAL_PAUSE_SLOTS,
   USUAL_PAUSE_LABELS,
+  BEFORE_FIRST_STOP,
   normalizeUsualPauses,
   slotAfterSequence,
+  slotBeforeFirstStop,
   usualPauseLine,
+  usualPauseBeforeFirstLine,
   withUsualPause,
   swapUsualPauseSequences,
 } from '../../utils/usualPauses';
@@ -72,6 +75,25 @@ export default function RouteWaypointSetupModal({ route, onClose }) {
       setMsg('Your stop saved, but the usual break and lunch marks did not. They need a small app update on our side first; your stops are fine.');
       return false;
     }
+  };
+
+  // The before-first-stop position (Dec 27, 2026): a pause that sits
+  // before the first stop on the list, like a break taken after
+  // loading and before leaving the office. It belongs to no stop, so
+  // it is set on its own row above the list. Picking a slot that is
+  // marked after a stop moves it here, the same takeover rule as
+  // everywhere else; picking "No usual pause" clears it.
+  const saveBeforeFirst = async (slot) => {
+    let next = anchors;
+    if (slot) {
+      next = withUsualPause(next, slot, BEFORE_FIRST_STOP);
+    } else {
+      const held = slotBeforeFirstStop(anchors);
+      if (held) next = withUsualPause(next, held, null);
+    }
+    if (JSON.stringify(next) === JSON.stringify(anchors)) return;
+    setBusy(true);
+    try { await saveAnchors(next); } finally { setBusy(false); }
   };
 
   const reload = useCallback(async () => {
@@ -302,6 +324,36 @@ export default function RouteWaypointSetupModal({ route, onClose }) {
               </Button>
             </div>
           ) : (
+            <>
+            <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg mb-2">
+              <p className="text-sm font-semibold text-gray-900">Before your first stop</p>
+              {slotBeforeFirstStop(anchors) && (
+                <p className="text-xs font-semibold text-blue-700">
+                  {usualPauseBeforeFirstLine(slotBeforeFirstStop(anchors))}
+                </p>
+              )}
+              <label className="block text-xs font-medium text-gray-600 mt-2">
+                Usual pause before your first stop
+                <select
+                  value={slotBeforeFirstStop(anchors) || ''}
+                  onChange={(e) => saveBeforeFirst(e.target.value)}
+                  disabled={busy}
+                  className="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg bg-white"
+                >
+                  <option value="">No usual pause</option>
+                  {USUAL_PAUSE_SLOTS.map((slot) => (
+                    <option key={slot} value={slot}>{USUAL_PAUSE_LABELS[slot]}</option>
+                  ))}
+                </select>
+                <span className="block mt-1 font-normal text-gray-500">
+                  Take the same break after loading, before you head out? Mark it
+                  once here. That stretch is before your first stop, so it never
+                  counted in your pace between stops. RouteWise just knows that
+                  slot is your usual one. A day you record it somewhere else, the
+                  recorded one counts instead.
+                </span>
+              </label>
+            </div>
             <div className="space-y-2 mb-4">
               {templates.map((t, i) => (
                 <div key={t.id} className="flex items-center gap-2 p-3 bg-gray-50 border border-gray-200 rounded-lg">
@@ -330,6 +382,7 @@ export default function RouteWaypointSetupModal({ route, onClose }) {
                 </div>
               ))}
             </div>
+            </>
           )}
 
           {editing ? (
