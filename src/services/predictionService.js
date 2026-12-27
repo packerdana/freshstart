@@ -520,6 +520,9 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
         breakEvents: breakStatus?.breakEvents || [],
         weights: streetPrediction?.modelWeights || null,
         streetResetDate: routeConfig?.streetResetDate ?? null,
+        // The route's usual breaks and lunch anchors (Dec 27, 2026):
+        // pace-evidence positions only, never added time.
+        usualPauses: routeConfig?.usualPauses ?? null,
       }
     );
     waypointInfo = info;

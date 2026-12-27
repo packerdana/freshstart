@@ -10,6 +10,17 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.53',
+    date: 'December 27, 2026',
+    bullets: [
+      'Take your breaks and lunch at the same stops most days? Mark them once and skip the timer. In Settings, open your route\'s waypoints, edit a stop, and set its usual pause: first break, lunch, or second break. Leave Post Office and Last Stop are stops on that list too, so a break right after loading, or after your last delivery, marks the same way.',
+      'RouteWise then knows that stretch holds your pause, so it does not read that stretch as slow going when it figures your pace for the rest of the route. Nothing is added to your times: your pause is already inside your times between stops, so the app adds nothing on top of it.',
+      'A day you take a break or lunch somewhere else, just record it the way you always could. The recorded one counts for that slot that day, and your usual mark sits that day out. Nothing doubles up.',
+      'The Day details card on your End of Day report now states your lunch as a fact, "Lunch: taken", instead of leading with the no-lunch question. The mark for a day you really did not take one is still there, one tap, same as before.',
+      'Saving a usual pause mark needs a one-time update on our side that goes with this release. If a mark will not save yet, that is why, and your stops themselves always save fine.',
+    ],
+  },
+  {
     id: '2026.12.52',
     date: 'December 27, 2026',
     bullets: [

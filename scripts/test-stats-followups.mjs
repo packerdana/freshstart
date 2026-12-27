@@ -43,7 +43,7 @@ import { RELEASES } from '../src/whatsNew.js';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(root, p), 'utf8');
 
-assert.equal(RELEASES[0].id, '2026.12.52', 'What\'s New top release is 2026.12.52');
+assert.ok(RELEASES.some((r) => r.id === '2026.12.52'), 'What\'s New carries the 2026.12.52 release');
 
 // --- 1. StatsScreen lunch sites run on the unified gross ---------
 const statsScreen = read('src/components/screens/StatsScreen.jsx');

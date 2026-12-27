@@ -4,7 +4,8 @@ import { getUserRoutes, getRouteHistory } from '../services/routeHistoryService'
 import { backfillDayTypesForRoute } from '../services/dayTypeBackfillService';
 import { calculateRouteAverages } from '../services/routeAveragesService';
 import { getWaypointsForRoute, createWaypoint, updateWaypoint, deleteWaypoint, deleteAllWaypoints } from '../services/waypointsService';
-import { createRoute as createRouteService, updateRoute as updateRouteService, setActiveRoute as setActiveRouteService } from '../services/routeManagementService';
+import { createRoute as createRouteService, updateRoute as updateRouteService, setActiveRoute as setActiveRouteService, updateRouteUsualPauses as updateRouteUsualPausesService } from '../services/routeManagementService';
+import { normalizeUsualPauses } from '../utils/usualPauses';
 import { deleteRouteEverywhere } from '../services/routeDeleteService';
 import { clearRouteLocalKeys } from '../utils/routeDelete';
 import { applyRouteChange as applyRouteChangeService } from '../services/routeChangeService';
@@ -172,6 +173,7 @@ const useRouteStore = create(
                 comfortStopDuration: route.comfort_stop_duration,
                 stops: route.stops ?? null,
                 streetResetDate: route.street_reset_date ?? null,
+                usualPauses: normalizeUsualPauses(route.usual_pauses),
                 baseParcels: route.base_parcels ?? null,
                 manualStreetTime: route.manual_street_time,
                 evaluatedStreetTime: route.evaluated_street_time,
@@ -546,6 +548,7 @@ const useRouteStore = create(
           comfortStopDuration: 10,
           stops: null,
           streetResetDate: null,
+          usualPauses: null,
           baseParcels: null,
           manualStreetTime: null,
           evaluatedStreetTime: null,
@@ -573,6 +576,7 @@ const useRouteStore = create(
             comfortStopDuration: newRoute.comfort_stop_duration,
             stops: newRoute.stops ?? null,
             streetResetDate: newRoute.street_reset_date ?? null,
+            usualPauses: normalizeUsualPauses(newRoute.usual_pauses),
             baseParcels: newRoute.base_parcels ?? null,
             manualStreetTime: newRoute.manual_street_time,
             evaluatedStreetTime: newRoute.evaluated_street_time,
@@ -619,6 +623,9 @@ const useRouteStore = create(
                 comfortStopDuration: updatedRoute.comfort_stop_duration,
                 stops: updatedRoute.stops ?? null,
                 streetResetDate: updatedRoute.street_reset_date ?? state.routes[routeId]?.streetResetDate ?? null,
+                usualPauses: updatedRoute.usual_pauses != null
+                  ? normalizeUsualPauses(updatedRoute.usual_pauses)
+                  : (state.routes[routeId]?.usualPauses ?? null),
                 baseParcels: updatedRoute.base_parcels ?? state.routes[routeId]?.baseParcels ?? null,
               },
             },
@@ -633,6 +640,24 @@ const useRouteStore = create(
           console.error('Error updating route:', error);
           throw error;
         }
+      },
+
+      // Usual breaks and lunch anchors (Dec 27, 2026): the waypoint
+      // setup modal saves the route's marks through here, so every
+      // screen reading the route config sees them without a reload.
+      setRouteUsualPauses: async (routeId, anchors) => {
+        const saved = await updateRouteUsualPausesService(routeId, anchors);
+        const normalized = normalizeUsualPauses(saved?.usual_pauses ?? anchors);
+        set((state) => ({
+          routes: {
+            ...state.routes,
+            [routeId]: {
+              ...state.routes[routeId],
+              usualPauses: normalized,
+            },
+          },
+        }));
+        return normalized;
       },
 
       applyRouteChange: async (routeId, change) => {

@@ -30,6 +30,7 @@ import { paidHourCrossings, describePaidCrossings, typicalPmOfficeMinutes } from
 import { forgotTag, segmentHasPlannedEstimate } from '../../utils/forgotLearning';
 import { isSidewaysDay, isSidewaysActive, withSideways, isSidewaysAnchor, isOutOfOrderMark } from '../../utils/sideways';
 import { hasSidewaysExplainerGotIt, markSidewaysExplainerGotIt, hasCompletedSidewaysDay, sidewaysExplainerStartsCollapsed } from '../../utils/sidewaysExplainer';
+import { hasShownPauseRelearnNotice, markPauseRelearnNoticeShown, isCompletedHistoryDay, hasRecordedPauseEvent, shouldShowPauseRelearnNotice, PAUSE_RELEARN_NOTICE_TEXT } from '../../utils/pauseRelearnNotice';
 import { upsertTodayVolumes } from '../../services/todayVolumesService';
 import { getTodayRouteHistory } from '../../services/routeHistoryService';
 import { fetchPaceBaselineForDate } from '../../services/waypointHistoryService';
@@ -221,6 +222,29 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
     setExplainerGotIt(true);
     setExplainerOpenOverride(false);
   };
+
+  // First recorded pause on an established route (Dec 27, 2026,
+  // utils/pauseRelearnNotice.js): a carrier who ran for months
+  // without the timer and starts recording gets one heads-up that
+  // stop times may run late while the app relearns, because the
+  // recorded pause can stack on segments that already contain it.
+  // Warn once per route on this device, never block. Marked shown
+  // when displayed; the Got it tap only closes it.
+  const [showRelearnNotice, setShowRelearnNotice] = useState(false);
+  useEffect(() => {
+    if (viewMode !== 'today' || !currentRouteId) return;
+    const storage = typeof window !== 'undefined' ? window.localStorage : null;
+    const completedDays = (history || []).filter(isCompletedHistoryDay).length;
+    const show = shouldShowPauseRelearnNotice({
+      completedDays,
+      recordedToday: hasRecordedPauseEvent(breakEvents),
+      alreadyShown: hasShownPauseRelearnNotice(storage, currentRouteId),
+    });
+    if (show) {
+      markPauseRelearnNoticeShown(storage, currentRouteId);
+      setShowRelearnNotice(true);
+    }
+  }, [viewMode, currentRouteId, history, breakEvents]);
 
   // One tap on, one tap off. Turning it on mid-day works the same as
   // in the morning. The store update is instant; the write-through
@@ -597,6 +621,9 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
             history: history || [],
             breakEvents,
             streetResetDate: routeConfig?.streetResetDate ?? null,
+            // Usual breaks and lunch anchors (Dec 27, 2026): the
+            // anchored segments sit out the live pace evidence.
+            usualPauses: routeConfig?.usualPauses ?? null,
           }
         );
         if (!scheduleRunGuardRef.current.isNewest(runId)) return;
@@ -1503,6 +1530,15 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
               {paceComparison.delta < 0 ? '⬇️' : '⬆️'}
             </div>
           </div>
+        </Card>
+      )}
+
+      {viewMode === 'today' && showRelearnNotice && (
+        <Card className="mb-4">
+          <p className="text-sm text-gray-700">{PAUSE_RELEARN_NOTICE_TEXT}</p>
+          <Button variant="secondary" onClick={() => setShowRelearnNotice(false)} className="w-full mt-3">
+            Got it
+          </Button>
         </Card>
       )}
 

@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { normalizeUsualPauses } from '../utils/usualPauses';
 
 // Helper to get authenticated session with retry logic
 async function getAuthenticatedSession(retries = 3, delay = 500) {
@@ -106,6 +107,43 @@ export async function updateRoute(routeId, updates) {
     return data;
   } catch (error) {
     console.error('updateRoute error:', error);
+    throw error;
+  }
+}
+
+/**
+ * Save the route's usual breaks and lunch anchors (Dec 27, 2026,
+ * utils/usualPauses.js): { break1, lunch, break2 } of sequence
+ * numbers or null, stored on routes.usual_pauses (jsonb, migration
+ * 20261227020000). A focused write, so marking a pause never has to
+ * round-trip the whole route form. Until the migration is applied
+ * this write errors and the caller says so plainly; reads of a row
+ * without the column simply come back with no anchors.
+ */
+export async function updateRouteUsualPauses(routeId, anchors) {
+  try {
+    const session = await getAuthenticatedSession();
+    const user = session.user;
+
+    const { data, error } = await supabase
+      .from('routes')
+      .update({
+        usual_pauses: normalizeUsualPauses(anchors),
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', routeId)
+      .eq('user_id', user.id)
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      console.error('Error updating usual pauses:', error);
+      throw new Error(`Failed to update usual pauses: ${error.message}`);
+    }
+
+    return data;
+  } catch (error) {
+    console.error('updateRouteUsualPauses error:', error);
     throw error;
   }
 }

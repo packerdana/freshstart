@@ -53,7 +53,12 @@ import {
  * still to come. A segment a break or lunch fell inside is dropped
  * from the pace evidence entirely, both sides: breaks are not slow
  * pace, and the historical segment may itself contain that day's
- * lunch, so neither side of it is clean evidence.
+ * lunch, so neither side of it is clean evidence. A segment holding
+ * one of the carrier's USUAL pauses (the anchored marks in
+ * utils/usualPauses, Dec 27, 2026) is dropped the same way: the
+ * anchor supplies the overlap knowledge without a timer tap, and it
+ * never adds a minute anywhere, because the pause is already inside
+ * the learned segment times.
  */
 
 export const MAX_SIMILAR_DAYS = 8; // closest days segments are built from
@@ -434,14 +439,22 @@ function breakOverlapMinutes(startMs, endMs, breakEvents) {
  *        only when there are no timestamped break events (older data):
  *        subtracted from actual time so breaks still never read as
  *        slow pace.
+ * @param {Array} anchorSegmentEnds  Optional: endIndex values of
+ *        completed segments that hold a USUAL break or lunch (the
+ *        carrier's anchored marks, utils/usualPauses). Those
+ *        segments are dropped from the evidence exactly like a
+ *        recorded pause, whether or not any pause was recorded
+ *        today. Positions only: an anchor never adds minutes and
+ *        never feeds the prediction chain's pause shift.
  * @returns { applied, factor, rawRatio, percent, segmentsUsed,
- *            segmentsDroppedForBreaks, predictedMinutes,
- *            actualMinutes } — factor is 1 when not applied.
+ *            segmentsDroppedForBreaks, segmentsDroppedForAnchors,
+ *            predictedMinutes, actualMinutes } — factor is 1 when
+ *            not applied.
  */
-export function computeLivePace(completedSegments, breakEvents = [], pauseMinutesFallback = 0) {
+export function computeLivePace(completedSegments, breakEvents = [], pauseMinutesFallback = 0, anchorSegmentEnds = []) {
   const none = {
     applied: false, factor: 1, rawRatio: null, percent: 0,
-    segmentsUsed: 0, segmentsDroppedForBreaks: 0,
+    segmentsUsed: 0, segmentsDroppedForBreaks: 0, segmentsDroppedForAnchors: 0,
     predictedMinutes: 0, actualMinutes: 0,
   };
   const segments = (completedSegments || []).filter(
@@ -455,8 +468,14 @@ export function computeLivePace(completedSegments, breakEvents = [], pauseMinute
     (ev) => Number.isFinite(Number(ev?.startTime)) && Number.isFinite(Number(ev?.endTime))
   );
 
+  const anchorEnds = new Set(anchorSegmentEnds || []);
   let dropped = 0;
+  let droppedForAnchors = 0;
   const usable = segments.filter((s) => {
+    if (anchorEnds.size && s.endIndex != null && anchorEnds.has(s.endIndex)) {
+      droppedForAnchors += 1;
+      return false;
+    }
     if (hasEvents && breakOverlapMinutes(s.startMs, s.endMs, breakEvents) > 2) {
       dropped += 1;
       return false;
@@ -478,6 +497,7 @@ export function computeLivePace(completedSegments, breakEvents = [], pauseMinute
       ...none,
       segmentsUsed: usable.length,
       segmentsDroppedForBreaks: dropped,
+      segmentsDroppedForAnchors: droppedForAnchors,
       predictedMinutes: Math.round(predicted),
       actualMinutes: Math.round(actual),
     };
@@ -500,6 +520,7 @@ export function computeLivePace(completedSegments, breakEvents = [], pauseMinute
     percent: Math.round((factor - 1) * 100),
     segmentsUsed: usable.length,
     segmentsDroppedForBreaks: dropped,
+    segmentsDroppedForAnchors: droppedForAnchors,
     predictedMinutes: Math.round(predicted),
     actualMinutes: Math.round(actual),
   };
