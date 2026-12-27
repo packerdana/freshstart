@@ -120,7 +120,6 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 {
   const release = RELEASES.find((r) => r.id === '2026.12.61');
   assert.ok(release, "What's New 2026.12.61 exists");
-  assert.equal(RELEASES[0].id, '2026.12.61', 'it is the newest release');
   assert.ok(release.bullets.length >= 3 && release.bullets.length <= 5);
   for (const b of release.bullets) {
     assert.ok(!b.includes('—'), 'no em dashes in the release bullets');

@@ -24,6 +24,9 @@ import useBreakStore from '../../stores/breakStore';
 import { predictWaypointTimesDetailed } from '../../services/waypointPredictionService';
 import { notEnoughInfoLine } from '../../services/similarWaypointService';
 import { calculateFullDayPrediction } from '../../services/predictionService';
+import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCapture';
+import { splitSourceFor } from '../../utils/sprSplit';
+import { activeDayFlags } from '../../utils/dayFlags';
 import useAuthStore from '../../stores/authStore';
 import { loadSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { paidHourCrossings, describePaidCrossings, typicalPmOfficeMinutes } from '../../utils/paidCrossings';
@@ -931,6 +934,92 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
     }
   };
 
+  // Morning capture freeze (Dec 27, 2026, build .62): the day's
+  // graded morning number freezes HERE, at the Leave Post Office
+  // tap, not at the first morning prediction (Dana's ruling: some
+  // carriers load their parcels after they hit 721, so their
+  // counts keep climbing until they actually leave; the graded
+  // number is the estimate as it stood at leaving). The prediction
+  // is computed fresh from the inputs as they stand at this
+  // moment, the parcel/SPR split and its estimated/entered mark
+  // ride along, and applyMorningCapture keeps the freeze
+  // write-once: a sideways day's second leave never replaces the
+  // first one. Any failure is swallowed by the caller; the mark
+  // itself never depends on this. A day that never gets the tap
+  // freezes at End Tour instead (TodayScreen's completion save).
+  const freezeMorningCaptureAtLeave = async () => {
+    const state = useRouteStore.getState();
+    const inputs = state.todayInputs || {};
+    const todayStr = getLocalDateString();
+    const existing = inputs.dailyLog?.morningPrediction;
+    if (existing && existing.date === todayStr) return;
+
+    const routeConfig = state.getCurrentRouteConfig ? state.getCurrentRouteConfig() : null;
+    const todayMail = {
+      dps: inputs.dps || 0,
+      flats: inputs.flats || 0,
+      letters: inputs.letters || 0,
+      parcels: inputs.parcels || 0,
+      sprs: inputs.sprs || 0,
+      curtailedLetters: inputs.curtailedLetters || 0,
+      curtailedFlats: inputs.curtailedFlats || 0,
+      safetyTalk: inputs.safetyTalk || 0,
+      hasBoxholder: inputs.hasBoxholder || false,
+      casedBoxholder: inputs.casedBoxholder || false,
+      casedBoxholderType: inputs.casedBoxholderType || '',
+      casedBoxholderFeet: inputs.dailyLog?.casedBoxholderFeet || 0,
+      dayFlags: inputs.dayFlags || [],
+      flagDefs: activeDayFlags(state.routeDayFlags || []).map((f) => ({ id: f.id, name: f.name })),
+      routeStops: routeConfig?.stops || 0,
+    };
+    const effectiveStartTime = inputs.startTimeOverride || routeConfig?.startTime || '07:30';
+
+    // Same history-based load estimate the schedule anchor uses,
+    // when the load history backs one; otherwise the prediction
+    // keeps its formula fallback.
+    let expectedLoadMinutes = 0;
+    try {
+      const info = await useBreakStore.getState()
+        .getExpectedLoadTimeInfo((todayMail.parcels || 0) + (todayMail.sprs || 0));
+      if (info?.pool && info.seconds > 0) expectedLoadMinutes = Math.round(info.seconds / 60);
+    } catch { /* formula fallback */ }
+
+    const pred = await calculateFullDayPrediction(
+      todayMail,
+      { ...routeConfig, startTime: effectiveStartTime },
+      state.history || [],
+      state.waypoints || [],
+      state.currentRouteId,
+      Math.round((waypointPausedSeconds || 0) / 60),
+      {
+        breakEvents,
+        actualOfficeMinutes: inputs.actualOfficeTime || 0,
+        loadTruckTime: useBreakStore.getState().loadTruckTime || 0,
+        estimatedLoadMinutes: expectedLoadMinutes,
+      },
+      null,
+      { officeTimeBasis: officeTimeBasisOf(loadSetupProfile(useAuthStore.getState().user)) }
+    );
+
+    const capture = buildMorningCapture({
+      prediction: pred,
+      mail: todayMail,
+      startTime: effectiveStartTime,
+      date: todayStr,
+      splitSource: splitSourceFor({
+        scannerTotal: inputs.scannerTotal || 0,
+        parcels: inputs.parcels || 0,
+        sprs: inputs.sprs || 0,
+        packagesManuallyUpdated: !!inputs.packagesManuallyUpdated,
+      }),
+    });
+    const currentLog = inputs.dailyLog || null;
+    const nextLog = applyMorningCapture(currentLog, capture);
+    if (nextLog && nextLog !== currentLog) {
+      updateTodayInputs({ dailyLog: nextLog });
+    }
+  };
+
   const handleMarkCompleted = async (waypointId) => {
     // Sideways suspension: while the mode is on, only the two office
     // anchors can be marked. Any other completion path (list tap,
@@ -950,6 +1039,20 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         status: updated.status,
         delivery_time: updated.delivery_time,
       });
+
+      // Leave Post Office (sequence 0) just got tapped: freeze the
+      // morning capture with the inputs as they stand right now
+      // (build .62, above). Today view only: a mark on a past day
+      // is not this morning's leave. The freeze is best-effort and
+      // never blocks or breaks the mark.
+      if (viewMode === 'today') {
+        try {
+          const tapped = (waypoints || []).find((w) => w.id === waypointId);
+          if (Number(tapped?.sequence_number) === 0) {
+            await freezeMorningCaptureAtLeave();
+          }
+        } catch (e) { console.warn('[Waypoints] Morning capture freeze skipped:', e?.message || e); }
+      }
 
       // Pace vs historical average (updates only when a waypoint is completed)
       try {

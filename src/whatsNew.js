@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.62',
+    date: 'December 27, 2026',
+    bullets: [
+      'The morning number your day is measured against now freezes when you tap Leave Post Office, with your mail counts as they stand at that moment. It used to freeze at the first estimate of the morning, before late parcels had finished arriving.',
+      'So if your package count keeps climbing while you case, keep updating it as often as you need. Your live estimate keeps moving all day, same as always. The frozen number simply waits until you actually leave.',
+      'On a day you never tap Leave Post Office, the number freezes at End Tour instead, so every finished day still has exactly one. Nothing on your screens changes.',
+    ],
+  },
+  {
     id: '2026.12.61',
     date: 'December 27, 2026',
     bullets: [

@@ -15,11 +15,17 @@ import { resolveCompletionClockOut } from '../src/utils/completionClockOut.js';
  * year of history), and that actual_clock_out is missing on 49
  * percent of rows with heavier days missing more.
  *
- * These tests pin the two halves of the fix:
+ * These tests pin the fix:
  *  - The morning capture (dailyLog.morningPrediction) is built
  *    complete (point, headline, and the inputs that produced
- *    them) and is write-once per day: first capture wins, no
- *    later prediction save overwrites it.
+ *    them, split mark included) and is write-once per day: first
+ *    capture wins, no later prediction save overwrites it.
+ *  - The freeze moment (build .62, Dana's ruling, Dec 27, 2026):
+ *    the capture freezes at the Leave Post Office tap with the
+ *    inputs as they stand at leaving, never at a morning
+ *    prediction run; a day that never gets the tap freezes at
+ *    End Tour instead, so every completed day ends with exactly
+ *    one capture.
  *  - The End of Day completion save always records a clock-out
  *    (the entered time, or the completion moment when the field
  *    came back unusable), while a day that never completes still
@@ -66,8 +72,22 @@ const mail = {
     curtailedLetters: 12, curtailedFlats: 0.5, safetyTalk: 5,
     hasBoxholder: true, casedBoxholder: false, casedBoxholderType: '',
     casedBoxholderFeet: 0, routeStops: 812, startTime: '07:30',
-    dayFlags: ['flag-1'],
+    dayFlags: ['flag-1'], splitSource: null,
   }, 'the inputs that produced the number are recorded, and only those');
+}
+
+{
+  // The split mark at the freeze moment rides in the inputs
+  // (build .62): 'estimated' while the split is still the
+  // auto-split of the scanner total, 'entered' once the carrier
+  // typed the parcel count. Same mark the day itself saves
+  // (route_history.split_source, build .60).
+  const est = buildMorningCapture({ prediction: pred, mail, startTime: '07:30', date: '2026-12-27', splitSource: 'estimated' });
+  assert.equal(est.inputs.splitSource, 'estimated', 'an auto-split morning records the estimated mark');
+  const ent = buildMorningCapture({ prediction: pred, mail, startTime: '07:30', date: '2026-12-27', splitSource: 'entered' });
+  assert.equal(ent.inputs.splitSource, 'entered', 'a typed parcel count records the entered mark');
+  const none = buildMorningCapture({ prediction: pred, mail, startTime: '07:30', date: '2026-12-27', splitSource: null });
+  assert.equal(none.inputs.splitSource, null, 'no split that morning records an honest null');
 }
 
 {
@@ -123,6 +143,60 @@ const mail = {
   assert.equal(applyMorningCapture(installed, { date: '2026-12-27' }), installed, 'a capture with no headline is not a capture');
 }
 
+// --- The freeze moment (build .62): at Leave Post Office ---------
+
+{
+  // Morning on a route whose parcels climb while the carrier
+  // cases: the early prediction (07:05, split still estimated)
+  // is NOT the capture. Nothing is installed by a prediction
+  // run; the log stays capturable until the leave.
+  const earlyPred = { ...pred, clockOutTime: new Date(2026, 11, 27, 17, 2), pointClockOutTime: new Date(2026, 11, 27, 16, 40) };
+  const earlyCap = buildMorningCapture({
+    prediction: earlyPred, mail: { ...mail, parcels: 30, sprs: 40 },
+    startTime: '07:30', date: '2026-12-27', splitSource: 'estimated',
+    capturedAt: '2026-12-27T13:05:00.000Z',
+  });
+  assert.equal(earlyCap.clockOut, '17:02', 'the early estimate exists as a buildable capture');
+  let log = { shortDayReason: null };
+  assert.equal(log.morningPrediction, undefined, 'a morning prediction run by itself installs nothing');
+
+  // At the Leave Post Office tap the count has climbed and the
+  // carrier typed the real parcel count: the capture installs
+  // with THOSE inputs and the entered mark.
+  const leaveCap = buildMorningCapture({
+    prediction: pred, mail, startTime: '07:30', date: '2026-12-27',
+    splitSource: 'entered', capturedAt: '2026-12-27T14:48:00.000Z',
+  });
+  log = applyMorningCapture(log, leaveCap);
+  assert.equal(log.morningPrediction.clockOut, '18:07', 'the capture is the estimate as it stood at leaving');
+  assert.equal(log.morningPrediction.inputs.parcels, 41, 'the inputs are the ones standing at the leave');
+  assert.equal(log.morningPrediction.inputs.splitSource, 'entered', 'the split mark is the one standing at the leave');
+
+  // Sideways day: out, back in for more parcels, out again. The
+  // second leave builds a different capture, and it changes
+  // nothing: the first freeze wins.
+  const secondLeaveCap = buildMorningCapture({
+    prediction: { ...pred, clockOutTime: new Date(2026, 11, 27, 19, 26) },
+    mail: { ...mail, parcels: 58, sprs: 40 }, startTime: '07:30', date: '2026-12-27',
+    splitSource: 'entered', capturedAt: '2026-12-27T16:10:00.000Z',
+  });
+  const afterSecond = applyMorningCapture(log, secondLeaveCap);
+  assert.equal(afterSecond, log, 'the second leave does not replace the capture (same reference back)');
+  assert.equal(afterSecond.morningPrediction.inputs.parcels, 41, 'the first leave keeps its inputs');
+
+  // End Tour fallback: a day that never got the tap installs its
+  // one capture at day close, and a second close attempt still
+  // leaves exactly that one.
+  let openLog = {};
+  const closeCap = buildMorningCapture({
+    prediction: pred, mail, startTime: '07:30', date: '2026-12-27',
+    splitSource: 'estimated', capturedAt: '2026-12-28T00:30:00.000Z',
+  });
+  openLog = applyMorningCapture(openLog, closeCap);
+  assert.equal(openLog.morningPrediction, closeCap, 'the End Tour fallback installs the day its one capture');
+  assert.equal(applyMorningCapture(openLog, closeCap), openLog, 'exactly one capture: a repeat close changes nothing');
+}
+
 // --- resolveCompletionClockOut: a completed day records it -------
 
 {
@@ -147,17 +221,40 @@ const mail = {
   assert.ok(today.includes("import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCapture';"), 'TodayScreen imports the capture helpers');
   assert.ok(today.includes("import { resolveCompletionClockOut } from '../../utils/completionClockOut';"), 'TodayScreen imports the clock-out resolver');
 
-  // The capture is written by the winning run only: the guard
-  // check still sits ahead of the capture write in the effect.
-  const guardAt = today.indexOf('predictionRunGuardRef.current.isNewest(runId)');
+  // The freeze moved (build .62): no capture is built anywhere in
+  // the prediction path. TodayScreen builds exactly one, inside
+  // the End Tour completion save, as the fallback for a day that
+  // never got the Leave Post Office tap; the old morning
+  // conditions gate is gone, so a prediction run can no longer
+  // freeze anything, and the old mutable snapshot construction
+  // stays gone.
+  assert.equal(today.split('buildMorningCapture({').length - 1, 1, 'TodayScreen builds the capture at exactly one site');
+  const completeAt = today.indexOf('const handleCompleteRoute');
   const captureAt = today.indexOf('buildMorningCapture({');
-  assert.ok(guardAt > -1 && captureAt > guardAt, 'the run guard is checked before the morning capture is built');
-
-  // The capture only fires under the morning conditions, and the
-  // old update-until-freeze snapshot construction is gone.
-  assert.ok(today.includes('!state.routeStarted && !anyMarked'), 'the capture keeps the morning-conditions gate');
+  assert.ok(completeAt > -1 && captureAt > completeAt, 'the one TodayScreen build site is the End Tour completion save');
+  assert.ok(!today.includes('!state.routeStarted && !anyMarked'), 'the morning-conditions capture gate is retired');
   assert.ok(!today.includes('morningPrediction: snap'), 'the old mutable snapshot construction is gone');
-  assert.ok(today.includes('applyMorningCapture(currentLog, capture)'), 'the write goes through the write-once helper');
+
+  // The fallback freezes with the split mark of the moment and
+  // the save writes the log it returns.
+  const fallback = today.slice(today.indexOf('Morning capture fallback'), today.indexOf('const historyData'));
+  assert.ok(fallback.includes('applyMorningCapture(baseLog, capture)'), 'the fallback installs through the write-once helper');
+  assert.ok(fallback.includes('splitSource: splitSourceFor({'), 'the fallback capture carries the split mark');
+  assert.ok(today.includes('dailyLog: dailyLogForSave'), 'the completion save writes the fallback log');
+
+  // The primary freeze lives on the Waypoints screen, at the
+  // Leave Post Office tap.
+  const waypoints = read('../src/components/screens/WaypointsScreen.jsx');
+  assert.ok(waypoints.includes("import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCapture';"), 'WaypointsScreen imports the capture helpers');
+  assert.ok(waypoints.includes("import { splitSourceFor } from '../../utils/sprSplit';"), 'WaypointsScreen imports the split mark');
+  const freezeAt = waypoints.indexOf('const freezeMorningCaptureAtLeave');
+  const freezeBody = waypoints.slice(freezeAt, waypoints.indexOf('const handleMarkCompleted'));
+  assert.ok(freezeBody.includes('calculateFullDayPrediction('), 'the freeze computes the prediction as it stands at the tap');
+  assert.ok(freezeBody.includes('applyMorningCapture(currentLog, capture)'), 'the freeze installs through the write-once helper');
+  assert.ok(freezeBody.includes('splitSource: splitSourceFor({'), 'the freeze capture carries the split mark');
+  const markBody = waypoints.slice(waypoints.indexOf('const handleMarkCompleted'), waypoints.indexOf('const handleMarkPending'));
+  assert.ok(markBody.includes('Number(tapped?.sequence_number) === 0'), 'the freeze fires on the sequence 0 tap');
+  assert.ok(markBody.includes('await freezeMorningCaptureAtLeave();'), 'the tap handler runs the freeze');
 
   // The completion save resolves its clock-out, and the old
   // field-or-null line is gone.
@@ -199,6 +296,15 @@ const mail = {
   assert.ok(whatsNew.includes("id: '2026.12.42'"), "What's New 2026.12.42 is present");
   assert.ok(whatsNew.includes('kept exactly as it was given'), 'the entry names the immutable morning number');
   assert.ok(whatsNew.includes('always records your clock-out time'), 'the entry names the clock-out guarantee');
+
+  // Build .62: the freeze move gets its own entry, newest, with
+  // no em dashes, naming both freeze moments in carrier words.
+  const releasesSrc = whatsNew.slice(whatsNew.indexOf('export const RELEASES'));
+  assert.ok(releasesSrc.indexOf("id: '2026.12.62'") < releasesSrc.indexOf("id: '2026.12.61'"), "What's New 2026.12.62 is the newest entry");
+  const entry62 = releasesSrc.slice(releasesSrc.indexOf("id: '2026.12.62'"), releasesSrc.indexOf("id: '2026.12.61'"));
+  assert.ok(entry62.includes('freezes when you tap Leave Post Office'), 'the entry names the new freeze moment');
+  assert.ok(entry62.includes('freezes at End Tour instead'), 'the entry names the fallback freeze');
+  assert.ok(!entry62.includes('—'), 'no em dashes in the entry');
 }
 
 console.log('morning-capture ok');
