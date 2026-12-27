@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.41',
+    date: 'December 27, 2026',
+    bullets: [
+      'New to RouteWise? Your first load estimates just got more honest. Until you have recorded loads of your own, the app prices your morning load at about 0.2 minutes a package, the rate carriers with history actually run, instead of the old stand-in of 0.4 that ran about twice the real thing.',
+      'On a typical package count that takes about 15 minutes of padding out of a new carrier\'s morning, so the leave and finish times start closer to real life from the first week.',
+      'Once you have load history of your own, nothing changes. Your estimate already comes from your own recorded loads, and it still does.',
+    ],
+  },
+  {
     id: '2026.12.40',
     date: 'December 27, 2026',
     bullets: [

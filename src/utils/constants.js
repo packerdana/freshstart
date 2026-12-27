@@ -20,5 +20,7 @@ export const TIME_CONSTANTS = {
   LETTERS_PER_FOOT: 227,
   FLATS_CASE_RATE: 8,
   LETTERS_CASE_RATE: 18,
-  LOAD_TRUCK_TIME: 0.4,
+  // Twin of USPS_STANDARDS.LOAD_TRUCK_TIME (uspsConstants.js); keep the
+  // two in step. 0.2 since the Dec 27, 2026 prediction study.
+  LOAD_TRUCK_TIME: 0.2,
 };

@@ -303,7 +303,8 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
     loadTruckTime = Math.round(breakStatus.estimatedLoadMinutes);
     loadTruckTimeSource = 'estimate';
   } else {
-    // Formula fallback: estimate based on package count
+    // Formula fallback (no recorded load today and no loading history
+    // to fit): price the pieces at the flat LOAD_TRUCK_TIME rate.
     loadTruckTime = ((todayMail.parcels || 0) + (todayMail.sprs || 0)) * USPS_STANDARDS.LOAD_TRUCK_TIME;
     loadTruckTimeSource = 'estimate';
   }
@@ -405,9 +406,10 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
   // recorded, clock-out moves by the DEVIATIONS only: (actual load -
   // estimated load) + (actual 722 - formula 722). Typical morning =
   // zero change. The estimated load must be the history estimate, not
-  // the 0.4-min/piece formula (which runs ~20 min over a December
-  // fit and would invent a negative deviation), so the deviation is
-  // only taken when the caller supplied a history estimate.
+  // the flat per-piece formula (a generic stand-in, not this route's
+  // own fit, so it would invent a deviation that is not real), so the
+  // deviation is only taken when the caller supplied a history
+  // estimate.
   const rawDeviations = morningDeviations({
     actualLoadMinutes: loadTruckTimeSource === 'actual' ? loadTruckTime : 0,
     estimatedLoadMinutes: breakStatus?.estimatedLoadMinutes || 0,
