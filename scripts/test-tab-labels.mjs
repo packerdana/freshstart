@@ -55,8 +55,11 @@ assert.ok(
 assert.ok(!street.includes('both on the Today screen'), 'explainer no longer names the Today screen');
 
 // Copy sweep: user-facing screen-name references use the new names.
-const setup = read('../src/components/screens/FirstLoginSetup.jsx');
-assert.ok(setup.includes('On the Office screen there are two boxholder options.'));
+// The setup boxholder explainer moved with the route step into the
+// shared RouteDraftSteps (checklist item 55 extraction); the copy
+// itself is unchanged and still names the Office screen.
+const setupSteps = read('../src/components/shared/RouteDraftSteps.jsx');
+assert.ok(setupSteps.includes('On the Office screen there are two boxholder options.'));
 const settings = read('../src/components/screens/SettingsScreen.jsx');
 assert.ok(settings.includes('on the Office screen, under Projected depart.'));
 assert.ok(settings.includes('when you open the Office screen.'));

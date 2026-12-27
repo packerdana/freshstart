@@ -554,7 +554,12 @@ const useRouteStore = create(
         };
       },
 
-      createRoute: async (routeData) => {
+      // makeCurrent (default true, the behavior every caller had):
+      // the new route becomes the current one. The add-a-route flow
+      // passes makeCurrent: false and lets the carrier choose on its
+      // Done card, so adding a route never silently pulls them off
+      // the route they are on (checklist item 55).
+      createRoute: async (routeData, { makeCurrent = true } = {}) => {
         try {
           const newRoute = await createRouteService(routeData);
 
@@ -582,10 +587,12 @@ const useRouteStore = create(
               ...state.routes,
               [newRoute.id]: routeForStore,
             },
-            currentRouteId: newRoute.id,
-            currentRoute: newRoute.route_number,
-            history: [],
-            averages: {},
+            ...(makeCurrent ? {
+              currentRouteId: newRoute.id,
+              currentRoute: newRoute.route_number,
+              history: [],
+              averages: {},
+            } : {}),
           }));
 
           return newRoute;

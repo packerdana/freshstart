@@ -4,12 +4,12 @@ import useRouteStore from '../../stores/routeStore';
 import useAuthStore from '../../stores/authStore';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
-import CreateRouteModal from '../shared/CreateRouteModal';
+import AddRouteFlow from '../shared/AddRouteFlow';
 import EditRouteModal from '../shared/EditRouteModal';
 import DeleteRouteDialog from '../shared/DeleteRouteDialog';
 
 export default function RoutesScreen() {
-  const { routes, currentRouteId, createRoute, updateRoute, switchToRoute, loadUserRoutes } = useRouteStore();
+  const { routes, currentRouteId, updateRoute, switchToRoute, loadUserRoutes } = useRouteStore();
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [selectedRoute, setSelectedRoute] = useState(null);
@@ -55,10 +55,6 @@ export default function RoutesScreen() {
     } catch (e) {
       alert(`REST test failed: ${e?.message || String(e)}`);
     }
-  };
-
-  const handleCreateRoute = async (routeData) => {
-    await createRoute(routeData);
   };
 
   const handleUpdateRoute = async (routeId, updates) => {
@@ -212,10 +208,12 @@ export default function RoutesScreen() {
         </div>
       )}
 
-      <CreateRouteModal
+      {/* Adding a route runs the guided setup flow shared with
+          first-login setup (checklist item 55), replacing the old
+          CreateRouteModal form. */}
+      <AddRouteFlow
         isOpen={isCreateModalOpen}
         onClose={() => setIsCreateModalOpen(false)}
-        onCreateRoute={handleCreateRoute}
       />
 
       <EditRouteModal

@@ -4,13 +4,14 @@ import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Be
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import RouteSetupModal from '../shared/RouteSetupModal';
+import AddRouteFlow from '../shared/AddRouteFlow';
 import RouteEvaluationModal from '../shared/RouteEvaluationModal';
 import DeleteTestDataModal from '../shared/DeleteTestDataModal';
 import DiagnosticsModal from '../shared/DiagnosticsModal';
 import RouteWaypointSetupModal from '../shared/RouteWaypointSetupModal';
 import useAuthStore from '../../stores/authStore';
 import useRouteStore from '../../stores/routeStore';
-import { createRoute, updateRoute } from '../../services/routeHistoryService';
+import { updateRoute } from '../../services/routeHistoryService';
 import DeleteRouteDialog from '../shared/DeleteRouteDialog';
 import RouteChangedDialog from '../shared/RouteChangedDialog';
 import { formatRouteChangeDate } from '../../utils/routeChange';
@@ -662,6 +663,7 @@ export default function SettingsScreen() {
   const { history, currentRoute, currentRouteId, routes, loadUserRoutes, activateRoute } = useRouteStore();
   const [currentTime, setCurrentTime] = useState(new Date());
   const [showRouteModal, setShowRouteModal] = useState(false);
+  const [showAddRouteFlow, setShowAddRouteFlow] = useState(false);
   const [showEvaluationModal, setShowEvaluationModal] = useState(false);
   const [showDeleteDataModal, setShowDeleteDataModal] = useState(false);
   const [showDiagnosticsModal, setShowDiagnosticsModal] = useState(false);
@@ -777,17 +779,6 @@ export default function SettingsScreen() {
     }
   };
 
-  const handleCreateRoute = async (routeData) => {
-    try {
-      const newRoute = await createRoute(routeData);
-      await loadUserRoutes();
-      setShowRouteModal(false);
-    } catch (error) {
-      console.error('Failed to create route:', error);
-      throw error;
-    }
-  };
-
   const handleUpdateRoute = async (routeData) => {
     try {
       await updateRoute(editingRoute.id, routeData);
@@ -882,10 +873,7 @@ export default function SettingsScreen() {
             <p className="text-xs text-gray-600">Manage your delivery routes</p>
           </div>
           <Button
-            onClick={() => {
-              setEditingRoute(null);
-              setShowRouteModal(true);
-            }}
+            onClick={() => setShowAddRouteFlow(true)}
             variant="secondary"
             className="flex items-center gap-2"
           >
@@ -901,10 +889,7 @@ export default function SettingsScreen() {
               <p className="text-gray-600 mb-2">No routes configured</p>
               <p className="text-sm text-gray-500 mb-4">Create your first route to start tracking</p>
               <Button
-                onClick={() => {
-                  setEditingRoute(null);
-                  setShowRouteModal(true);
-                }}
+                onClick={() => setShowAddRouteFlow(true)}
                 className="mx-auto"
               >
                 <Plus className="w-4 h-4 mr-2" />
@@ -1275,14 +1260,22 @@ export default function SettingsScreen() {
         />
       )}
 
+      {/* RouteSetupModal is edit-only now: creating a route runs
+          the guided setup flow shared with first-login setup
+          (checklist item 55), opened by the Add Route buttons. */}
       <RouteSetupModal
         isOpen={showRouteModal}
         onClose={() => {
           setShowRouteModal(false);
           setEditingRoute(null);
         }}
-        onSave={editingRoute ? handleUpdateRoute : handleCreateRoute}
+        onSave={handleUpdateRoute}
         editRoute={editingRoute}
+      />
+
+      <AddRouteFlow
+        isOpen={showAddRouteFlow}
+        onClose={() => setShowAddRouteFlow(false)}
       />
 
       <RouteEvaluationModal

@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.48',
+    date: 'December 27, 2026',
+    bullets: [
+      'Adding a route is now the same guided setup new carriers get. Tap Add route on the Routes screen or in Settings and it walks you through three short steps, instead of the old short form.',
+      'Step one is the route itself: the number, the type with CBU included, and your deliveries, because deliveries are how RouteWise knows what a cased boxholder is worth. Step two is the numbers that pay off: base parcels with a "Don\'t know" answer, evaluated office and street times if you know them, and the route ZIP, already filled in from your office ZIP. Everything but the route number can be skipped.',
+      'When the route is created, you choose what happens next: switch to it, or stay on the route you are on. Adding a route no longer pulls you off the one you are working, and if today is already started on another route, staying is the suggested choice. The last step also tells you what the new route still needs and where to add it later.',
+    ],
+  },
+  {
     id: '2026.12.47',
     date: 'December 27, 2026',
     bullets: [
