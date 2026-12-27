@@ -119,9 +119,17 @@ export function recencyWeight(dateStr, targetDateStr) {
   return Math.pow(0.5, age / RECENCY_HALF_LIFE_DAYS);
 }
 
-// Minimum clean days before the per-route model is used at all. Below this
-// the caller falls back to the existing similar-day prediction.
-export const MIN_DAYS_FOR_MODEL = 15;
+// Minimum clean days before the per-route model is used at all. Below
+// this the caller falls back to the route's own running mean (the
+// cold-start path, prediction study recommendation 4, Dec 27, 2026).
+// The minimum used to be 15. The study's cold-start backtest (history
+// restricted to the first N clean days, the next 30 days predicted)
+// found that at 5 days the route's own mean still wins (MedAE 23.7,
+// against 26.1 for this model and 25.8 for pooled similar days), but
+// by 10 days this model already leads (22.8), so the old 15-day entry
+// was a few days late. The model takes over at 10; the mean carries
+// the route until then.
+export const MIN_DAYS_FOR_MODEL = 10;
 
 // Day flags (Dana, Dec 22, 2026): a carrier-named marker on a day (a
 // weekly newspaper, ADVO days) whose street cost the model learns the

@@ -1,8 +1,7 @@
 import { TIME_CONSTANTS } from '../utils/constants';
 import { USPS_STANDARDS } from '../utils/uspsConstants';
 import { parseTime, addMinutes, timeDifference } from '../utils/time';
-import { getDayType, canExceedStreetTimeLimit } from '../utils/holidays';
-import { findSimilarDays } from './similarDayService';
+import { canExceedStreetTimeLimit } from '../utils/holidays';
 import { calculatePerRouteModelPrediction, selectDecemberPool } from './perRouteModelService';
 import { estimateReturnTime, predictWaypointTimesDetailed } from './waypointPredictionService';
 import { officeResidualsFromHistory, computeDepartTimes, morningDeviations, officePaceFromHistory, applyOfficeBasis, splitDayProjection, MIN_OFFICE_PACE_DAYS } from '../utils/departPrediction';
@@ -33,17 +32,6 @@ function toDateString(date = new Date()) {
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
-}
-
-function detectDayType(date = new Date()) {
-  // Use Dana's day-type rules (day-after-holiday, Saturday, Monday, normal)
-  return getDayType(toDateString(date));
-}
-
-function isWithinLast30Days(date) {
-  const now = new Date();
-  const daysDiff = (now - date) / (1000 * 60 * 60 * 24);
-  return daysDiff <= 30;
 }
 
 const MIN_VALID_STREET_MINUTES = 120; // ignore obvious bad data like 5 minutes
@@ -123,144 +111,49 @@ export function calculateSimplePrediction(history) {
   };
 }
 
-function calculateVolumeWeightedPrediction(days, todayMail, dayType, routeConfig) {
-  // Boxholder days require separate prediction (longer street times due to extra door-to-door delivery).
-  // Only use boxholder-specific history if available; don't mix with non-boxholder days.
-  // Bug fix G5: coerce both sides to boolean — Supabase may return null/string instead of true/false,
-  // which would cause strict === to always fail and silently skip boxholder matching.
-  const todayIsBoxholder = !!todayMail.hasBoxholder;
-  const boxholderFiltered = days.filter(day => !!day.hasBoxholder === todayIsBoxholder);
-  
-  let daysToUse;
-  if (boxholderFiltered.length >= 3) {
-    // Boxholder days available: use most recent 5 if available, otherwise all 3+.
-    // History is ordered date DESC, so slice(0, 5) = newest 5.
-    // Bug fix: was slice(-5) which returned the OLDEST 5 entries.
-    daysToUse = boxholderFiltered.length > 5 ? boxholderFiltered.slice(0, 5) : boxholderFiltered;
-  } else {
-    // Not enough boxholder-specific data, cannot safely predict
-    return null;
-  }
-
-  const similar = findSimilarDays(daysToUse, todayMail, routeConfig, new Date(), { topN: 10, maxCandidates: 120 });
-
-  if (!similar.topMatches.length) return null;
-
-  // Weighted average street time from the matched days
-  const byDate = new Map(daysToUse.map((d) => [d.date, d]));
-  const totalWeight = similar.topMatches.reduce((s, m) => s + m.weight, 0) || 1;
-  const weightedStreetTime = similar.topMatches.reduce((s, m) => {
-    const day = byDate.get(m.date);
-    const st = day ? getStreetTime(day) : 0;
-    return s + (st * m.weight);
-  }, 0) / totalWeight;
-
-  const bestScore = similar.topMatches[0]?.matchScore || 0;
-
-  let confidence, badge;
-  if (similar.topMatches.length >= 8 && bestScore > 0.85) {
-    confidence = 'high';
-    badge = '';
-  } else if (similar.topMatches.length >= 5 && bestScore > 0.70) {
-    confidence = 'good';
-    badge = '🍏';
-  } else {
-    confidence = 'medium';
-    badge = '🌱';
-  }
-
-  return {
-    streetTime: Math.round(weightedStreetTime),
-    dayType,
-    matchesUsed: similar.topMatches.length,
-    confidence,
-    badge,
-    topMatch: similar.topDay,
-    matchedDates: similar.topMatches,
-    method: 'volume-similarity',
-    boxholderMatched: boxholderFiltered.length >= 3,
-  };
-}
-
 export function calculateSmartPrediction(todayMail, history, routeConfig, weatherCtx = null) {
   // TEST BUILD (per-route-model-test branch): per-route model first.
   // The prediction is fitted from THIS route's own clean history (its own
   // DPS / pieces / boxholder / day-type weights, December pool per the
-  // Dec 13, 2026 rule below). When the route does not have enough clean
-  // history yet, the
-  // model returns null and the original similar-day logic below runs
-  // unchanged.
+  // Dec 13, 2026 rule). When the route does not have enough clean
+  // history yet, the model returns null and the cold-start path below
+  // runs instead.
   try {
     const modelPrediction = calculatePerRouteModelPrediction(todayMail, history, toDateString(), weatherCtx);
     if (modelPrediction) return modelPrediction;
   } catch (err) {
-    console.warn('[PREDICTION] Per-route model failed, falling back to similar-day matching:', err);
+    console.warn('[PREDICTION] Per-route model failed, falling back to the route running mean:', err);
   }
 
-  const todayDayType = detectDayType();
-
-  // Thin-route fallback, same cleaning as the model: help-adjusted
-  // copies (flags cleared, so similar-day matching keeps them),
-  // excluded and blank-minutes help out. Never the raw history.
+  // Cold start (prediction study recommendation 4, Dec 27, 2026): a
+  // route under the model's minimum clean days gets its own running
+  // mean, not a borrowed number. The study's cold-start backtest
+  // (history restricted to the first N clean days, the next 30 days
+  // predicted) found the route's own mean best in week 1 (at 5 days,
+  // MedAE 23.7 against 26.1 for the pooled-weights model and 25.8
+  // for pooled similar days) and pooled similar days never winning
+  // at any history size, so similar-day matching is no longer the
+  // thin-route fallback at all. (similarDayService itself stays in
+  // the repo; the waypoint segment sampling in
+  // similarWaypointService is a different machinery and is untouched.)
+  //
+  // The mean runs over the December pool's days, selected on this
+  // path's own cleaned days exactly as before, so the December rule
+  // holds here too: December days never leak into a rest-of-year
+  // prediction, a December target uses December days once the route
+  // has its 4, and the poolInfo the Today December line reads is the
+  // pool that actually ran (Dana, Dec 18, 2026).
+  //
+  // The label is honest about what a few days can support:
+  // confidence 'low' and the seedling badge, whatever the mean's own
+  // day-count labels would have said.
   const historyToUse = filterValidHistory(withHelpAdjustedStreet(history));
-  // Same December selector as the per-route model, run on this fallback's
-  // own cleaned days, and carried out on the prediction so the Today
-  // December line reports the pool that actually ran (Dana, Dec 18, 2026).
   const decemberPool = selectDecemberPool(historyToUse, toDateString());
-  const withPool = (pred) => (pred ? { ...pred, poolInfo: decemberPool.poolInfo } : pred);
-
-  if (!historyToUse || historyToUse.length < 3) {
-    return withPool(calculateSimplePrediction(historyToUse))
-      || { streetTime: 0, method: 'estimate', matchesUsed: 0, poolInfo: decemberPool.poolInfo };
+  const mean = calculateSimplePrediction(decemberPool.daysUsed);
+  if (!mean) {
+    return { streetTime: 0, method: 'estimate', matchesUsed: 0, poolInfo: decemberPool.poolInfo };
   }
-
-  // G1 Fix: For rare day types (day-after-holiday, saturday, monday) the 30-day
-  // window almost never contains enough matches — post-holidays appear at most ~11/year.
-  // Search ALL available history for same-type days, not just the last 30 days.
-  // For normal days we still keep the 30-day recency guard to stay relevant.
-  const isRareDayType = todayDayType === 'day-after-holiday'
-    || todayDayType === 'saturday'
-    || todayDayType === 'monday';
-
-  // Dana's December rule (Dec 13, 2026): a route needs a minimum of
-  // MIN_DECEMBER_DAYS of its own December days before December street
-  // times are used for that route; at or above the minimum, all of its
-  // December days are the pool. Before the minimum, a December
-  // prediction falls back to previous months (non-December days).
-  // December days never leak into rest-of-year predictions. This is the
-  // similar-day fallback path; the per-route model above applies the
-  // same rule when the route has enough clean history for the model.
-  const predictionSource = decemberPool.daysUsed;
-
-  const pickSameType = (source) => source
-    .filter(day => {
-      const dayType = day.dayType || detectDayType(new Date(day.date));
-      return dayType === todayDayType;
-    })
-    .filter(day => isRareDayType ? true : isWithinLast30Days(new Date(day.date)));
-
-  let similarDayTypes = pickSameType(predictionSource);
-
-  if (similarDayTypes.length < 2) {
-    // Not enough same-type history — fall back to recent days of any type.
-    // History is ordered date DESC; slice(0,15) = most recent 15.
-    // Bug fix: was slice(-15) which returned the OLDEST 15 entries.
-    const recentDays = predictionSource
-      .filter(day => isWithinLast30Days(new Date(day.date)))
-      .slice(0, 15);
-
-    if (recentDays.length < 3) {
-      return withPool(calculateSimplePrediction(predictionSource));
-    }
-
-    const weighted = calculateVolumeWeightedPrediction(recentDays, todayMail, todayDayType, routeConfig);
-    // If boxholder filtering returned null (insufficient boxholder data), fall back to simple
-    return withPool(weighted || calculateSimplePrediction(recentDays));
-  }
-
-  const weighted = calculateVolumeWeightedPrediction(similarDayTypes, todayMail, todayDayType, routeConfig);
-  // If boxholder filtering returned null (insufficient boxholder data), fall back to simple
-  return withPool(weighted || calculateSimplePrediction(similarDayTypes));
+  return { ...mean, confidence: 'low', badge: '🌱', poolInfo: decemberPool.poolInfo };
 }
 
 export async function calculateFullDayPrediction(todayMail, routeConfig, history, waypoints = null, routeId = null, waypointPauseMinutes = 0, breakStatus = null, weatherCtx = null, options = {}) {

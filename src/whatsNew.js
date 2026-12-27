@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.39',
+    date: 'December 27, 2026',
+    bullets: [
+      'New routes get a more honest first number. In your first days on a route, your street estimate is now your own running average, the average of the days you have actually run, instead of a number matched to other days that merely look like yours.',
+      'The team backtested the first weeks of routes over the year\'s history before making the change: at five days, a route\'s own average missed by about 24 minutes, the look-alike matching by about 26. The matching never won at any point, so it is gone.',
+      'The full per-route model now takes over at 10 days of history instead of 15, because the backtest showed it is already the better number by then. Routes past their first days see no change.',
+    ],
+  },
+  {
     id: '2026.12.38',
     date: 'December 27, 2026',
     bullets: [
