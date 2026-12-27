@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.37',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your morning street number now leans on your recent days more than your old ones. In the fit behind the number, a day from 75 days ago counts half as much as yesterday, and a day from 150 days ago counts a quarter, because routes change over a season and the old fit kept answering for the route as it was months ago.',
+      'The team backtested the change over almost a year of route history before it shipped: the typical street time miss trimmed from about 15 minutes to about 14, and every route tested got a little better, including the steady ones.',
+      'Nothing else moved. December still figures from December days only, the office estimate is untouched, and your averages and learning work the same as before.',
+    ],
+  },
+  {
     id: '2026.12.36',
     date: 'December 27, 2026',
     bullets: [

@@ -203,8 +203,11 @@ export function rankSimilarDays({
   const widened = forceWiden || pool.length === 0;
   const candidates = widened ? clean : pool;
 
+  // Same fit the street model would run for this pool, target date
+  // included, so the fallback weights carry the same recency weighting
+  // as the morning fit instead of quietly being a different fit.
   const fitWeights =
-    weights || fitRouteModel(pool.length ? pool : clean)?.weights || null;
+    weights || fitRouteModel(pool.length ? pool : clean, [], targetDateStr)?.weights || null;
   const matchingWeights = sanitizeMatchingWeights(fitWeights);
   const todayDayType = getDayType(targetDateStr);
 
