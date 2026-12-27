@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.55',
+    date: 'December 27, 2026',
+    bullets: [
+      'A day flag can now be a boxholder flag. When you add a flag, RouteWise asks if it is a boxholder. Say yes, and checking that flag on Today checks the day\'s boxholder for you, so the second check cannot be missed. It is a default, not a lock: you can still uncheck the boxholder by hand on a day it does not belong.',
+      'Flags can now be deleted for good, next to Archive in Settings, under your route\'s day flags. Deleting tells you how many days carry the flag before anything happens. Days on a boxholder flag become normal boxholder days; days on any other flag become plain days. A flag you made before this update asks the boxholder question when you delete it.',
+      'Settings Data Summary now says Days Tracked, and the number is your true total for the route, the same count your History summary shows. Before, it only counted the recent days the app had loaded, so it read low.',
+      'The boxholder answer on a flag is kept on this phone right away. Saving it to your account takes a one-time update on our side that goes with this release.',
+    ],
+  },
+  {
     id: '2026.12.54',
     date: 'December 27, 2026',
     bullets: [

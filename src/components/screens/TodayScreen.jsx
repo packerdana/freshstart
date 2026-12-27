@@ -53,7 +53,7 @@ import CloseYesterdayCard from '../shared/CloseYesterdayCard';
 import { findOrphanedStreetDays } from '../../services/recoveredDayService';
 import { orphanSnoozeKey, isOrphanSnoozed } from '../../utils/recoveredDay';
 import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
-import { activeDayFlags, canAddDayFlag, isUsuallyOn, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX } from '../../utils/dayFlags';
+import { activeDayFlags, applyFlagToggle, canAddDayFlag, isUsuallyOn, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX } from '../../utils/dayFlags';
 
 export default function TodayScreen() {
   const { todayInputs, updateTodayInputs, history, getCurrentRouteConfig, currentRouteId, addHistoryEntry, waypoints, routeStarted, setRouteStarted, routes, switchToRoute, preRouteLoadingMinutes, streetPreloadSeconds, setStreetPreloadSeconds } = useRouteStore();
@@ -205,6 +205,7 @@ export default function TodayScreen() {
   const [showAddFlag, setShowAddFlag] = useState(false);
   const [newFlagName, setNewFlagName] = useState('');
   const [newFlagWeekday, setNewFlagWeekday] = useState('');
+  const [newFlagBoxholder, setNewFlagBoxholder] = useState('');
   const [flagBusy, setFlagBusy] = useState(false);
 
   useEffect(() => {
@@ -867,14 +868,20 @@ export default function TodayScreen() {
 
   // Day flag check-off: same motion as the boxholder — update today's
   // inputs and let the volumes autosave carry the marks to the day's
-  // history row.
-  const handleToggleDayFlag = (flagId, checked) => {
-    const current = Array.isArray(todayInputs.dayFlags) ? todayInputs.dayFlags : [];
-    const nextFlags = checked
-      ? [...new Set([...current, flagId])]
-      : current.filter((id) => id !== flagId);
-    const nextInputs = { ...todayInputs, dayFlags: nextFlags };
-    updateTodayInputs({ dayFlags: nextFlags });
+  // history row. Checking a boxholder-kind flag also checks the day's
+  // boxholder (Dec 27, 2026): the answer was given when the flag was
+  // made, so the second check cannot be missed. It is a default, not
+  // a lock; applyFlagToggle leaves the boxholder alone on uncheck,
+  // and the boxholder row above stays the carrier's to change.
+  const handleToggleDayFlag = (flag, checked) => {
+    if (!flag?.id) return;
+    const { dayFlags: nextFlags, hasBoxholder: nextBoxholder } = applyFlagToggle(
+      { dayFlags: todayInputs.dayFlags, hasBoxholder: todayInputs.hasBoxholder },
+      flag,
+      checked
+    );
+    const nextInputs = { ...todayInputs, dayFlags: nextFlags, hasBoxholder: nextBoxholder };
+    updateTodayInputs({ dayFlags: nextFlags, hasBoxholder: nextBoxholder });
     scheduleVolumesAutosave(nextInputs);
   };
 
@@ -889,12 +896,14 @@ export default function TodayScreen() {
       const flag = await createDayFlag(currentRouteId, {
         name,
         usualWeekday: newFlagWeekday === '' ? null : parseInt(newFlagWeekday, 10),
+        isBoxholder: newFlagBoxholder === '' ? null : newFlagBoxholder === 'yes',
       });
       if (flag) {
         setRouteDayFlags((prev) => [...prev, flag]);
-        handleToggleDayFlag(flag.id, true);
+        handleToggleDayFlag(flag, true);
         setNewFlagName('');
         setNewFlagWeekday('');
+        setNewFlagBoxholder('');
         setShowAddFlag(false);
       }
     } finally {
@@ -2732,10 +2741,15 @@ export default function TodayScreen() {
               <input
                 type="checkbox"
                 checked={(todayInputs.dayFlags || []).includes(flag.id)}
-                onChange={(e) => handleToggleDayFlag(flag.id, e.target.checked)}
+                onChange={(e) => handleToggleDayFlag(flag, e.target.checked)}
                 className="w-5 h-5 shrink-0 text-blue-600"
               />
               <span className="text-sm text-gray-700">{flag.name}</span>
+              {flag.isBoxholder === true && (
+                <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full">
+                  boxholder
+                </span>
+              )}
               {isUsuallyOn(flag, today) && (
                 <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">
                   usually today
@@ -2770,8 +2784,22 @@ export default function TodayScreen() {
                     ))}
                   </select>
                 </div>
+                <div className="flex items-center gap-2">
+                  <label className="text-xs text-gray-600" htmlFor="new-flag-boxholder-today">Is this a boxholder?</label>
+                  <select
+                    id="new-flag-boxholder-today"
+                    value={newFlagBoxholder}
+                    onChange={(e) => setNewFlagBoxholder(e.target.value)}
+                    className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
+                  >
+                    <option value="">Not answered</option>
+                    <option value="yes">Yes, a boxholder</option>
+                    <option value="no">No</option>
+                  </select>
+                </div>
                 <p className="text-xs text-gray-500">
                   The usual day is just a reminder tag — the app never checks the box for you.
+                  A boxholder flag is different: checking it checks the day's boxholder too.
                 </p>
                 <div className="flex gap-2">
                   <Button size="sm" onClick={handleAddDayFlag} disabled={!newFlagName.trim() || flagBusy}>
@@ -2780,7 +2808,7 @@ export default function TodayScreen() {
                   <Button
                     size="sm"
                     variant="secondary"
-                    onClick={() => { setShowAddFlag(false); setNewFlagName(''); setNewFlagWeekday(''); }}
+                    onClick={() => { setShowAddFlag(false); setNewFlagName(''); setNewFlagWeekday(''); setNewFlagBoxholder(''); }}
                   >
                     Cancel
                   </Button>

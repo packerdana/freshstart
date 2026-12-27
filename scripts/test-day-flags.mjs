@@ -25,12 +25,20 @@ import {
 import {
   MAX_DAY_FLAGS_PER_ROUTE,
   activeDayFlags,
+  applyFlagToggle,
   canAddDayFlag,
+  countDaysWithFlag,
+  flagIsBoxholderKind,
   isUsuallyOn,
   normalizeDayFlag,
   normalizeDayFlags,
+  stripFlagFromHistoryRow,
   weekdayOfDateStr,
 } from '../src/utils/dayFlags.js';
+import { RELEASES } from '../src/whatsNew.js';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
 import { getDayType } from '../src/utils/holidays.js';
 
 function ymd(dt) {
@@ -234,6 +242,93 @@ function makePlainDays(rareCount) {
   assert.equal(isUsuallyOn({ usualWeekday: 4 }, '2026-03-05'), true, 'hint fires on the usual weekday');
   assert.equal(isUsuallyOn({ usualWeekday: 4 }, '2026-03-03'), false, 'hint stays off other days');
   assert.equal(isUsuallyOn({ usualWeekday: null }, '2026-03-05'), false, 'no usual day, no hint');
+}
+
+// ── Boxholder kind, auto-check, true delete (Dec 27, 2026, .55) ─────
+{
+  // The answer is tri-state and survives both naming shapes.
+  assert.equal(normalizeDayFlag({ id: 'x', name: 'ADVO', is_boxholder: true }).isBoxholder, true);
+  assert.equal(normalizeDayFlag({ id: 'x', name: 'ADVO', isBoxholder: false }).isBoxholder, false);
+  assert.equal(normalizeDayFlag({ id: 'x', name: 'ADVO' }).isBoxholder, null,
+    'a flag that never answered reads null, not false');
+  assert.equal(normalizeDayFlag({ id: 'x', name: 'ADVO', is_boxholder: 'yes' }).isBoxholder, null,
+    'a non-boolean answer is no answer');
+  assert.equal(flagIsBoxholderKind({ isBoxholder: true }), true);
+  assert.equal(flagIsBoxholderKind({ isBoxholder: false }), false);
+  assert.equal(flagIsBoxholderKind({ isBoxholder: null }), false);
+  assert.equal(flagIsBoxholderKind(null), false);
+
+  const boxFlag = { id: 'fb', name: 'ADVO', isBoxholder: true };
+  const plainFlag = { id: 'fp', name: 'Newspaper', isBoxholder: false };
+  const unanswered = { id: 'fu', name: 'Old flag', isBoxholder: null };
+
+  // Checking a boxholder-kind flag checks the day's boxholder too.
+  let t = applyFlagToggle({ dayFlags: [], hasBoxholder: false }, boxFlag, true);
+  assert.deepEqual(t.dayFlags, ['fb']);
+  assert.equal(t.hasBoxholder, true, 'the second check cannot be missed');
+  // A plain or unanswered flag never touches the boxholder.
+  t = applyFlagToggle({ dayFlags: [], hasBoxholder: false }, plainFlag, true);
+  assert.equal(t.hasBoxholder, false);
+  t = applyFlagToggle({ dayFlags: [], hasBoxholder: false }, unanswered, true);
+  assert.equal(t.hasBoxholder, false);
+  // Unchecking the flag does not drag the boxholder with it.
+  t = applyFlagToggle({ dayFlags: ['fb'], hasBoxholder: true }, boxFlag, false);
+  assert.deepEqual(t.dayFlags, []);
+  assert.equal(t.hasBoxholder, true, 'the boxholder stays the carrier\'s call');
+  // Checking twice never duplicates the mark.
+  t = applyFlagToggle({ dayFlags: ['fb'], hasBoxholder: true }, boxFlag, true);
+  assert.deepEqual(t.dayFlags, ['fb']);
+
+  // Delete: the day count and the roll-in, on raw history rows.
+  const rows = [
+    { id: 'r1', day_flags: ['fb', 'fp'], has_boxholder: false },
+    { id: 'r2', day_flags: ['fb'], has_boxholder: false },
+    { id: 'r3', day_flags: ['fp'], has_boxholder: true },
+    { id: 'r4', day_flags: [], has_boxholder: false },
+    { id: 'r5', day_flags: null, has_boxholder: false },
+  ];
+  assert.equal(countDaysWithFlag(rows, 'fb'), 2);
+  assert.equal(countDaysWithFlag(rows, 'fp'), 2);
+  assert.equal(countDaysWithFlag(rows, 'nope'), 0);
+  assert.deepEqual(stripFlagFromHistoryRow(rows[0], 'fb', true),
+    { day_flags: ['fp'], has_boxholder: true }, 'boxholder kind rolls its days in');
+  assert.deepEqual(stripFlagFromHistoryRow(rows[0], 'fb', false),
+    { day_flags: ['fp'], has_boxholder: false }, 'plain delete leaves the day plain');
+  assert.deepEqual(stripFlagFromHistoryRow(rows[2], 'fp', false),
+    { day_flags: [], has_boxholder: true }, 'plain delete never clears a boxholder already there');
+  assert.equal(stripFlagFromHistoryRow(rows[3], 'fb', true), null, 'a day without the flag is untouched');
+  assert.equal(stripFlagFromHistoryRow(rows[4], 'fb', true), null);
+
+  // The service carries the delete and the column, with the
+  // missing-column fallback (source pins; the service needs a live
+  // Supabase to run).
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const service = readFileSync(join(root, 'src/services/dayFlagsService.js'), 'utf8');
+  assert.ok(service.includes('export async function deleteDayFlag'), 'service deletes flags');
+  assert.ok(service.includes('export async function countFlagDays'), 'service counts flagged days');
+  assert.ok(service.includes('is_boxholder'), 'service reads and writes the boxholder answer');
+  assert.ok(service.includes('isMissingBoxholderColumn'), 'writes degrade before the migration lands');
+
+  const release = RELEASES.find((r) => r.id === '2026.12.55');
+  assert.ok(release, 'What\'s New 2026.12.55 exists');
+  assert.ok(release.bullets.some((b) => b.includes('boxholder')), '.55 names the boxholder flag');
+  assert.ok(release.bullets.some((b) => b.includes('Days Tracked')), '.55 names the Days Tracked fix');
+  assert.ok(!release.bullets.some((b) => b.includes('—')), 'no em dashes in .55 copy');
+}
+
+// ── Data Summary Days Tracked (Dec 27, 2026, .55) ────────────────────
+// The Settings card must say Days Tracked and count from the same
+// source the History summary counts from, never the store's capped
+// 90-row history length (source pins; the screen needs the app to run).
+{
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const settings = readFileSync(join(root, 'src/components/screens/SettingsScreen.jsx'), 'utf8');
+  assert.ok(settings.includes('Days Tracked'), 'Data Summary label is Days Tracked');
+  assert.ok(!settings.includes('Routes Tracked'), 'the misleading Routes Tracked label is gone');
+  assert.ok(settings.includes('getStreetTimeSummaryByDate'),
+    'the count comes from the street time summary, the History count\'s own source');
+  assert.ok(settings.includes('daysTrackedTotal'),
+    'the card renders the true total, not history.length');
 }
 
 console.log('test-day-flags: all assertions passed');

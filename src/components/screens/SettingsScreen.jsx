@@ -16,7 +16,8 @@ import DeleteRouteDialog from '../shared/DeleteRouteDialog';
 import RouteChangedDialog from '../shared/RouteChangedDialog';
 import { formatRouteChangeDate } from '../../utils/routeChange';
 import { getRouteLocation, saveRouteLocation } from '../../services/weatherService';
-import { listDayFlags, createDayFlag, updateDayFlag } from '../../services/dayFlagsService';
+import { listDayFlags, createDayFlag, updateDayFlag, countFlagDays, deleteDayFlag } from '../../services/dayFlagsService';
+import { getStreetTimeSummaryByDate } from '../../services/streetTimeHistoryService';
 import { MIN_FLAG_DAYS } from '../../services/perRouteModelService';
 import { activeDayFlags, canAddDayFlag, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX, MAX_DAY_FLAGS_PER_ROUTE } from '../../utils/dayFlags';
 import { backfillWeatherForRoute } from '../../services/weatherBackfillService';
@@ -68,12 +69,22 @@ function DisplayModeToggle({ icon: Icon, title, description, checked, onChange }
 // archive a flag that stopped happening, or add a new one. History
 // follows the flag's id, so a rename never orphans past days. The
 // morning check-off itself lives on Today, next to the boxholder.
+// Dec 27, 2026: adding a flag asks whether it is a boxholder (the
+// answer rides the definition; checking a boxholder flag on Today
+// checks the day's boxholder too), and a flag can be deleted for
+// good next to Archive. Deleting a boxholder flag rolls its days
+// into normal boxholder days; a flag that never answered the
+// question gets asked it at delete time.
 function DayFlagsManager({ routeId }) {
   const [flags, setFlags] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [newName, setNewName] = useState('');
   const [newWeekday, setNewWeekday] = useState('');
+  const [newBoxholder, setNewBoxholder] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteCount, setDeleteCount] = useState(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -107,14 +118,38 @@ function DayFlagsManager({ routeId }) {
       const flag = await createDayFlag(routeId, {
         name,
         usualWeekday: newWeekday === '' ? null : parseInt(newWeekday, 10),
+        isBoxholder: newBoxholder === '' ? null : newBoxholder === 'yes',
       });
       if (flag) {
         setFlags((prev) => [...prev, flag]);
         setNewName('');
         setNewWeekday('');
+        setNewBoxholder('');
       }
     } finally {
       setBusy(false);
+    }
+  };
+
+  const startDelete = async (flag) => {
+    setDeleteTarget(flag);
+    setDeleteCount(null);
+    const count = await countFlagDays(routeId, flag.id);
+    setDeleteCount(count);
+  };
+
+  const confirmDelete = async (rollIntoBoxholder) => {
+    if (!deleteTarget || deleteBusy) return;
+    setDeleteBusy(true);
+    try {
+      const result = await deleteDayFlag(routeId, deleteTarget.id, { rollIntoBoxholder });
+      if (result) {
+        setFlags((prev) => prev.filter((f) => f.id !== deleteTarget.id));
+        setDeleteTarget(null);
+        setDeleteCount(null);
+      }
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -129,7 +164,9 @@ function DayFlagsManager({ routeId }) {
         Your own named day markers (a weekly newspaper, ADVO days). Check them off on
         Today next to the boxholder; after {MIN_FLAG_DAYS} flagged days the app learns what the
         day costs in street time. The usual day is only a reminder tag — it never
-        checks the box for you.
+        checks the box for you. If a flag is itself a boxholder, say so when you add
+        it: checking that flag on Today then checks the day's boxholder too, so the
+        second check cannot be missed.
       </p>
 
       {flags.length === 0 && (
@@ -163,6 +200,9 @@ function DayFlagsManager({ routeId }) {
                 <option key={label} value={i}>{label}</option>
               ))}
             </select>
+            {flag.isBoxholder === true && (
+              <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full">boxholder</span>
+            )}
             <button
               type="button"
               disabled={busy}
@@ -171,9 +211,62 @@ function DayFlagsManager({ routeId }) {
             >
               {flag.archived ? 'Restore' : 'Archive'}
             </button>
+            <button
+              type="button"
+              disabled={busy || deleteBusy}
+              onClick={() => startDelete(flag)}
+              className="text-xs text-red-600 font-medium hover:text-red-800"
+            >
+              Delete
+            </button>
           </div>
         ))}
       </div>
+
+      {deleteTarget && (
+        <div className="mt-3 p-3 bg-red-50 border border-red-200 rounded-lg">
+          <p className="text-sm font-semibold text-red-900">Delete {deleteTarget.name} for good?</p>
+          <p className="text-xs text-red-800 mt-1">
+            {deleteCount == null
+              ? 'Counting the days that carry this flag…'
+              : deleteCount === 0
+                ? 'No days carry this flag. '
+                : `${deleteCount} ${deleteCount === 1 ? 'day carries' : 'days carry'} this flag. `}
+            {deleteCount != null && deleteTarget.isBoxholder === true
+              ? 'Those days will become normal boxholder days.'
+              : deleteCount != null && deleteTarget.isBoxholder === false
+                ? 'Those days will become plain days.'
+                : ''}
+          </p>
+          {deleteTarget.isBoxholder == null && deleteCount != null ? (
+            <>
+              <p className="text-xs text-red-800 mt-2">
+                This flag was made before RouteWise asked: was it a door-to-door boxholder?
+              </p>
+              <div className="flex flex-wrap gap-2 mt-2">
+                <Button size="sm" onClick={() => confirmDelete(true)} disabled={deleteBusy}>
+                  Yes, make them boxholder days
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => confirmDelete(false)} disabled={deleteBusy}>
+                  No, just delete it
+                </Button>
+                <Button size="sm" variant="secondary" onClick={() => setDeleteTarget(null)} disabled={deleteBusy}>
+                  Cancel
+                </Button>
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-wrap gap-2 mt-2">
+              <Button size="sm" onClick={() => confirmDelete(deleteTarget.isBoxholder === true)} disabled={deleteBusy || deleteCount == null}>
+                {deleteBusy ? 'Deleting…' : 'Delete flag'}
+              </Button>
+              <Button size="sm" variant="secondary" onClick={() => setDeleteTarget(null)} disabled={deleteBusy}>
+                Cancel
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
 
       {canAddDayFlag(flags) ? (
         <div className="flex flex-wrap items-center gap-2 mt-3">
@@ -195,6 +288,18 @@ function DayFlagsManager({ routeId }) {
             {WEEKDAY_LABELS.map((label, i) => (
               <option key={label} value={i}>{label}</option>
             ))}
+          </select>
+          <label className="text-xs text-gray-600" htmlFor="new-flag-boxholder">Is this a boxholder?</label>
+          <select
+            id="new-flag-boxholder"
+            value={newBoxholder}
+            onChange={(e) => setNewBoxholder(e.target.value)}
+            className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm"
+            aria-label="Is this a boxholder?"
+          >
+            <option value="">Not answered</option>
+            <option value="yes">Yes, a boxholder</option>
+            <option value="no">No</option>
           </select>
           <Button size="sm" onClick={handleAdd} disabled={!newName.trim() || busy}>
             Add flag
@@ -662,6 +767,22 @@ export default function SettingsScreen() {
   const [gloveMode, setGloveMode] = useDisplayPref('gloveMode');
   const [sunlightMode, setSunlightMode] = useDisplayPref('sunlightMode');
   const { history, currentRoute, currentRouteId, routes, loadUserRoutes, activateRoute } = useRouteStore();
+  // Data Summary's Days Tracked (Dec 27, 2026): the TRUE total for the
+  // current route, counted the same way the History summary counts
+  // (every day with worked time on it, history rows plus days that
+  // only have timer records). The store's history is capped at the
+  // most recent 90 rows, so its length is a loading window, never a
+  // total; the card shows a placeholder until the real count lands.
+  const [daysTrackedTotal, setDaysTrackedTotal] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    setDaysTrackedTotal(null);
+    if (!currentRouteId) return undefined;
+    getStreetTimeSummaryByDate(currentRouteId)
+      .then((rows) => { if (!cancelled) setDaysTrackedTotal(Array.isArray(rows) ? rows.length : null); })
+      .catch(() => { if (!cancelled) setDaysTrackedTotal(null); });
+    return () => { cancelled = true; };
+  }, [currentRouteId]);
   const [currentTime, setCurrentTime] = useState(new Date());
   const [showRouteModal, setShowRouteModal] = useState(false);
   const [showAddRouteFlow, setShowAddRouteFlow] = useState(false);
@@ -1092,8 +1213,8 @@ export default function SettingsScreen() {
         </div>
         <div className="space-y-3">
           <div className="flex justify-between items-center p-3 bg-gray-50 rounded-lg">
-            <span className="text-sm font-semibold text-gray-700">Routes Tracked</span>
-            <span className="text-xl font-bold text-gray-900">{history?.length || 0}</span>
+            <span className="text-sm font-semibold text-gray-700">Days Tracked</span>
+            <span className="text-xl font-bold text-gray-900">{daysTrackedTotal == null ? '…' : daysTrackedTotal}</span>
           </div>
           <div className="flex justify-between items-center p-3 bg-gray-50 rounded-lg">
             <span className="text-sm font-semibold text-gray-700">Account Status</span>

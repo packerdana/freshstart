@@ -42,13 +42,69 @@ export function normalizeDayFlag(raw) {
   if (!id || !name) return null;
   const wd = raw.usualWeekday ?? raw.usual_weekday;
   const usualWeekday = Number.isInteger(wd) && wd >= 0 && wd <= 6 ? wd : null;
+  // The boxholder answer, asked once at creation (Dec 27, 2026):
+  // true = this flag IS a boxholder kind of flag, false = it is not,
+  // null = never answered (every flag from before the question
+  // existed). Anything that is not a real boolean reads as null.
+  const bh = raw.isBoxholder ?? raw.is_boxholder;
+  const isBoxholder = bh === true ? true : bh === false ? false : null;
   return {
     id,
     routeId: raw.routeId ?? raw.route_id ?? null,
     name,
     usualWeekday,
+    isBoxholder,
     archived: !!(raw.archived ?? false),
     createdAt: raw.createdAt ?? raw.created_at ?? null,
+  };
+}
+
+/** True only for a flag whose carrier answered yes, it is a boxholder. */
+export function flagIsBoxholderKind(flag) {
+  return !!flag && flag.isBoxholder === true;
+}
+
+/**
+ * One Today check-off, figured purely so it can be unit-tested: the
+ * flag joins or leaves the day's flag list, and checking a
+ * boxholder-kind flag also checks the day's boxholder, so the second
+ * check cannot be missed. The auto-check is a default, not a lock:
+ * unchecking the flag never drags the boxholder with it, and the
+ * carrier can still uncheck the boxholder by hand afterward.
+ */
+export function applyFlagToggle(current, flag, checked) {
+  if (!flag || !flag.id) {
+    return {
+      dayFlags: Array.isArray(current?.dayFlags) ? [...current.dayFlags] : [],
+      hasBoxholder: !!current?.hasBoxholder,
+    };
+  }
+  const cur = Array.isArray(current?.dayFlags) ? current.dayFlags : [];
+  const dayFlags = checked
+    ? [...new Set([...cur, flag.id])]
+    : cur.filter((id) => id !== flag.id);
+  const hasBoxholder = checked && flagIsBoxholderKind(flag) ? true : !!current?.hasBoxholder;
+  return { dayFlags, hasBoxholder };
+}
+
+/** How many history rows (raw route_history shape) carry a flag. */
+export function countDaysWithFlag(rows, flagId) {
+  return (rows || []).filter(
+    (r) => r && Array.isArray(r.day_flags) && r.day_flags.includes(flagId)
+  ).length;
+}
+
+/**
+ * The delete roll-in, figured on one raw route_history row: the flag
+ * id comes off the day, and when the flag was a boxholder kind, the
+ * day becomes a normal boxholder day. Returns the column values to
+ * write, or null when the row does not carry the flag.
+ */
+export function stripFlagFromHistoryRow(row, flagId, rollIntoBoxholder) {
+  if (!row || !Array.isArray(row.day_flags) || !row.day_flags.includes(flagId)) return null;
+  return {
+    day_flags: row.day_flags.filter((id) => id !== flagId),
+    has_boxholder: rollIntoBoxholder ? true : !!row.has_boxholder,
   };
 }
 
