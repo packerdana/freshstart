@@ -6,6 +6,9 @@ import {
   pickEndEvidence,
   isReturnToOfficeWaypoint,
   withRecoveredStamp,
+  withSalvagedStamp,
+  isSalvagedDay,
+  salvageWorthKeeping,
   RECOVERED_EXCLUSION_REASON,
 } from '../utils/recoveredDay';
 import { getOperationCodeRowsForDate } from './streetTimeHistoryService';
@@ -316,6 +319,183 @@ export async function closeOrphanedDay({ orphan, endMs, evidence }) {
 }
 
 /**
+ * What salvage would keep from an orphaned day, figured without
+ * writing anything: the finished office minutes (closed 722
+ * rows, or derived from the route start to the first 721 start,
+ * the same computation the close preview runs, with no finish
+ * time so the open street contributes nothing), the ended PM
+ * minutes, the completed stop count, whether any volumes were
+ * recorded, and the worth-keeping verdict the card gates on.
+ */
+export async function getOrphanSalvagePreview(orphan) {
+  const day = await loadOrphanDay(orphan);
+  const totals = computeDayTotals(day, null);
+  const completedStops = (day.waypoints || [])
+    .filter((w) => w?.status === 'completed' && w?.delivery_time).length;
+  const e = day.existing;
+  const hasVolumes = !!e && ['dps', 'flats', 'letters', 'parcels', 'sprs']
+    .some((k) => (Number(e[k]) || 0) > 0);
+  return {
+    officeMinutes: totals.officeMinutes,
+    pmOfficeMinutes: totals.pmOfficeMinutes,
+    completedStops,
+    hasVolumes,
+    worthKeeping: salvageWorthKeeping({
+      officeMinutes: totals.officeMinutes,
+      hasVolumes,
+      completedStops,
+    }),
+  };
+}
+
+/**
+ * Salvage an orphaned day (team proposal
+ * orphan-delete-salvage-proposal-2026-12-27.md; Dana approved
+ * Dec 27, 2026): the primary "I don't know when I finished"
+ * resolution. The unknown on the day is one number, when street
+ * time ended, so salvage keeps the finished facts (the morning
+ * office time, the autosaved volumes, the completed stops),
+ * drops the street time and the day's OPEN timer rows, and
+ * stamps the day salvaged in its daily_log.
+ *
+ * The day is deliberately NOT excluded from averages: the
+ * office pair selector and the waypoint segment sampler key
+ * off that flag, and the salvaged day exists to feed them.
+ * Street consumers reject the day on their own (no street
+ * time, no clock-out), and the paid path counts the finished
+ * parts under its salvaged branch (utils/routeStats.js).
+ *
+ * Order is deliberate, as with the delete: the save and the
+ * street-time clearing land BEFORE the open timer rows are
+ * removed, because detection keys on the open 721. A failure
+ * anywhere leaves the day an orphan the card offers again,
+ * never a half-saved day out of the card's reach. Guards: the
+ * day must still be orphaned, and it must hold something worth
+ * keeping (the same test the card gates on).
+ */
+export async function salvageOrphanedDay(orphan) {
+  if (!orphan?.routeId || !orphan?.date) throw new Error('Missing orphaned day');
+  const { routeId, date } = orphan;
+
+  const day = await loadOrphanDay(orphan);
+  const { rows, waypoints, existing, route } = day;
+
+  const stillOrphaned = (rows || []).some((r) => r.code === '721' && !r.end_time);
+  if (!stillOrphaned) {
+    throw new Error('This day is no longer open, so there is nothing to save.');
+  }
+
+  // Finished parts only: no finish time, so the open street
+  // contributes nothing to the totals read here.
+  const totals = computeDayTotals(day, null);
+  const completedStops = (waypoints || [])
+    .filter((w) => w?.status === 'completed' && w?.delivery_time).length;
+  const hasVolumes = !!existing && ['dps', 'flats', 'letters', 'parcels', 'sprs']
+    .some((k) => (Number(existing[k]) || 0) > 0);
+  if (!salvageWorthKeeping({
+    officeMinutes: totals.officeMinutes,
+    hasVolumes,
+    completedStops,
+  })) {
+    throw new Error('There is nothing finished to keep from this day.');
+  }
+
+  const dailyLog = withSalvagedStamp(existing?.dailyLog || null, {
+    salvagedAtMs: Date.now(),
+    officeMinutes: totals.officeMinutes,
+    pmOfficeMinutes: totals.pmOfficeMinutes,
+    completedStops,
+  });
+
+  // The morning snapshot's office prediction, so the office
+  // learning pair is complete (actual against predicted). A day
+  // that captured no snapshot saves 0 here and its pair is
+  // skipped by the selector's own plausibility rules; the day
+  // still counts for pay and percent-to-standard inputs that do
+  // not need the pair.
+  const snap = dailyLog?.morningPrediction && dailyLog.morningPrediction.date === date
+    ? dailyLog.morningPrediction
+    : null;
+
+  const tourLengthMinutes = route.tourLength * 60;
+  const historyData = {
+    date,
+    dps: existing?.dps || 0,
+    flats: existing?.flats || 0,
+    letters: existing?.letters || 0,
+    parcels: existing?.parcels || 0,
+    sprs: existing?.sprs || 0,
+    curtailed: existing?.curtailed || 0,
+    curtailedLetters: existing?.curtailedLetters || 0,
+    curtailedFlats: existing?.curtailedFlats || 0,
+    safetyTalk: existing?.safetyTalk || 0,
+    officeTime: totals.officeMinutes,
+    streetTime: null,
+    pmOfficeTime: totals.pmOfficeMinutes,
+    overtime: Math.max(0, totals.officeMinutes + totals.pmOfficeMinutes - tourLengthMinutes),
+    actualLeaveTime: totals.first721StartMs != null ? hhmm(totals.first721StartMs) : null,
+    actualClockOut: null,
+    streetTimerStartTime: totals.first721StartMs != null ? new Date(totals.first721StartMs).toISOString() : null,
+    predictedOfficeTime: snap?.officeMinutes ?? 0,
+    auxiliaryAssistance: existing?.auxiliaryAssistance || false,
+    assistanceMinutes: existing?.assistanceMinutes ?? null,
+    mailNotDelivered: existing?.mailNotDelivered || false,
+    notes: existing?.notes ?? null,
+    hasBoxholder: existing?.hasBoxholder || false,
+    casedBoxholder: existing?.casedBoxholder || false,
+    casedBoxholderType: existing?.casedBoxholderType || null,
+    dayFlags: existing?.dayFlags || [],
+    dailyLog,
+  };
+
+  const waypointsForSave = (waypoints || []).map((w) => ({
+    id: w.id,
+    name: w.address,
+    order: w.sequence_number,
+    status: w.status,
+    completedAt: w.delivery_time,
+  }));
+
+  const saved = await saveRouteHistory(routeId, historyData, waypointsForSave);
+
+  // saveRouteHistory stores street_time as a number (0 when the
+  // caller passes none). A salvaged day's street time is not
+  // zero, it is not recorded, and the distinction is the whole
+  // point of the day, so clear the column back to empty and
+  // read it back to prove it.
+  const { error: clearError } = await supabase
+    .from('route_history')
+    .update({ street_time: null })
+    .eq('route_id', routeId)
+    .eq('date', date);
+  if (clearError) throw clearError;
+  const after = await getTodayRouteHistory(routeId, date).catch(() => null);
+  if (!after || !isSalvagedDay(after) || after.streetTime != null) {
+    throw new Error('The day saved, but its street time could not be cleared. It is still open above; try again.');
+  }
+
+  // Last, the open timer rows go: the open 721 segments and any
+  // other dangling open row for the date (an unended mid-day
+  // 722, an open break). Closed rows of every code stay; they
+  // are finished facts. Detection keys on the open 721, so once
+  // these are gone the card never offers the day again.
+  const { data: removed, error: removeError } = await supabase
+    .from('operation_codes')
+    .delete()
+    .eq('route_id', routeId)
+    .eq('date', date)
+    .is('end_time', null)
+    .select('id');
+  if (removeError) throw removeError;
+  const openCount = (rows || []).filter((r) => !r.end_time).length;
+  if ((removed || []).length !== openCount) {
+    throw new Error('The day saved, but some of its open timers could not be removed. It may be offered again; saving it again is safe.');
+  }
+
+  return saved;
+}
+
+/**
  * Delete an orphaned day outright (Dana's follow-up, Dec 27,
  * 2026, asked for after he used the close card live that
  * morning): the carrier who does not know when the day ended
@@ -408,3 +588,4 @@ export async function deleteOrphanedDay(orphan) {
 
   return true;
 }
+

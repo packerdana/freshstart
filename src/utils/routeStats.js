@@ -62,13 +62,29 @@
  *    averages never see it. paidMinutesOfDay and usableDays keep
  *    it out, so the 3996 card, the model, and every learning
  *    input never see the reconstructed finish.
+ *  - Salvaged days (Dec 27, 2026): a forgotten day the carrier
+ *    could not close at all, saved for its finished parts only
+ *    (office time, volumes, completed stops) with the street
+ *    time dropped and a salvaged stamp in its daily_log. Pay
+ *    counts the finished parts (office plus ended PM, closed
+ *    helping riding the caller's map as on any day) and never a
+ *    street minute and never a fill: the carrier really cased
+ *    that mail, and filling the street would invent hours
+ *    nobody knows. The day is NOT excluded from averages (the
+ *    stamp carries the meaning, not the flag, so the office
+ *    pair selector and the waypoint sampler still learn from
+ *    it), but paidMinutesOfDay and usableDays reject it on the
+ *    missing street time alone, so no street average, model
+ *    input, or 3996 figure ever sees it. If the day is later
+ *    excluded for another cause, the paid path honors that
+ *    exclusion like any other day's.
  *
  * Nothing here ranks carriers or scores anyone against a standard.
  * It is one route's own days, counted plainly.
  */
 
 import { lunchDeduction, isNoLunch, grossDayMinutes, shortDayReasonOf, markExcludesFromAverages } from './dayMarks.js';
-import { isRecoveredDay, RECOVERED_EXCLUSION_REASON } from './recoveredDay.js';
+import { isRecoveredDay, isSalvagedDay, RECOVERED_EXCLUSION_REASON } from './recoveredDay.js';
 
 // Default lunch length when a caller does not pass the route's own
 // (routes.lunch_duration). Kept exported: paidCrossings still reads
@@ -188,8 +204,38 @@ export function paidMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES, helpingMinut
  * guard lifts, because a carrier who confirms a near-zero close
  * for an accidental 721 tap has explained the short street time
  * the same way a mark explains a short day.
+ *
+ * A SALVAGED day (Dec 27, 2026: End Tour forgotten and the
+ * finish unknowable, the day saved for its finished parts with
+ * the street time dropped; utils/recoveredDay.js) gets its own
+ * branch above the recovered one: office plus ended PM, the
+ * lunch rule on the street-less gross, no street minutes and
+ * no fill. See the header note for the full ruling.
  */
 export function paidHoursMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES, helpingMinutes = 0) {
+  if (isSalvagedDay(day)) {
+    // Salvaged (Dec 27, 2026): finished parts only. The stamp
+    // never sets exclude_from_averages, so an exclusion flag on
+    // a salvaged day is a later decision by someone else, and
+    // the paid path honors it the way paidMinutesOfDay honors
+    // any excluded day. Street time is not read at all: not
+    // counted, and not allowed to disqualify the day either.
+    // The implausibility guards on the parts that ARE claimed
+    // stay in force. Lunch runs on the street-less gross (the
+    // one rule, utils/dayMarks.js); an office-only gross sits
+    // under the six-hour floor in practice, so it takes nothing.
+    if (day?.excludeFromAverages || day?.exclude_from_averages) return null;
+    const am722 = num(day.officeTime ?? day.office_time);
+    const pm744 = num(day.pmOfficeTime ?? day.pm_office_time);
+    if (am722 > 240) return null;
+    if (pm744 < 0 || pm744 > 180) return null;
+    const own = am722 + pm744;
+    const help = Math.max(0, num(helpingMinutes));
+    const gross = grossDayMinutes({ '722': am722, '744': pm744, '736': help });
+    const net = own - lunchDeduction({ grossMinutes: gross, lunchMinutes, noLunch: isNoLunch(day) });
+    if (net <= 0 || net > 16 * 60) return null;
+    return net;
+  }
   if (isRecoveredDay(day)) {
     if (day?.excludeFromAverages || day?.exclude_from_averages) {
       const reason = day?.exclusionReason ?? day?.exclusion_reason ?? null;
@@ -244,12 +290,23 @@ export function hasAssistance(day) {
  * null when no clean day exists; the Stats card then does not render.
  */
 export function bestPerformanceDay(days) {
-  const eligible = (days || []).filter((day) => day && !hasAssistance(day));
+  // A day with no recorded street time (a salvaged day, whose
+  // street was dropped because nobody knows when it ended) is
+  // never eligible: it has no street performance to be best at.
+  // Pinned explicitly (Dec 27, 2026) rather than left to the old
+  // missing-value fallback, which read a missing street time as
+  // 999999 and would have let a street-less day "win" a history
+  // containing nothing else.
+  const recordedStreet = (day) => {
+    const n = Number(day?.streetTime ?? day?.street_time);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  };
+  const eligible = (days || []).filter(
+    (day) => day && !hasAssistance(day) && recordedStreet(day) != null
+  );
   if (!eligible.length) return null;
   return eligible.reduce((best, day) => {
-    const streetTime = day.streetTime || day.street_time || 999999;
-    const bestTime = best.streetTime || best.street_time || 999999;
-    return streetTime < bestTime ? day : best;
+    return recordedStreet(day) < recordedStreet(best) ? day : best;
   }, eligible[0]);
 }
 

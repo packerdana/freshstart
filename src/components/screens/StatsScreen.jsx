@@ -28,6 +28,7 @@ import { deriveOfficeTimeMinutes, findFirst721 } from '../../utils/deriveOfficeT
 import { buildExpandedDayHistoryRows, shouldUseFixedCoreRows } from '../../utils/dayHistoryDisplay';
 import { isSidewaysDay } from '../../utils/sideways';
 import { lunchDeduction, isNoLunch } from '../../utils/dayMarks';
+import { isSalvagedDay } from '../../utils/recoveredDay';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate } from '../../utils/offRoute';
 import { Clock, TrendingUp, Calendar, Package, Timer, Target, Activity, Award, AlertTriangle, Shield, Trophy, History as HistoryIcon } from 'lucide-react';
@@ -559,6 +560,13 @@ export default function StatsScreen() {
     if (!history || history.length === 0) return null;
 
     const days = history.filter((d) => {
+      // A salvaged day (street time dropped, finished parts kept)
+      // is not an average full day: leaving it in would quietly
+      // shrink this composition by a street time nobody claimed
+      // (team proposal, Dec 27, 2026). Its office minutes still
+      // count where office time is measured on its own (the
+      // office pace pairs), just not in an all-in day average.
+      if (isSalvagedDay(d)) return false;
       const st = d.streetTimeNormalized ?? d.street_time_normalized ?? d.streetTime ?? d.street_time;
       const hasAny = (d.officeTime ?? d.office_time ?? 0) > 0 || (st ?? 0) > 0 || (d.pmOfficeTime ?? d.pm_office_time ?? 0) > 0;
       return hasAny;
@@ -1454,6 +1462,11 @@ export default function StatsScreen() {
                         {isSidewaysDay(hist) ? (
                           <p className="inline-block text-xs font-bold text-amber-800 bg-amber-100 border border-amber-300 rounded px-1.5 py-0.5 mt-1">
                             Day went sideways
+                          </p>
+                        ) : null}
+                        {isSalvagedDay(hist) ? (
+                          <p className="inline-block text-xs font-bold text-teal-800 bg-teal-100 border border-teal-300 rounded px-1.5 py-0.5 mt-1 ml-1">
+                            Salvaged day: street time not recorded
                           </p>
                         ) : null}
                         <p className="text-sm text-gray-600 mt-0.5">Route time: {formatMinutesAsTime(Math.round(total))}</p>

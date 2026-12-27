@@ -235,19 +235,82 @@ export function isOrphanSnoozed(snoozedOnKey, todayKey) {
 }
 
 /**
- * The delete path's words (Dana's follow-up, Dec 27, 2026, after
- * using the card live that morning): a carrier who does not know
- * when the day ended cannot honestly close it, so the card offers
- * a way to remove the day instead. The link names the carrier's
- * situation, not the action; the action is named on the
- * confirmation step, where the cost is stated plainly first.
- * Deleting is always two steps: the link only opens the
- * confirmation, and nothing is removed until the carrier
- * confirms there. `dayLabel` is the card's own label for the
- * day ("yesterday", or a long date like "Friday, December 25").
+ * The "I don't know" path's words (Dana's follow-up, Dec 27,
+ * 2026, after using the card live that morning): a carrier who
+ * does not know when the day ended cannot honestly close it.
+ * Since 2026.12.44 the link names the carrier's situation and
+ * leads to SALVAGE first (save what is finished; the team
+ * proposal orphan-delete-salvage-proposal-2026-12-27.md, Dana
+ * approved the same day), and the whole-day delete sits one
+ * level deeper, from the salvage step. Deleting is always two
+ * steps: nothing is removed until the carrier confirms on the
+ * delete step, where the cost is stated plainly first, now
+ * including the truth that deleting also throws away the
+ * finished office time and mail counts salvage would have kept.
+ * `dayLabel` is the card's own label for the day ("yesterday",
+ * or a long date like "Friday, December 25").
  */
 export const ORPHAN_DELETE_LINK_TEXT = "I don't know when I finished";
 
 export function orphanDeleteConfirmText(dayLabel) {
-  return `Deleting ${dayLabel} removes the whole day for good. It will not appear in your History, it will not count in your pay, and there is no way to bring it back.`;
+  return `Deleting ${dayLabel} removes the whole day for good. It also throws away your office time and your mail counts for that day. It will not appear in your History, it will not count in your pay, and there is no way to bring it back.`;
 }
+
+/**
+ * Salvage (2026.12.44): the primary "I don't know" resolution.
+ * The unknown on an orphaned day is one number, when street
+ * time ended. The finished facts around it (the morning office
+ * time, derived from the route start to the recorded street
+ * start; the autosaved volumes; every completed stop's real
+ * time) are real work and real data, so salvage keeps them,
+ * drops the street time and the open timer rows, and stamps the
+ * day salvaged in its daily_log. It deliberately does NOT set
+ * exclude_from_averages: the office pair selector
+ * (departPrediction.usableOfficeDayPairs) and the waypoint
+ * segment sampler (waypointHistoryService's exclusion set) both
+ * key off that flag, and flagging the day would blind the two
+ * consumers salvage exists to feed. Every street consumer
+ * rejects a street-less day on its own evidence (the 120-minute
+ * floor in paidMinutesOfDay and the street cleaning, the
+ * missing clock-out in the accuracy report), so nothing
+ * street-shaped leaks in.
+ */
+export function withSalvagedStamp(dailyLog, { salvagedAtMs, officeMinutes, pmOfficeMinutes, completedStops } = {}) {
+  return {
+    ...(dailyLog || {}),
+    salvaged: {
+      salvagedAt: salvagedAtMs != null ? new Date(salvagedAtMs).toISOString() : null,
+      dropped: 'street time',
+      officeMinutes: officeMinutes != null ? Math.round(officeMinutes) : null,
+      pmOfficeMinutes: pmOfficeMinutes != null ? Math.round(pmOfficeMinutes) : null,
+      completedStops: completedStops != null ? completedStops : null,
+    },
+  };
+}
+
+/** True when the day carries the salvaged stamp. */
+export function isSalvagedDay(day) {
+  return !!logOf(day)?.salvaged;
+}
+
+/**
+ * Salvage is only offered when there is something worth
+ * keeping: a finished office time, recorded volumes, or at
+ * least one completed stop. A day with none of those has
+ * nothing to save, and the card says so plainly and offers
+ * only Close or Delete (the proposal's worth-keeping test).
+ */
+export function salvageWorthKeeping({ officeMinutes = 0, hasVolumes = false, completedStops = 0 } = {}) {
+  return (Number(officeMinutes) || 0) > 0 || !!hasVolumes || (Number(completedStops) || 0) > 0;
+}
+
+export const ORPHAN_SALVAGE_BODY =
+  'Keep the parts that are finished. Your office time, your mail counts, and your finished stops stay. The street time comes out, because nobody knows when it ended. This day will not count in your street averages.';
+
+export const ORPHAN_SALVAGE_STEER =
+  'If you roughly know when you finished, Close keeps more of your day.';
+
+export const ORPHAN_SALVAGE_EMPTY_TEXT =
+  'There is nothing finished to keep from this day. No office time, no mail counts, and no finished stops were recorded for it, so the choices are closing it with a finish time or deleting the whole day.';
+
+export const ORPHAN_SALVAGE_DELETE_LINK_TEXT = 'Delete the whole day instead';

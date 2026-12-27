@@ -1,4 +1,5 @@
 import { isNoLunch, shortDayReasonOf, lunchDeduction, grossDayMinutes } from './dayMarks.js';
+import { isSalvagedDay } from './recoveredDay.js';
 
 // Merge Daily Timeline days from BOTH tables.
 //
@@ -64,6 +65,7 @@ export function emptyDay(date, routeId = null) {
     codes: { '722': 0, '721': 0, '736': 0, '732': 0, '744': 0 },
     exclude_from_averages: false,
     exclusion_reason: null,
+    salvaged: false,
     daily_log: null,
     no_lunch: false,
     short_day_reason: null,
@@ -96,6 +98,11 @@ export function mergeHistoryDays({ operationCodes = [], routeHistory = [], route
     d.from_route_history = true;
     d.exclude_from_averages = !!r.exclude_from_averages;
     d.exclusion_reason = r.exclusion_reason || null;
+    // A salvaged day (street time dropped, finished parts kept)
+    // carries its meaning in the daily_log stamp, NOT in the
+    // exclusion flag; the timeline reads the stamp to label it,
+    // so a street-less day reads as salvaged, not broken.
+    d.salvaged = isSalvagedDay(r);
     d.daily_log = r.daily_log || r.dailyLog || null;
     d.auxiliary_assistance = !!r.auxiliary_assistance;
     d.assistance_minutes = num(r.assistance_minutes);

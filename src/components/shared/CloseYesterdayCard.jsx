@@ -4,12 +4,22 @@ import Card from './Card';
 import Button from './Button';
 import { formatTimeAMPM, parseLocalDate } from '../../utils/time';
 import { getLocalYesterdayKey } from '../../utils/dateKey';
-import { evidenceSentence, ORPHAN_DELETE_LINK_TEXT, orphanDeleteConfirmText } from '../../utils/recoveredDay';
+import {
+  evidenceSentence,
+  ORPHAN_DELETE_LINK_TEXT,
+  orphanDeleteConfirmText,
+  ORPHAN_SALVAGE_BODY,
+  ORPHAN_SALVAGE_STEER,
+  ORPHAN_SALVAGE_EMPTY_TEXT,
+  ORPHAN_SALVAGE_DELETE_LINK_TEXT,
+} from '../../utils/recoveredDay';
 import {
   getOrphanEvidence,
   previewOrphanClose,
   closeOrphanedDay,
   deleteOrphanedDay,
+  getOrphanSalvagePreview,
+  salvageOrphanedDay,
 } from '../../services/recoveredDayService';
 
 /**
@@ -31,19 +41,30 @@ import {
  * The same sanity warnings End Tour shows apply to the saved
  * totals: an unusual recovered day asks before it saves.
  *
- * The delete path (Dana's follow-up, Dec 27, 2026, after he used
- * this card live that morning): a carrier who does not know when
- * the day ended cannot honestly close it, so a quiet link,
- * "I don't know when I finished," opens a confirmation that
- * names what deleting means (no History, no pay, no way back)
- * before anything is removed. Two steps, always: the link alone
- * deletes nothing. It exists only here, on a never-completed
- * day; there is no delete for completed days or History entries.
+ * The "I don't know" path (Dana's follow-up, Dec 27, 2026,
+ * after he used this card live that morning, and the team
+ * proposal orphan-delete-salvage-proposal-2026-12-27.md): a
+ * carrier who does not know when the day ended cannot honestly
+ * close it. The quiet link, "I don't know when I finished,"
+ * leads to SALVAGE first: save what is finished (office time,
+ * mail counts, finished stops), drop the street time, stamp
+ * the day salvaged. The whole-day delete sits one level deeper,
+ * from the salvage step, for a day that should not exist at
+ * all; its confirmation states the fuller cost (the finished
+ * parts go too) before anything is removed. Deleting is
+ * always two steps: the link alone deletes nothing. Both paths
+ * exist only here, on a never-completed day; there is no
+ * delete for completed days or History entries. Salvage is
+ * only offered when the day holds something worth keeping;
+ * otherwise the card says so and offers only Close or Delete.
  */
 export default function CloseYesterdayCard({ orphan, routeLabel, onClosed, onDeleted, onSnooze }) {
   const [evidence, setEvidence] = useState(null);
   const [evidenceLoaded, setEvidenceLoaded] = useState(false);
+  const [salvagePreview, setSalvagePreview] = useState(null);
+  const [salvageLoaded, setSalvageLoaded] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
+  const [showSalvage, setShowSalvage] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [timeValue, setTimeValue] = useState('');
   const [busy, setBusy] = useState(false);
@@ -78,6 +99,19 @@ export default function CloseYesterdayCard({ orphan, routeLabel, onClosed, onDel
         }
       } finally {
         if (!cancelled) setEvidenceLoaded(true);
+      }
+    })();
+    (async () => {
+      try {
+        const preview = await getOrphanSalvagePreview(orphan);
+        if (!cancelled) setSalvagePreview(preview);
+      } catch (e) {
+        if (!cancelled) {
+          console.warn('[CloseYesterdayCard] Salvage preview failed:', e?.message || e);
+          setSalvagePreview(null);
+        }
+      } finally {
+        if (!cancelled) setSalvageLoaded(true);
       }
     })();
     return () => { cancelled = true; };
@@ -136,6 +170,19 @@ export default function CloseYesterdayCard({ orphan, routeLabel, onClosed, onDel
       onClosed?.(orphan);
     } catch (e) {
       console.error('[CloseYesterdayCard] Close failed:', e);
+      setError(`That did not save: ${e?.message || 'unknown error'}. The day is still open; try again.`);
+      setBusy(false);
+    }
+  };
+
+  const handleSalvage = async () => {
+    try {
+      setBusy(true);
+      setError(null);
+      await salvageOrphanedDay(orphan);
+      onClosed?.(orphan);
+    } catch (e) {
+      console.error('[CloseYesterdayCard] Salvage failed:', e);
       setError(`That did not save: ${e?.message || 'unknown error'}. The day is still open; try again.`);
       setBusy(false);
     }
@@ -213,6 +260,69 @@ export default function CloseYesterdayCard({ orphan, routeLabel, onClosed, onDel
             </Button>
           </div>
         </div>
+      ) : showSalvage ? (
+        <div className="mt-4 rounded-lg border border-amber-300 bg-white p-3">
+          {!salvageLoaded ? (
+            <p className="text-sm text-gray-800">Checking what is finished from that day...</p>
+          ) : salvagePreview?.worthKeeping ? (
+            <>
+              <p className="text-sm font-bold text-gray-900">Save what is finished</p>
+              <p className="text-sm text-gray-800 mt-1">{ORPHAN_SALVAGE_BODY}</p>
+              {(() => {
+                const found = [];
+                if (salvagePreview.officeMinutes > 0) found.push(`${salvagePreview.officeMinutes} minutes of office time`);
+                if (salvagePreview.pmOfficeMinutes > 0) found.push(`${salvagePreview.pmOfficeMinutes} minutes of PM office time`);
+                if (salvagePreview.completedStops > 0) {
+                  found.push(`${salvagePreview.completedStops} finished stop${salvagePreview.completedStops === 1 ? '' : 's'}`);
+                }
+                return found.length ? (
+                  <p className="text-sm text-gray-800 mt-2">
+                    Found for {isYesterday ? 'yesterday' : 'that day'}: {found.join(', ')}.
+                  </p>
+                ) : null;
+              })()}
+              <p className="text-sm text-gray-800 mt-2">{ORPHAN_SALVAGE_STEER}</p>
+              <div className="flex gap-2 mt-3">
+                <Button onClick={handleSalvage} disabled={busy} className="flex-1">
+                  {busy ? 'Saving...' : 'Save what is finished'}
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => { setShowSalvage(false); setError(null); }}
+                  disabled={busy}
+                  className="flex-1"
+                >
+                  Go back
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="text-sm font-bold text-gray-900">Save what is finished</p>
+              <p className="text-sm text-gray-800 mt-1">{ORPHAN_SALVAGE_EMPTY_TEXT}</p>
+              <div className="flex gap-2 mt-3">
+                <Button
+                  variant="secondary"
+                  onClick={() => { setShowSalvage(false); setError(null); }}
+                  disabled={busy}
+                  className="flex-1"
+                >
+                  Go back
+                </Button>
+              </div>
+            </>
+          )}
+          {salvageLoaded ? (
+            <button
+              type="button"
+              onClick={() => { setError(null); setShowSalvage(false); setConfirmingDelete(true); }}
+              disabled={busy}
+              className="mt-3 w-full text-center text-sm font-medium text-red-700 underline disabled:opacity-50"
+            >
+              {ORPHAN_SALVAGE_DELETE_LINK_TEXT}
+            </button>
+          ) : null}
+        </div>
       ) : (
         <>
           <div className="flex flex-col gap-2 mt-4">
@@ -240,7 +350,7 @@ export default function CloseYesterdayCard({ orphan, routeLabel, onClosed, onDel
           </div>
           <button
             type="button"
-            onClick={() => { setError(null); setConfirmingDelete(true); }}
+            onClick={() => { setError(null); setShowSalvage(true); }}
             disabled={busy}
             className="mt-3 w-full text-center text-sm font-medium text-gray-600 underline disabled:opacity-50"
           >

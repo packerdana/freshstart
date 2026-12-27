@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.44',
+    date: 'December 27, 2026',
+    bullets: [
+      'Forgot to hit End Tour and cannot remember when you finished? The Close yesterday card can now save what is finished instead: tap "I don\'t know when I finished" and your office time, mail counts, and finished stops stay. Only the street time comes out, because nobody knows when it ended.',
+      'A day saved that way still pays you for the office work you really did, and its office and stop times still teach your route\'s numbers. It stays out of your street averages, because its street time is not recorded.',
+      'Deleting the whole day is still there, one step deeper, for a day that should not exist at all, and closing with a finish time works exactly as before.',
+    ],
+  },
+  {
     id: '2026.12.43',
     date: 'December 27, 2026',
     bullets: [

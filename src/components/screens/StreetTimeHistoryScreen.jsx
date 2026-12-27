@@ -661,6 +661,11 @@ export default function StreetTimeHistoryScreen() {
     {shortDayMarkLabel(item.short_day_reason)}
   </p>
 )}
+{item.salvaged && (
+  <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded">
+    Salvaged day: street time not recorded
+  </p>
+)}
 {(routeNotesByDate.get(item.date) || []).length > 0 && (
   <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-gray-700 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded">
     <NotebookPen className="w-3 h-3" />
