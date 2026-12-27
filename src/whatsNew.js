@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.38',
+    date: 'December 27, 2026',
+    bullets: [
+      'The PM office time (744) in your estimate now uses your route\'s typical day, the middle value of your recent days, instead of a high-end figure. The team backtested it over the year\'s route history first: the middle value missed by about 2 minutes where the high-end figure missed by about 5 and a half, because the high end was padding every day for the worst ones.',
+      'The number that changed is your point estimate, the expected finish. It should sit closer to how your days usually end.',
+      'The later play-it-safe clock-out keeps its cushion on purpose, so the number you quote your supervisor does not move earlier. Nothing else about your predictions changed.',
+    ],
+  },
+  {
     id: '2026.12.37',
     date: 'December 27, 2026',
     bullets: [

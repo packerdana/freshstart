@@ -532,18 +532,25 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
   let clockOutTime = addMinutes(leaveOfficeTime, headlineStreetTime + deviations.totalDeviationMinutes);
   let pointClockOutTime = addMinutes(leaveOfficeTime, totalStreetTime + deviations.totalDeviationMinutes);
 
-  // Estimate PM office (744) from history, capped at P85 so "helping
-  // others" outliers don't inflate the route prediction, and samples
-  // over the app's 60-minute 744 validity limit are left out.
+  // Estimate PM office (744) from history: the point estimate is
+  // the route MEDIAN of the recent plausible samples (prediction
+  // study recommendation 3, Dec 27, 2026: the median's median
+  // absolute error was 2.0 minutes against 5.5 for the P85 figure,
+  // which overpredicts a typical day by about 4 to 5), and samples
+  // over the app's 60-minute 744 validity limit are left out, so
+  // "helping others" outliers and timer accidents reach neither
+  // figure. P85 is still computed, but only as the safe headline's
+  // cushion (the add at the end of this function).
   // FIXED Dec 17, 2026: this used to be skipped entirely when
   // breakStatus.allBreaksDone — which TodayScreen set true after ANY
   // break was taken and finished — so taking a 10-minute break made
   // PM office vanish from clock-out. 744 is work waiting back at the
   // office; breaks on the street do not make it go away. The old
-  // 60-minute-gap worry behind that gate is handled by the P85 cap
-  // and the sample limit here, not by dropping 744.
+  // 60-minute-gap worry behind that gate is handled by the sample
+  // limit here, not by dropping 744.
   const pmOffice = typicalPmOfficeMinutes(history);
   const pmOfficeAvg = pmOffice.avg;
+  const pmOfficeMedian = pmOffice.median;
   const pmOfficeP85 = pmOffice.p85;
   const pmOfficeUsed = pmOffice.used;
 
@@ -623,10 +630,17 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
     }
   }
 
-  // Add capped PM office time (744) at the end.
+  // Add PM office time (744) at the end, split by estimate kind
+  // (recommendation 3): the point clock-out gets the median, the
+  // expected 744. The safe headline gets the P85 figure instead,
+  // as its labeled cushion, so the supervisor number cannot move
+  // earlier through this change: before, both numbers carried
+  // min(avg, P85), and P85 is never below that.
   if (pmOfficeUsed > 0) {
-    clockOutTime = addMinutes(clockOutTime, pmOfficeUsed);
     pointClockOutTime = addMinutes(pointClockOutTime, pmOfficeUsed);
+  }
+  if (pmOfficeP85 > 0) {
+    clockOutTime = addMinutes(clockOutTime, pmOfficeP85);
   }
 
   const tourLengthMinutes = routeConfig.tourLength * 60;
@@ -659,6 +673,7 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
     clockOutTime,
     overtime,
     pmOfficeTime: pmOfficeUsed,
+    pmOfficeTimeMedian: pmOfficeMedian,
     pmOfficeTimeAvg: pmOfficeAvg,
     pmOfficeTimeP85: pmOfficeP85,
     prediction: streetPrediction,
