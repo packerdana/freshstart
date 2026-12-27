@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.33',
+    date: 'December 27, 2026',
+    bullets: [
+      'A short day you marked no longer vanishes from your paid-hours totals. Before, a day with under two hours of street time was thrown out of the workweek count completely, even when you had marked exactly why it was short.',
+      'Marked annual or sick leave now counts a full paid 8 in the workweek totals, because the leave fills the rest of the day. Marked LWOP or left early counts the hours you worked, and that is all.',
+      'A short day with no mark on it is still left out. That guard is what catches a forgotten timer, and it keeps its job.',
+      'The leave fill is a pay figure only. Your averages and the model never see it; they keep learning from the hours you actually worked.',
+    ],
+  },
+  {
     id: '2026.12.32',
     date: 'December 27, 2026',
     bullets: [

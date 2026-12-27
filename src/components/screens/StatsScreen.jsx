@@ -902,7 +902,9 @@ export default function StatsScreen() {
         <p className="text-xs text-gray-500 mt-3">
           The paid total splits two ways, and both parts are paid: time on your own route (722 + 721 + 744
           minus lunch on days over six hours) and time helping other routes (recorded relay assistance and
-          collections). Together they are the total above. NS-day work, leave and training are not in this
+          collections). Together they are the total above. A short day marked annual or sick leave counts a
+          full paid 8 here, because the leave fills the rest of the day; a short day marked LWOP or left
+          early counts the hours worked. NS-day work, leave and training are not in this
           log, so payroll can differ. Pay-period totals need one known pay period start date, so no period
           total is guessed here.
         </p>
