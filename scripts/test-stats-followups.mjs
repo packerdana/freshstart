@@ -138,4 +138,89 @@ console.log('item 3 (average-day 744 median) ok');
 }
 console.log('item 4 (accuracy report capture grading) ok');
 
+// --- 5. Item 58 (.64): records respect exclusions + Packages record --
+// Dana found his Parcels record (333, Nov 18, 2026) sitting on a day
+// he had already excluded from averages, whose saved split was the
+// combined scanner total in the parcels box. Two rulings, Dec 27,
+// 2026: a day marked off holds no record, and the card gains a
+// Packages record (parcels + SPRs combined; parcels are the
+// bigger-than-a-shoebox pieces, SPRs the small ones).
+{
+  const { calculateRecordDays, formatRecordValue } = await import('../src/services/recordStatsService.js');
+
+  // The Dana-shaped fixture: the excluded Nov 18 day must not hold
+  // the parcels record; Dec 21 holds packages, parcels, and SPRs;
+  // Oct 13 keeps DPS. (Shapes from his real route 25 data, verified
+  // Dec 27, 2026; fixtures, not live data.)
+  const danaShape = [
+    { date: '2026-10-13', dps: 2945, letters: 0.5, flats: 1, parcels: 50, spurs: 40 },
+    { date: '2026-11-18', dps: 1175, letters: 0.25, flats: 1.25, parcels: 333, spurs: 0, exclude_from_averages: true },
+    { date: '2026-12-21', dps: 1718, letters: 0.35, flats: 1.5, parcels: 146, spurs: 186 },
+  ];
+  const rec = calculateRecordDays(danaShape);
+  assert.equal(rec.parcels.value, 146, 'the excluded 333 day holds no parcels record');
+  assert.equal(rec.parcels.date, '2026-12-21', 'parcels record date is the December day');
+  assert.equal(rec.spurs.value, 186, 'SPRs record value');
+  assert.equal(rec.spurs.date, '2026-12-21', 'SPRs record date');
+  assert.equal(rec.packages.value, 332, 'packages record is parcels + SPRs combined');
+  assert.equal(rec.packages.date, '2026-12-21', 'packages record date');
+  assert.equal(rec.dps.value, 2945, 'DPS record value');
+  assert.equal(rec.dps.date, '2026-10-13', 'DPS record date');
+
+  // An excluded day holding the max in EVERY category (camelCase
+  // spelling, as converted history rows carry it) yields every
+  // record to the non-excluded day.
+  const camelExcluded = [
+    { date: '2026-12-01', dps: 9999, letters: 9, flats: 9, parcels: 900, spurs: 900, excludeFromAverages: true },
+    { date: '2026-12-02', dps: 100, letters: 1, flats: 1, parcels: 10, spurs: 10 },
+  ];
+  const rec2 = calculateRecordDays(camelExcluded);
+  for (const k of ['dps', 'letters', 'flats', 'parcels', 'spurs', 'packages']) {
+    assert.equal(rec2[k].date, '2026-12-02', `excluded day holds no ${k} record (camelCase flag)`);
+  }
+  assert.equal(rec2.packages.value, 20, 'packages sums the surviving day only');
+
+  // The packages winner need not be the parcels or SPRs winner:
+  // the date tracks the day with the biggest combined total.
+  const splitWinners = [
+    { date: '2026-12-03', dps: 0, letters: 0, flats: 0, parcels: 100, spurs: 0 },
+    { date: '2026-12-04', dps: 0, letters: 0, flats: 0, parcels: 0, spurs: 100 },
+    { date: '2026-12-05', dps: 0, letters: 0, flats: 0, parcels: 60, spurs: 60 },
+  ];
+  const rec3 = calculateRecordDays(splitWinners);
+  assert.equal(rec3.packages.value, 120, 'packages is the max daily sum');
+  assert.equal(rec3.packages.date, '2026-12-05', 'packages date tracks the combined winner');
+  assert.equal(rec3.parcels.date, '2026-12-03', 'parcels winner is its own day');
+  assert.equal(rec3.spurs.date, '2026-12-04', 'SPRs winner is its own day');
+
+  // Every day excluded means no records at all.
+  assert.equal(
+    calculateRecordDays([{ date: '2026-12-06', dps: 500, parcels: 50, spurs: 50, exclude_from_averages: true }]),
+    null,
+    'all days excluded returns null');
+
+  // The Packages line formats as pieces, like parcels.
+  assert.equal(formatRecordValue(332, 'packages'), '332 pieces', 'packages formats as pieces');
+
+  // Source pins: the service checks both flag spellings (the
+  // predictionService / routeStats precedent), and the card renders
+  // the Packages line ahead of the Parcels line.
+  const recordService = read('src/services/recordStatsService.js');
+  assert.ok(recordService.includes('day.exclude_from_averages || day.excludeFromAverages'),
+    'calculateRecordDays skips excluded days under both flag spellings');
+  const pkgIdx = statsScreen.indexOf('recordDays.packages');
+  const parcelsIdx = statsScreen.indexOf('recordDays.parcels');
+  assert.ok(pkgIdx > -1, 'the Record Day card renders the Packages line');
+  assert.ok(pkgIdx < parcelsIdx, 'the Packages line sits before the Parcels line');
+  assert.ok(statsScreen.includes("formatRecordValue(recordDays.packages.value, 'packages')"),
+    'the Packages line formats through the packages category');
+
+  // What's New 2026.12.64 pinned, no em dashes.
+  assert.ok(RELEASES.some((r) => r.id === '2026.12.64'), 'What\'s New carries the 2026.12.64 release');
+  const whatsNewSrc = read('src/whatsNew.js');
+  const entry64 = whatsNewSrc.slice(whatsNewSrc.indexOf("id: '2026.12.64'"), whatsNewSrc.indexOf("id: '2026.12.63'"));
+  assert.ok(!entry64.includes('—'), 'What\'s New 2026.12.64 has no em dashes');
+}
+console.log('item 58 (records respect exclusions + packages record) ok');
+
 console.log('test-stats-followups: all assertions passed');

@@ -9,11 +9,17 @@ export function calculateRecordDays(history) {
     dps: { value: 0, date: null },
     letters: { value: 0, date: null },
     flats: { value: 0, date: null },
+    packages: { value: 0, date: null },
     parcels: { value: 0, date: null },
     spurs: { value: 0, date: null }
   };
 
   history.forEach(day => {
+    // Days the carrier excluded from averages hold no records either
+    // (checklist item 58). Same dual-spelling check the averages use:
+    // converted history rows carry excludeFromAverages, raw rows
+    // carry exclude_from_averages (predictionService / routeStats).
+    if (day.exclude_from_averages || day.excludeFromAverages) return;
     if (day.dps > records.dps.value) {
       records.dps.value = day.dps;
       records.dps.date = day.date;
@@ -25,6 +31,13 @@ export function calculateRecordDays(history) {
     if (day.flats > records.flats.value) {
       records.flats.value = day.flats;
       records.flats.date = day.date;
+    }
+    // Packages is the combined day: parcels (bigger than a shoebox)
+    // plus SPRs, Dana's terminology ruling, Dec 27, 2026.
+    const packages = (day.parcels || 0) + (day.spurs || 0);
+    if (packages > records.packages.value) {
+      records.packages.value = packages;
+      records.packages.date = day.date;
     }
     if (day.parcels > records.parcels.value) {
       records.parcels.value = day.parcels;
@@ -55,7 +68,7 @@ export function formatRecordValue(value, category) {
   
   const formattedNumber = displayValue.toLocaleString();
   
-  if (category === 'dps' || category === 'letters' || category === 'flats' || category === 'parcels') {
+  if (category === 'dps' || category === 'letters' || category === 'flats' || category === 'packages' || category === 'parcels') {
     return `${formattedNumber} pieces`;
   } else if (category === 'spurs') {
     return `${formattedNumber} routes`;

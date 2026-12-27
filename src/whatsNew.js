@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.64',
+    date: 'December 27, 2026',
+    bullets: [
+      'Record Day Performance now leaves out the days you excluded from your averages. A day you marked off no longer holds one of your records.',
+      'There is a new Packages record on the same card: your biggest day for parcels and SPRs combined, with the date it happened.',
+      'Your separate Parcels and SPRs records are still there, right under it.',
+    ],
+  },
+  {
     id: '2026.12.63',
     date: 'December 27, 2026',
     bullets: [

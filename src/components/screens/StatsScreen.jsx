@@ -1551,6 +1551,21 @@ export default function StatsScreen() {
                 </div>
               </div>
             )}
+            {recordDays.packages.value > 0 && (
+              <div className="bg-white/70 rounded-lg p-4">
+                <div className="flex justify-between items-start">
+                  <div className="flex-1">
+                    <p className="text-sm font-semibold text-gray-700 mb-1">Packages</p>
+                    <p className="text-sm text-gray-600">
+                      {formatRecordDate(recordDays.packages.date)}
+                    </p>
+                  </div>
+                  <p className="text-xl font-bold text-purple-600">
+                    {formatRecordValue(recordDays.packages.value, 'packages')}
+                  </p>
+                </div>
+              </div>
+            )}
             {recordDays.parcels.value > 0 && (
               <div className="bg-white/70 rounded-lg p-4">
                 <div className="flex justify-between items-start">
