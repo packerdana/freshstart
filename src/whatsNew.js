@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.28',
+    date: 'December 26, 2026',
+    bullets: [
+      'The End of Day stretch check now judges your times against the right days. In December it compares a stretch to your other December days, and in January it leaves December out, the same pool your estimates already use.',
+      'Before, the check mixed the last 30 days together, so a normal December stretch could get flagged against easy November times, and a bad January tap could hide behind heavy December days.',
+      'Nothing else about the check changed: it still only flags, you still decide what gets tossed, and a stretch still needs five timed days behind it before anything can be flagged.',
+    ],
+  },
+  {
     id: '2026.12.27',
     date: 'December 26, 2026',
     bullets: [

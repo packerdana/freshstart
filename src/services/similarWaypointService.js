@@ -1,10 +1,10 @@
-import { getDayType, isDecemberDate } from '../utils/holidays.js';
+import { getDayType } from '../utils/holidays.js';
 import { timeDifference } from '../utils/time.js';
 import {
   cleanHistoryForModel,
   fitRouteModel,
   POOLED_WEIGHTS,
-  MIN_DECEMBER_DAYS,
+  selectDecemberPool,
 } from './perRouteModelService.js';
 
 /**
@@ -38,7 +38,10 @@ import {
  *
  * December: same rule as the street model — December days only once
  * this route has MIN_DECEMBER_DAYS of its own December days, then
- * December only; before that, previous months. The one honest
+ * December only; before that, previous months. The selection itself
+ * is selectDecemberPool in perRouteModelService, the ONE place the
+ * rule lives, shared with the street model and the segment flagging.
+ * The one honest
  * exception: if the pool has too few days WITH waypoint times to build
  * segments from, the pool widens and the UI says so plainly instead
  * of pretending.
@@ -187,12 +190,12 @@ export function rankSimilarDays({
   const clean = cleanDaysForMatching(history, targetDateStr);
   if (!clean.length) return null;
 
-  const targetIsDecember = isDecemberDate(targetDateStr);
-  const decemberDays = clean.filter((d) => d.isDecember);
-  const previousMonthsDays = clean.filter((d) => !d.isDecember);
-  const usingDecember =
-    targetIsDecember && decemberDays.length >= MIN_DECEMBER_DAYS;
-  const pool = usingDecember ? decemberDays : previousMonthsDays;
+  // The pool is the shared selection (selectDecemberPool, the one
+  // place the December rule lives): December days once this route
+  // has MIN_DECEMBER_DAYS of its own, previous months otherwise.
+  const selection = selectDecemberPool(clean, targetDateStr);
+  const pool = selection.daysUsed;
+  const usingDecember = selection.usingDecember;
 
   // A pool with nothing in it (e.g. December target, December minimum
   // not met, and no previous-months days either) widens rather than
@@ -218,11 +221,11 @@ export function rankSimilarDays({
     ranked,
     matchingWeights,
     poolInfo: {
-      poolName: usingDecember ? 'December' : 'previous-months',
+      poolName: selection.poolInfo.poolName,
       usingDecember,
-      decemberDays: decemberDays.length,
-      minDecemberDays: MIN_DECEMBER_DAYS,
-      decemberFallback: targetIsDecember && !usingDecember,
+      decemberDays: selection.decemberDays.length,
+      minDecemberDays: selection.poolInfo.minDecemberDays,
+      decemberFallback: selection.poolInfo.decemberFallback,
       widened,
       candidateDays: candidates.length,
     },
