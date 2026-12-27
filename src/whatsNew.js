@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.47',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your Texts directory is now your whole office. If your office has more than one ZIP, like a north side and a south side or a satellite station, you will see the listed carriers from every ZIP in your office, and group texts can include them too. Each name shows the ZIP of the side that carrier works out of.',
+      'You are listed in your office directory by default now, so carriers in your office can find you and text you. Do not want to be? Turn the listing off in Settings, under Station Messages. An office ZIP you enter is still just the side you work out of.',
+      'New: Hide me from all carriers, at the top of Station Messages in Settings. Turn it on and nobody can find you or text you, not your office, not anybody, and your group texts end. Threads you already have pause for both sides. App Help still works while you are hidden, and you can turn Hide off any time.',
+    ],
+  },
+  {
     id: '2026.12.46',
     date: 'December 27, 2026',
     bullets: [

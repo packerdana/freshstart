@@ -37,12 +37,20 @@ export function blankSetupProfile() {
     lunch: '', logMode: '', breakNote: '',
     payStart: '', nsdType: '', nsdDay: '', nsdNext: '',
     ot: '', restriction: '', restrictionNote: '',
-    // Station directory opt-in for in-app messaging (Dec 23, 2026).
-    // Default FALSE: a carrier is never listed until they turn this
-    // on themselves in Settings. The directory itself lives in the
-    // carrier_profiles table (migration 20261223000000); this field
-    // is the setup-profile copy of the same answer.
-    directoryVisible: false,
+    // Office directory listing for in-app messaging (Dec 23, 2026;
+    // tier 1, Dec 27, 2026). Default TRUE: inside your office you are
+    // listed by default (Dana's rule), and a carrier can turn it off
+    // in Settings. The directory itself lives in the carrier_profiles
+    // table (migration 20261223000000, office groups in
+    // 20261227010000); this field is the setup-profile copy of the
+    // same answer. The database default flipped the same day; saved
+    // answers from before are never rewritten by either default.
+    directoryVisible: true,
+    // The Hide switch (Dec 27, 2026): absolute scope. A hidden
+    // carrier is in no directory and their direct threads freeze.
+    // Kept here as the setup-profile copy of the carrier_profiles
+    // answer, like directoryVisible above.
+    hidden: false,
     // Pay estimator (Dec 23, 2026): all optional, and the estimate
     // exists only when table, step, AND anniversary date are all
     // present (Dana's ruling: no anniversary date, no estimate).

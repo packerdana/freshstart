@@ -9,6 +9,7 @@ import {
   blockCarrier,
   clearHelpThread,
   createGroupConversation,
+  getDirectPeerHidden,
   getMyCarrierProfile,
   getOrCreateDirectConversation,
   getOrCreateHelpConversation,
@@ -30,12 +31,19 @@ import DictationButton from '../shared/DictationButton';
 // same day). Three things live here:
 // - App Help: your thread with the RouteWise Support inbox. Ask how to do
 //   something in the app, report a bug, suggest a feature.
-// - Station texting: carriers at your own station who opted in to
-//   the directory, one to one.
+// - Station texting: carriers across your whole office (tier 1,
+//   Dec 27, 2026: an office can span several ZIPs) who are listed
+//   in the directory, one to one.
 // - Group texts (Dana ordered them Dec 23, 2026): one thread with
 //   two or more of those same directory carriers. Members only,
 //   per-member read state, and anyone can leave. Nobody can be
 //   added after a group starts.
+// - The Hide switch (Dec 27, 2026): a hidden carrier sees the
+//   "You are hidden" banner here, the directory card goes away,
+//   their group memberships have ended, and their direct threads
+//   freeze for BOTH sides (the database refuses the sends; this
+//   screen closes the composer with a neutral line instead of
+//   letting a send fail unexplained). App Help never freezes.
 // Carrier to carrier only. Nothing here is visible to management,
 // and nothing here shows anyone's times or history.
 //
@@ -99,9 +107,10 @@ function formatTimeOnly(iso) {
   return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 }
 
-function ThreadView({ user, conversation, onBack, onChanged }) {
+function ThreadView({ user, conversation, onBack, onChanged, myProfile }) {
   const [messages, setMessages] = useState([]);
   const [loaded, setLoaded] = useState(false);
+  const [peerHidden, setPeerHidden] = useState(false);
   const [draft, setDraft] = useState('');
   // Dictation (Dana, Dec 24, 2026): one mic for every thread kind,
   // since they all share this composer. Interim words preview in
@@ -112,6 +121,19 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
   const scrollRef = useRef(null);
   const isHelp = conversation.kind === 'help';
   const isGroup = conversation.kind === 'group';
+  const isDirect = conversation.kind === 'direct';
+  // Hide freeze (Dec 27, 2026): in a direct thread, if either side
+  // is hidden the composer closes. The database refuses the sends
+  // either way; these lines say why, in neutral words, instead of
+  // a send failing unexplained. Help threads never freeze (App
+  // Help always stays reachable) and group threads need no frozen
+  // state: a hidden member's membership has ended, so they are
+  // simply gone from the roster, as a leave looks.
+  const iAmHidden = !!myProfile?.hidden;
+  const frozen = isDirect && (iAmHidden || peerHidden);
+  const frozenLine = iAmHidden
+    ? 'You are hidden right now, so this thread is paused. Turn off Hide me in Settings to pick it back up.'
+    : 'This carrier is not receiving messages right now.';
   // Read state is per thread kind: direct and help threads mark
   // messages read; a group marks MY membership row instead, so my
   // reading never clears anyone else's unread count.
@@ -143,10 +165,15 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
     const list = await listMessages(user, conversation.id);
     setMessages(list);
     setLoaded(true);
+    if (isDirect) {
+      // Re-asked on every refresh, so a peer hiding (or unhiding)
+      // while this thread sits open lands without a reopen.
+      setPeerHidden(await getDirectPeerHidden(user, conversation.id));
+    }
     await markRead();
     // Keep the Texts tab badge honest without waiting for an insert.
     useMessageAlertStore.getState().requestRefresh();
-  }, [user, conversation.id, markRead]);
+  }, [user, conversation.id, markRead, isDirect]);
 
   useEffect(() => {
     let cancelled = false;
@@ -357,28 +384,34 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
         })}
       </div>
 
-      <div className="flex items-end gap-2 pt-3">
-        <input
-          type="text"
-          value={dictation.displayValue}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') handleSend(); }}
-          placeholder={isHelp ? 'Ask App Help…' : 'Write a message…'}
-          className="flex-1 px-4 py-2.5 bg-white border border-[#dbe2ec] rounded-full text-[15px] focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-        />
-        {dictation.supported && (
-          <DictationButton listening={dictation.listening} error={dictation.error} toggle={dictation.toggle} />
-        )}
-        <button
-          type="button"
-          onClick={handleSend}
-          disabled={sending || !draft.trim()}
-          aria-label="Send message"
-          className="flex-none w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-sm hover:bg-blue-700 active:bg-blue-800 transition-colors disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed"
-        >
-          <ArrowUp className="w-6 h-6" />
-        </button>
-      </div>
+      {frozen ? (
+        <p className="mt-3 text-sm text-gray-600 bg-white border border-[#dbe2ec] rounded-2xl px-4 py-3 text-center">
+          {frozenLine}
+        </p>
+      ) : (
+        <div className="flex items-end gap-2 pt-3">
+          <input
+            type="text"
+            value={dictation.displayValue}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') handleSend(); }}
+            placeholder={isHelp ? 'Ask App Help…' : 'Write a message…'}
+            className="flex-1 px-4 py-2.5 bg-white border border-[#dbe2ec] rounded-full text-[15px] focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          />
+          {dictation.supported && (
+            <DictationButton listening={dictation.listening} error={dictation.error} toggle={dictation.toggle} />
+          )}
+          <button
+            type="button"
+            onClick={handleSend}
+            disabled={sending || !draft.trim()}
+            aria-label="Send message"
+            className="flex-none w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-sm hover:bg-blue-700 active:bg-blue-800 transition-colors disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed"
+          >
+            <ArrowUp className="w-6 h-6" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -496,6 +529,7 @@ export default function MessagesScreen({ onOpenSettings }) {
           conversation={openThread}
           onBack={() => { setOpenThread(null); refresh(); }}
           onChanged={refresh}
+          myProfile={profile}
         />
       </div>
     );
@@ -526,6 +560,23 @@ export default function MessagesScreen({ onOpenSettings }) {
             the app works as before; this screen will light up on its own once
             it is.
           </p>
+        </Card>
+      )}
+
+      {!!profile?.hidden && (
+        <Card className="border-2 border-gray-300 bg-gray-50">
+          <p className="text-sm text-gray-800 font-semibold">
+            You are hidden. Other carriers cannot find or text you.
+          </p>
+          <p className="text-xs text-gray-600 mt-1">
+            Your direct threads are paused and you are out of your groups.
+            App Help above still works. Turn Hide off in Settings to come back.
+          </p>
+          {onOpenSettings && (
+            <Button variant="secondary" onClick={onOpenSettings} className="w-full mt-3">
+              Open Settings
+            </Button>
+          )}
         </Card>
       )}
 
@@ -595,17 +646,16 @@ export default function MessagesScreen({ onOpenSettings }) {
         </div>
       )}
 
+      {!profile?.hidden && (
       <Card>
         <div className="flex items-center gap-3 mb-3">
           <div className="w-10 h-10 bg-green-100 rounded-lg flex items-center justify-center">
             <Users className="w-5 h-5 text-green-600" />
           </div>
           <div>
-            <h3 className="text-lg font-bold text-gray-900">Your station</h3>
+            <h3 className="text-lg font-bold text-gray-900">Your office</h3>
             <p className="text-xs text-gray-600">
-              {eligible
-                ? `Carriers at station ${profile.stationZip} who chose to be listed`
-                : 'Carriers at your station who chose to be listed'}
+              Carriers across your whole office who are listed
             </p>
           </div>
         </div>
@@ -615,11 +665,11 @@ export default function MessagesScreen({ onOpenSettings }) {
         {loaded && !eligible && (
           <div className="space-y-2">
             <p className="text-sm text-gray-700">
-              You are not listed in the station directory. Listing is your
-              choice: turn it on in Settings, add the name you want shown and
-              your station ZIP, and you can text the other carriers at your
-              station who listed themselves. Nobody is listed unless they
-              turn it on.
+              You are not listed in the office directory right now. Listing is
+              on by default: add the name you want shown and the ZIP of the
+              side you work out of in Settings, and check the listing is on,
+              and you can text the other carriers in your office. If you
+              turned the listing off, that is where it turns back on.
             </p>
             {onOpenSettings && (
               <Button variant="secondary" onClick={onOpenSettings} className="w-full">
@@ -631,8 +681,7 @@ export default function MessagesScreen({ onOpenSettings }) {
 
         {loaded && eligible && directory.length === 0 && (
           <p className="text-sm text-gray-600">
-            Nobody else at your station has listed themselves yet. When they
-            do, they will show up here.
+            Nobody else in your office has listed themselves yet. When they do, they will show up here, from every ZIP in your office.
           </p>
         )}
 
@@ -661,7 +710,7 @@ export default function MessagesScreen({ onOpenSettings }) {
                     <InitialsAvatar name={p.displayName} seed={p.userId} />
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-gray-900 truncate">{p.displayName}</p>
-                      <p className="text-xs text-gray-600">Station {p.stationZip}</p>
+                      <p className="text-xs text-gray-600">ZIP {p.stationZip}</p>
                     </div>
                     <span className="text-xs font-semibold text-blue-700 flex-shrink-0">
                       {groupMode ? (picked ? 'Added' : 'Add') : 'Text'}
@@ -700,6 +749,7 @@ export default function MessagesScreen({ onOpenSettings }) {
           </div>
         )}
       </Card>
+      )}
     </div>
   );
 }

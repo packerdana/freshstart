@@ -625,7 +625,7 @@ export default function FirstLoginSetup({ user, onComplete, onSkip }) {
         </div>
         <div>
           <FieldLabel htmlFor="fOfficeZip">ZIP code of your office</FieldLabel>
-          <Hint>This is what weather uses. A station name will not pull a forecast.</Hint>
+          <Hint>This is what weather uses. A station name will not pull a forecast. If your office has more than one ZIP, enter the ZIP of the side you work out of. You will see carriers from your whole office.</Hint>
           <input id="fOfficeZip" type="text" inputMode="numeric" maxLength={5} placeholder="54601" autoComplete="postal-code"
             value={profile.officeZip}
             onChange={(e) => setP('officeZip', e.target.value)} className={`${inputCls(false)} font-mono`} />

@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { format } from 'date-fns';
-import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug, CloudSun, Hand, Sun, Flag, MessageCircle, DollarSign, RefreshCw } from 'lucide-react';
+import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug, CloudSun, Hand, Sun, Flag, MessageCircle, DollarSign, RefreshCw, EyeOff } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import RouteSetupModal from '../shared/RouteSetupModal';
@@ -207,18 +207,23 @@ function DayFlagsManager({ routeId }) {
   );
 }
 
-// Station directory & messaging (Dec 23, 2026): the opt-in that
-// puts a carrier in their station's directory. Default is NOT
-// listed, and it stays that way until the carrier turns it on here.
-// The name and ZIP start from the setup profile (name / officeZip);
-// saving writes the carrier_profiles row the directory reads, and
-// mirrors the same answers back into the setup profile.
+// Office directory & messaging (Dec 23, 2026; tier 1, Dec 27,
+// 2026): the directory covers the carrier's whole office (an office
+// can span several ZIPs) and a carrier is listed by default; the
+// listing toggle below is the opt-out. The Hide switch at the top
+// is the absolute way out: nobody can find or text a hidden
+// carrier, App Help excepted. The name and ZIP start from the setup
+// profile (name / officeZip); saving writes the carrier_profiles
+// row the directory reads, and mirrors the same answers back into
+// the setup profile.
 function StationMessagesSettings() {
   const user = useAuthStore((state) => state.user);
   const [loaded, setLoaded] = useState(false);
   const [displayName, setDisplayName] = useState('');
   const [stationZip, setStationZip] = useState('');
   const [visible, setVisible] = useState(false);
+  const [hidden, setHidden] = useState(false);
+  const [wasHidden, setWasHidden] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [blocked, setBlocked] = useState([]);
@@ -233,6 +238,8 @@ function StationMessagesSettings() {
         setDisplayName(profile.displayName || '');
         setStationZip(profile.stationZip || '');
         setVisible(!!profile.directoryVisible);
+        setHidden(!!profile.hidden);
+        setWasHidden(!!profile.hidden);
       }
       const ids = await listMyBlockedIds(user);
       if (!cancelled && ids.size > 0) {
@@ -248,6 +255,16 @@ function StationMessagesSettings() {
 
   const handleSave = async () => {
     if (!user?.id || busy) return;
+    // Hiding is the one answer on this card that changes what other
+    // carriers can do right away, so it gets one plain confirmation
+    // when it is newly turned on (the app's window.confirm pattern,
+    // same as block and leave). Turning it back off needs none.
+    if (hidden && !wasHidden) {
+      const ok = window.confirm(
+        'While you are hidden, other carriers cannot find you or send you messages, including in threads you already have. You can turn this off any time.'
+      );
+      if (!ok) return;
+    }
     setBusy(true);
     setMsg('');
     try {
@@ -255,14 +272,24 @@ function StationMessagesSettings() {
         displayName,
         stationZip,
         directoryVisible: visible,
+        hidden,
       });
       if (saved) {
         setDisplayName(saved.displayName);
         setStationZip(saved.stationZip);
         setVisible(saved.directoryVisible);
-        setMsg(saved.directoryVisible
-          ? 'Saved. You are listed in your station directory now.'
-          : 'Saved. You are not listed in the station directory.');
+        // Until the Hide migration is applied the saved row cannot
+        // carry a hidden column back (it reads false), while the
+        // setup mirror does hold the answer; keep the switch as the
+        // carrier just set it rather than flipping it back off.
+        const savedHidden = !!saved.hidden || hidden;
+        setHidden(savedHidden);
+        setWasHidden(savedHidden);
+        setMsg(savedHidden
+          ? 'Saved. You are hidden. Other carriers cannot find or text you.'
+          : saved.directoryVisible
+            ? 'Saved. You are listed in your office directory now.'
+            : 'Saved. You are not listed in the office directory.');
       } else {
         setMsg('That did not save to the account. Your answers are kept in your setup on this device; try again when you have signal.');
       }
@@ -285,7 +312,7 @@ function StationMessagesSettings() {
         </div>
         <div>
           <h3 className="text-lg font-bold text-gray-900">Station Messages</h3>
-          <p className="text-xs text-gray-600">Text carriers at your station, and App Help</p>
+          <p className="text-xs text-gray-600">Text carriers at your office, and App Help</p>
         </div>
       </div>
 
@@ -293,14 +320,23 @@ function StationMessagesSettings() {
         <p className="text-sm text-gray-500">Loading…</p>
       ) : (
         <div className="space-y-3">
+          <DisplayModeToggle
+            icon={EyeOff}
+            title="Hide me from all carriers"
+            description="Nobody can find you or text you: not your office, not by ZIP, not by request. App Help still works."
+            checked={hidden}
+            onChange={setHidden}
+          />
           <p className="text-sm text-gray-700">
-            The station directory lists carriers at your own station who chose
-            to be listed, so you can text each other one to one. It is{' '}
-            <b>off unless you turn it on</b>. Messages are carrier to carrier
-            only — nothing here is visible to management, and the directory
-            shows only the name you pick and your station ZIP. There are no
-            push notifications yet, so replies wait in the Texts tab until
-            you open it.
+            The office directory lists carriers across your whole office,
+            every ZIP in it, so you can text each other one to one. You are{' '}
+            <b>listed by default</b>; turn the listing off below if you do not
+            want to be, or hide above to leave messaging entirely. Messages
+            are carrier to carrier only — nothing here is visible to
+            management, and the directory shows only the name you pick and
+            the ZIP of the side you work out of. There are no push
+            notifications yet, so replies wait in the Texts tab until you
+            open it.
           </p>
           <div>
             <label htmlFor="msgDisplayName" className="text-xs font-semibold text-gray-700">Name shown in the directory</label>
@@ -325,11 +361,14 @@ function StationMessagesSettings() {
               onChange={(e) => setStationZip(e.target.value)}
               className="w-full mt-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono"
             />
+            <p className="text-xs text-gray-500 mt-1">
+              If your office has more than one ZIP, enter the ZIP of the side you work out of. You will see carriers from your whole office.
+            </p>
           </div>
           <DisplayModeToggle
             icon={MessageCircle}
-            title="List me in my station directory"
-            description="Other carriers at your station can see your name and text you. Off is the default."
+            title="List me in my office directory"
+            description="Carriers in your office can see your name and text you. On unless you turn it off."
             checked={visible}
             onChange={setVisible}
           />

@@ -7,8 +7,13 @@
 //   visible to, or shareable with, management, ever.
 // - Messaging never exposes a carrier's times, history, or numbers.
 //   A profile is a display name and a station ZIP, nothing else.
-// - The directory is OPT-IN. Default is not visible. A carrier shows
-//   up only at their own station, only after they turn it on.
+// - The directory covers the carrier's whole OFFICE (tier 1, Dec 27,
+//   2026): an office can span several ZIPs, and the curated
+//   station_groups table says which ZIPs form one office. Inside the
+//   office a carrier is listed by default; an explicit opt-out still
+//   stands. The Hide switch is the absolute way out: a hidden carrier
+//   is in no directory, and their direct threads freeze. The database
+//   half is migration 20261227010000_add_station_groups_and_hide.sql.
 //
 // Group texting (Dana ordered it Dec 23, 2026, the same day) adds
 // kind 'group': several carriers in one thread, membership in
@@ -51,8 +56,12 @@ export function normalizeDisplayName(v) {
 /**
  * Normalize one carrier profile, wherever it came from (the
  * carrier_profiles table, the setup profile's name/officeZip, a form).
- * Returns null without a user id. directoryVisible defaults to FALSE:
- * nobody is listed until they opt in themselves.
+ * Returns null without a user id. directoryVisible defaults to FALSE
+ * here on purpose: a missing field on a fetched row must never read
+ * as listed. The listed-by-default rule for new carriers lives at
+ * creation (the database default and the setup blank), not in this
+ * normalizer. hidden defaults to FALSE: a row from before the Hide
+ * switch existed is simply not hidden.
  */
 export function normalizeCarrierProfile(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -63,6 +72,7 @@ export function normalizeCarrierProfile(raw) {
     displayName: normalizeDisplayName(raw.displayName ?? raw.display_name ?? raw.name ?? ''),
     stationZip: normalizeStationZip(raw.stationZip ?? raw.station_zip ?? raw.officeZip ?? ''),
     directoryVisible: !!(raw.directoryVisible ?? raw.directory_visible ?? false),
+    hidden: !!(raw.hidden ?? raw.is_hidden ?? false),
     updatedAt: raw.updatedAt ?? raw.updated_at ?? null,
   };
 }
@@ -80,34 +90,47 @@ export function normalizeCarrierProfiles(list) {
 }
 
 // A profile can be listed (and can browse the directory) only when it
-// has a name, a station ZIP, and the carrier's own opt-in.
+// has a name, a station ZIP, and is listed, and the carrier has not
+// hidden: Hide beats every other answer, always.
 export function isDirectoryEligible(profile) {
-  return !!(profile && profile.directoryVisible && profile.displayName && profile.stationZip);
+  return !!(profile && profile.directoryVisible && !profile.hidden && profile.displayName && profile.stationZip);
 }
 
 /* ---------- Directory ---------- */
 
 /**
- * The station directory as one carrier sees it: other carriers at the
- * SAME station ZIP who opted in, minus anyone blocked in either
- * direction (you do not see carriers you blocked, and a carrier who
- * blocked you does not see you — and you do not see them, so a block
- * can never be probed from the directory). Sorted by display name.
+ * The office directory as one carrier sees it: other listed carriers
+ * at any ZIP in the carrier's office, minus hidden carriers (Hide is
+ * absolute: they are in no roster, ever), minus anyone blocked in
+ * either direction (you do not see carriers you blocked, and a
+ * carrier who blocked you does not see you — and you do not see them,
+ * so a block can never be probed from the directory). Sorted by
+ * display name.
  *
+ * myStationZips: the office ZIP set (from station_groups). When it
+ * is absent, myStationZip alone forms a set of one, which is both
+ * the pre-tier-1 behavior and exactly how an ungrouped ZIP behaves.
  * blockedIds: ids this carrier blocked. blockedByIds: ids that
  * blocked this carrier. Both are plain iterables of user ids.
  */
-export function filterDirectory(profiles, { myUserId, myStationZip, blockedIds, blockedByIds } = {}) {
-  const zip = normalizeStationZip(myStationZip);
-  if (!zip || !myUserId) return [];
+export function filterDirectory(profiles, { myUserId, myStationZip, myStationZips, blockedIds, blockedByIds } = {}) {
+  const zipSet = new Set();
+  for (const z of myStationZips || []) {
+    const n = normalizeStationZip(z);
+    if (n) zipSet.add(n);
+  }
+  const single = normalizeStationZip(myStationZip);
+  if (single) zipSet.add(single);
+  if (zipSet.size === 0 || !myUserId) return [];
   const blocked = new Set(blockedIds || []);
   const blockedBy = new Set(blockedByIds || []);
   return normalizeCarrierProfiles(profiles)
     .filter((p) =>
       p.userId !== myUserId &&
       p.directoryVisible &&
+      !p.hidden &&
       p.displayName &&
-      p.stationZip === zip &&
+      zipSet.has(p.stationZip) &&
       !blocked.has(p.userId) &&
       !blockedBy.has(p.userId))
     .sort((a, b) => a.displayName.localeCompare(b.displayName) || a.userId.localeCompare(b.userId));
