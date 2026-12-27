@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.61',
+    date: 'December 27, 2026',
+    bullets: [
+      'Tapping Start Route now shows you the morning in one glance: your projected leave time and your actual leave time, side by side. Tap OK and you land on the Street screen with your stops.',
+      'The projected leave in that pop-up is the same number your Leave Office card shows, frozen at the moment you tapped Start Route, so the two always agree.',
+      'On a morning with no estimate, the pop-up shows your actual leave time on its own. Same one tap, same move to your stops. Split days and trips back to the office never bring it up a second time.',
+    ],
+  },
+  {
     id: '2026.12.60',
     date: 'December 27, 2026',
     bullets: [

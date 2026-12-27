@@ -14,6 +14,7 @@ import Reason3996Modal from '../shared/Reason3996Modal';
 import { confidenceToMinutes } from '../../utils/predictionConfidence';
 import { createLatestRunGuard } from '../../utils/latestRunGuard';
 import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCapture';
+import { buildStartRouteSnapshot } from '../../utils/startRouteSnapshot';
 import { resolveCompletionClockOut } from '../../utils/completionClockOut';
 import { applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
 import useRouteStore from '../../stores/routeStore';
@@ -55,7 +56,8 @@ import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisO
 import { activeDayFlags, applyFlagToggle, canAddDayFlag, isUsuallyOn, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX } from '../../utils/dayFlags';
 import { learnedSprShare, autoSplitPackages, normalizeSprHandling } from '../../utils/sprSplit';
 
-export default function TodayScreen() {
+/** @param {{ onOpenWaypoints?: () => void }} [props] */
+export default function TodayScreen({ onOpenWaypoints } = {}) {
   const { todayInputs, updateTodayInputs, history, getCurrentRouteConfig, currentRouteId, addHistoryEntry, waypoints, routeStarted, setRouteStarted, routes, switchToRoute, preRouteLoadingMinutes, streetPreloadSeconds, setStreetPreloadSeconds } = useRouteStore();
   const today = getLocalDateString();
   // The learned SPR share for the Morning Inputs auto-split
@@ -185,6 +187,10 @@ export default function TodayScreen() {
   const [amOfficeSession, setAmOfficeSession] = useState(null);
   const [amOfficeTime, setAmOfficeTime] = useState(0);
   const [showBackToOfficeChoice, setShowBackToOfficeChoice] = useState(false);
+  // Start Route pop-up (Dana, Dec 27, 2026): the frozen pair of
+  // times shown once, on the first Start Route of the day. Null
+  // while no pop-up is up. See utils/startRouteSnapshot.
+  const [startRoutePopup, setStartRoutePopup] = useState(null);
   const [backToOffice744, setBackToOffice744] = useState(() => {
     try { return sessionStorage.getItem('rw-back-to-office-744') === '1'; } catch { return false; }
   });
@@ -1028,6 +1034,14 @@ export default function TodayScreen() {
         // leave casingWithdrawalMinutes for user to enter (optional)
       });
 
+      // Start Route pop-up: freeze the morning's projected leave
+      // (the safe, load-included time the Leave Office card
+      // prints) beside the actual leave just recorded, and show
+      // the pair once. Only this first-start branch reaches
+      // here: a split day's later starts returned at the guard
+      // above, so restarts and Back to Office never re-pop it.
+      setStartRoutePopup(buildStartRouteSnapshot(prediction, session.start_time));
+
       if (preRouteLoadingMinutes > 0) {
       }
 
@@ -1041,6 +1055,13 @@ export default function TodayScreen() {
       console.error('Error starting route:', error);
       alert(error.message || 'Failed to start street time tracking');
     }
+  };
+
+  // Start Route pop-up OK: close it and go straight to the
+  // street screen, the move the carrier was about to make anyway.
+  const handleStartRoutePopupOk = () => {
+    setStartRoutePopup(null);
+    if (onOpenWaypoints) onOpenWaypoints();
   };
 
   const handleCancelRoute = async () => {
@@ -3250,6 +3271,37 @@ export default function TodayScreen() {
           </Button>
         )}
       </Card>
+
+      {startRoutePopup && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
+          <div className="bg-white rounded-lg max-w-lg w-full overflow-hidden">
+            <div className="p-6">
+              <h2 className="text-xl font-bold text-gray-900 mb-4">Route started</h2>
+
+              <div className="grid grid-cols-2 gap-3 mb-6">
+                {startRoutePopup.projectedLeave && (
+                  <div>
+                    <p className="text-xs text-gray-500">Projected leave</p>
+                    <p className="text-lg font-bold text-blue-700">
+                      {new Date(startRoutePopup.projectedLeave).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                    </p>
+                  </div>
+                )}
+                <div>
+                  <p className="text-xs text-gray-500">Actual leave</p>
+                  <p className="text-lg font-bold text-gray-900">
+                    {new Date(startRoutePopup.actualLeave).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+                  </p>
+                </div>
+              </div>
+
+              <Button onClick={handleStartRoutePopupOk} className="w-full py-4 text-lg">
+                OK
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showBackToOfficeChoice && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
