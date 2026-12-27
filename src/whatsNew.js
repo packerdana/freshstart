@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.32',
+    date: 'December 27, 2026',
+    bullets: [
+      'Texts has a new look, borrowed from the messaging apps on your own phone: soft round bubbles, blue for your messages and white for theirs, and the other carrier\u2019s initials beside what they send.',
+      'Message times moved out of the bubbles. They now sit in quiet stamps between groups of messages, under a marker for the day, and your last message shows Read once the other carrier has seen it.',
+      'App Help is pinned at the top of your inbox with a dark blue Support tag, so it never blends in with carrier threads.',
+      'Nothing about how texting works changed. Same threads, same group texts, same dictation, same buttons, just easier to read.',
+    ],
+  },
+  {
     id: '2026.12.31',
     date: 'December 26, 2026',
     bullets: [

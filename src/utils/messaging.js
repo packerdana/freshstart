@@ -290,6 +290,125 @@ export function lastMessageByConversation(messages) {
   return out;
 }
 
+/* ---------- Thread display (Texts facelift, Concept 1 "Clean Modern") ---------- */
+
+// Dana asked for Texts to look modern (Dec 27, 2026) and picked
+// Design's Concept 1, Clean Modern: soft bubbles, initials avatars,
+// timestamps out of the bubbles, messages grouped by sender, a day
+// divider, and a read mark under your last message. The pure display
+// math lives here so it can be unit-tested; MessagesScreen.jsx only
+// styles what these helpers hand it. Nothing here changes what is
+// stored or sent, only how a thread is drawn.
+
+// Up to two initials: the first letters of the first and last words
+// of a display name. One word gives one letter; no usable name
+// gives '?', in the same spirit as UNKNOWN_PEER_NAME.
+export function initialsForName(name) {
+  const words = String(name ?? '').trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return '?';
+  const first = words[0].charAt(0);
+  const last = words.length > 1 ? words[words.length - 1].charAt(0) : '';
+  return (first + last).toUpperCase();
+}
+
+// A pause longer than this between two messages from the same
+// carrier starts a new group (and earns the new group its own time
+// stamp). Back to back messages inside the gap share one stamp.
+export const THREAD_GROUP_GAP_MS = 60 * 60 * 1000;
+
+function localDayKey(iso) {
+  const d = new Date(iso || '');
+  if (isNaN(d)) return '';
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+// The pill at the top of a day in a thread: Today, Yesterday, or
+// the date itself ("Sat, Dec 26").
+export function dayDividerLabel(iso, now = new Date()) {
+  const d = new Date(iso || '');
+  if (isNaN(d)) return '';
+  if (localDayKey(iso) === localDayKey(now.toISOString())) return 'Today';
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (localDayKey(iso) === localDayKey(yesterday.toISOString())) return 'Yesterday';
+  return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
+// The time at the right of an inbox row: the time today, the word
+// Yesterday, or the date for anything older.
+export function inboxWhenLabel(iso, now = new Date()) {
+  const d = new Date(iso || '');
+  if (isNaN(d)) return '';
+  if (localDayKey(iso) === localDayKey(now.toISOString())) {
+    return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  }
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (localDayKey(iso) === localDayKey(yesterday.toISOString())) return 'Yesterday';
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+/**
+ * Lay a thread's messages out for the Clean Modern view: a day
+ * divider before the first group of each day, then groups of
+ * consecutive messages from one sender (a sender change, a new
+ * day, or a gap past THREAD_GROUP_GAP_MS starts a new group). Each
+ * group carries stampAt, the time of its last message, which the
+ * screen prints as a quiet stamp under the group.
+ *
+ * The read mark: in a one-reader thread (direct or App Help), when
+ * the LAST group is mine and its last message has been read, that
+ * group carries readAt and the screen prints "Read ..." under it.
+ * Group threads never carry a read mark here: their read state is
+ * per member (lastReadAt on each membership row), so no single
+ * read_at on a message could say who read it.
+ *
+ * Expects messages oldest first, the order listMessages returns.
+ */
+export function buildThreadBlocks(messages, { myUserId, isGroup = false, now = new Date() } = {}) {
+  const blocks = [];
+  let lastDay = null;
+  let group = null;
+  const flush = () => { if (group) { blocks.push(group); group = null; } };
+  for (const m of messages || []) {
+    const day = localDayKey(m.createdAt);
+    const ts = Date.parse(m.createdAt || '') || 0;
+    const continues = !!group && day === lastDay && group.senderId === m.senderId &&
+      ts - group.lastTs <= THREAD_GROUP_GAP_MS;
+    if (!continues) {
+      flush();
+      if (day !== lastDay) {
+        blocks.push({ type: 'day', key: `day-${day || m.id}`, label: dayDividerLabel(m.createdAt, now) });
+        lastDay = day;
+      }
+      group = {
+        type: 'group',
+        key: `grp-${m.id}`,
+        senderId: m.senderId,
+        mine: m.senderId === myUserId,
+        messages: [],
+        stampAt: m.createdAt,
+        lastTs: ts,
+        readAt: null,
+      };
+    }
+    group.messages.push(m);
+    group.stampAt = m.createdAt;
+    group.lastTs = ts;
+  }
+  flush();
+  if (!isGroup) {
+    for (let i = blocks.length - 1; i >= 0; i--) {
+      const b = blocks[i];
+      if (b.type !== 'group') continue;
+      if (b.mine) {
+        const last = b.messages[b.messages.length - 1];
+        if (last && last.readAt) b.readAt = last.readAt;
+      }
+      break;
+    }
+  }
+  return blocks;
+}
+
 /* ---------- Group membership (Dana ordered group texting Dec 23, 2026) ---------- */
 
 /**

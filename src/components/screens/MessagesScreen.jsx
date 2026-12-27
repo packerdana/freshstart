@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { ArrowLeft, LifeBuoy, LogOut, MessageCircle, Send, ShieldAlert, Ban, Flag, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, ArrowUp, LifeBuoy, LogOut, MessageCircle, ShieldAlert, Ban, Flag, Trash2, Users } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
+import InitialsAvatar from '../shared/InitialsAvatar';
 import useAuthStore from '../../stores/authStore';
 import useMessageAlertStore from '../../stores/messageAlertStore';
 import {
@@ -21,7 +22,7 @@ import {
   sendMessage,
   subscribeToConversation,
 } from '../../services/messagingService';
-import { GROUP_MIN_OTHERS, isDirectoryEligible, threadTitle } from '../../utils/messaging';
+import { GROUP_MIN_OTHERS, buildThreadBlocks, inboxWhenLabel, isDirectoryEligible, threadTitle } from '../../utils/messaging';
 import useDictation from '../../hooks/useDictation';
 import DictationButton from '../shared/DictationButton';
 
@@ -42,6 +43,23 @@ import DictationButton from '../shared/DictationButton';
 // until publish prep), so a thread updates live while it is open
 // (realtime) and refreshes when you open it. That limit is stated
 // in the What's New and in Settings, not hidden.
+//
+// Texts facelift (Dana, Dec 27, 2026; Design's Concept 1, Clean
+// Modern, picked over Concept 2): soft round bubbles (blue
+// gradient for mine, white for theirs), initials avatars, the
+// time moved out of the bubbles into quiet stamps between
+// message groups, a day divider pill, a read mark under your
+// last message, a pill composer with a round send button, and
+// App Help pinned at the top of the inbox with a navy Support
+// tag. Presentation only: every behavior above is untouched.
+// The layout math lives in utils/messaging.js (buildThreadBlocks
+// and friends); this file styles what it hands back. Two mockup
+// details were NOT followed, on purpose: the send button is
+// 48px round, not the drawn 40px, because today's Send button
+// stands 48px tall and no target shrinks; and the dictation mic
+// stays the full-size DictationButton beside the composer, not
+// a small icon inside the pill, because that button is a
+// deliberate 56px glove target (Dec 24, 2026).
 
 function formatWhen(iso) {
   if (!iso) return '';
@@ -52,6 +70,15 @@ function formatWhen(iso) {
   return sameDay
     ? d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
     : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+// The quiet stamp under a message group: the time only. The day
+// itself is already named by the divider pill above the group.
+function formatTimeOnly(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
 }
 
 function ThreadView({ user, conversation, onBack, onChanged }) {
@@ -75,6 +102,24 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
     return markConversationRead(user, conversation.id);
   }, [user, conversation.id, isGroup]);
   const memberNameById = new Map((conversation.members || []).map((m) => [m.userId, m.displayName]));
+  // Clean Modern layout (Dec 27, 2026): the thread renders as day
+  // dividers and sender groups, not one flat list. The grouping,
+  // stamps, and read mark are figured in utils/messaging.js.
+  const blocks = buildThreadBlocks(messages, { myUserId: user.id, isGroup });
+  const helpAvatar = (
+    <InitialsAvatar name="App Help" toneClass="bg-[#1e3a5f] text-white">
+      <LifeBuoy className="w-[18px] h-[18px]" />
+    </InitialsAvatar>
+  );
+  const headerAvatar = isHelp ? helpAvatar : (
+    <InitialsAvatar name={threadTitle(conversation)} seed={conversation.peerId || conversation.id} />
+  );
+  const theirAvatar = (m) => {
+    if (isHelp) return helpAvatar;
+    const name = isGroup ? (memberNameById.get(m.senderId) || '') : threadTitle(conversation);
+    const seed = isGroup ? m.senderId : (conversation.peerId || m.senderId);
+    return <InitialsAvatar name={name} seed={seed} />;
+  };
 
   const refresh = useCallback(async () => {
     const list = await listMessages(user, conversation.id);
@@ -180,16 +225,17 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
   };
 
   return (
-    <div className="flex flex-col" style={{ height: 'calc(100dvh - 8.5rem)' }}>
-      <div className="flex items-center gap-2 mb-3">
+    <div className="flex flex-col bg-gray-100 rounded-[24px] px-3 pb-3 pt-2" style={{ height: 'calc(100dvh - 8.5rem)' }}>
+      <div className="flex items-center gap-2.5 bg-white border border-[#e3e9f0] rounded-2xl px-3 py-2 mb-3">
         <button
           onClick={onBack}
-          className="flex items-center gap-1 text-sm font-semibold text-blue-700 p-2 -ml-2"
+          className="flex items-center gap-1 text-sm font-semibold text-blue-600 p-2 -ml-2 flex-none"
           aria-label="Back to messages"
         >
           <ArrowLeft className="w-5 h-5" /> Messages
         </button>
-        <h2 className="text-lg font-bold text-gray-900 truncate">{threadTitle(conversation)}</h2>
+        {headerAvatar}
+        <h2 className="text-[15.5px] font-extrabold text-gray-900 truncate">{threadTitle(conversation)}</h2>
         {!isHelp && conversation.peerId && (
           <button
             onClick={handleBlock}
@@ -230,55 +276,90 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
       )}
       {notice && <p className="text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-lg p-2 mb-2">{notice}</p>}
 
-      <div ref={scrollRef} className="flex-1 overflow-y-auto space-y-2 pr-1">
-        {!loaded && <p className="text-sm text-gray-500">Loading…</p>}
+      <div ref={scrollRef} className="flex-1 overflow-y-auto pr-1">
+        {!loaded && <p className="text-sm text-gray-500 px-1">Loading…</p>}
         {loaded && messages.length === 0 && (
-          <p className="text-sm text-gray-500">
+          <p className="text-sm text-gray-500 px-1">
             {isHelp ? 'No messages yet. Say hello or ask the first question.' : 'No messages yet. Start the conversation.'}
           </p>
         )}
-        {messages.map((m) => {
-          const mine = m.senderId === user.id;
-          return (
-            <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
-              <div
-                className={`max-w-[80%] rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap break-words ${
-                  mine ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-900'
-                }`}
-              >
-                {isGroup && !mine && memberNameById.get(m.senderId) && (
-                  <p className="text-[10px] font-bold text-gray-500">{memberNameById.get(m.senderId)}</p>
-                )}
-                <p>{m.body}</p>
-                <p className={`text-[10px] mt-1 ${mine ? 'text-blue-100' : 'text-gray-500'}`}>
-                  {formatWhen(m.createdAt)}
-                  {!mine && (
-                    <button onClick={() => handleReport(m)} className="ml-2 underline inline-flex items-center gap-0.5">
-                      <Flag className="w-3 h-3" /> Report
-                    </button>
-                  )}
-                </p>
+        {blocks.map((b) => {
+          if (b.type === 'day') {
+            if (!b.label) return null;
+            return (
+              <div key={b.key} className="flex justify-center mt-1 mb-2.5">
+                <span className="text-[10.5px] font-bold px-2.5 py-[3px] rounded-full bg-gray-200 text-gray-500">{b.label}</span>
               </div>
+            );
+          }
+          return (
+            <div key={b.key} className="mb-1">
+              <div className="space-y-[3px]">
+                {b.messages.map((m, i) => {
+                  const mine = m.senderId === user.id;
+                  const first = i === 0;
+                  const senderName = isGroup && !mine && first ? memberNameById.get(m.senderId) : null;
+                  return (
+                    <div key={m.id} className={`flex items-end gap-[7px] ${mine ? 'justify-end' : 'justify-start'}`}>
+                      {!mine && (first
+                        ? theirAvatar(m)
+                        : <span className="w-[34px] flex-none" aria-hidden="true" />)}
+                      <div className={`flex flex-col max-w-[76%] ${mine ? 'items-end' : 'items-start'}`}>
+                        {senderName && (
+                          <p className="text-[10px] font-bold text-gray-500 ml-1 mb-0.5">{senderName}</p>
+                        )}
+                        <div
+                          className={`px-[13px] py-[9px] text-[14.5px] leading-[1.42] rounded-[20px] whitespace-pre-wrap break-words ${
+                            mine
+                              ? 'bg-gradient-to-br from-[#2f6df0] to-blue-600 text-white rounded-br-[6px]'
+                              : 'bg-white border border-gray-200 shadow-sm text-gray-900 rounded-bl-[6px]'
+                          }`}
+                        >
+                          <p>{m.body}</p>
+                        </div>
+                        {!mine && (
+                          <button
+                            onClick={() => handleReport(m)}
+                            className="mt-0.5 ml-1 text-[10px] text-gray-400 underline inline-flex items-center gap-0.5"
+                          >
+                            <Flag className="w-3 h-3" /> Report
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="text-center text-[11px] text-gray-400 mt-1.5">{formatTimeOnly(b.stampAt)}</p>
+              {b.readAt && (
+                <p className="text-right text-[10px] text-gray-400 mt-0.5">Read {formatWhen(b.readAt)}</p>
+              )}
             </div>
           );
         })}
       </div>
 
-      <div className="flex gap-2 pt-3">
+      <div className="flex items-end gap-2 pt-3">
         <input
           type="text"
           value={dictation.displayValue}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') handleSend(); }}
           placeholder={isHelp ? 'Ask App Help…' : 'Write a message…'}
-          className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          className="flex-1 px-4 py-2.5 bg-white border border-[#dbe2ec] rounded-full text-[15px] focus:ring-2 focus:ring-blue-500 focus:border-transparent"
         />
         {dictation.supported && (
           <DictationButton listening={dictation.listening} error={dictation.error} toggle={dictation.toggle} />
         )}
-        <Button onClick={handleSend} disabled={sending || !draft.trim()}>
-          <span className="inline-flex items-center gap-1"><Send className="w-4 h-4" /> Send</span>
-        </Button>
+        <button
+          type="button"
+          onClick={handleSend}
+          disabled={sending || !draft.trim()}
+          aria-label="Send message"
+          className="flex-none w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-sm hover:bg-blue-700 active:bg-blue-800 transition-colors disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed"
+        >
+          <ArrowUp className="w-6 h-6" />
+        </button>
       </div>
     </div>
   );
@@ -430,54 +511,70 @@ export default function MessagesScreen({ onOpenSettings }) {
         </Card>
       )}
 
-      <Card>
-        <button onClick={openHelp} className="w-full flex items-center gap-3 text-left">
-          <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center flex-shrink-0">
-            <LifeBuoy className="w-5 h-5 text-blue-600" />
-          </div>
+      <div>
+        <p className="text-[10px] font-extrabold uppercase tracking-[1.1px] text-gray-400 px-1 pb-1.5">Pinned</p>
+        <button
+          onClick={openHelp}
+          className="w-full flex items-center gap-[11px] text-left bg-white border border-[#e5ebf2] border-l-[5px] border-l-[#1e3a5f] rounded-[18px] px-[13px] py-3 shadow-sm"
+        >
+          <InitialsAvatar name="App Help" toneClass="bg-[#1e3a5f] text-white">
+            <LifeBuoy className="w-[18px] h-[18px]" />
+          </InitialsAvatar>
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-bold text-gray-900">App Help</p>
-            <p className="text-xs text-gray-600 truncate">
+            <p className="text-[14.5px] font-bold text-gray-900 flex items-center gap-1.5">
+              App Help
+              <span className="text-[9px] font-extrabold uppercase tracking-[0.8px] bg-[#1e3a5f] text-white rounded-[5px] px-1.5 py-0.5">Support</span>
+            </p>
+            <p className="text-[12.5px] text-gray-500 truncate">
               {helpThread?.lastMessage ? helpThread.lastMessage.body : 'Questions, bugs, and ideas — ask here'}
             </p>
           </div>
+          {!!helpThread?.lastMessage?.createdAt && (
+            <span className="text-[11px] text-gray-400 flex-none">{inboxWhenLabel(helpThread.lastMessage.createdAt)}</span>
+          )}
           {!!helpThread?.unread && (
-            <span className="flex-shrink-0 min-w-6 h-6 px-1 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center">
+            <span className="flex-none min-w-[21px] h-[21px] px-1.5 rounded-full bg-blue-600 text-white text-[11px] font-bold flex items-center justify-center">
               {helpThread.unread}
             </span>
           )}
         </button>
-      </Card>
+      </div>
 
       {chatThreads.length > 0 && (
-        <Card>
-          <h3 className="text-sm font-bold text-gray-900 mb-2">Your conversations</h3>
-          <div className="divide-y divide-gray-100">
-            {chatThreads.map((t) => (
+        <div className="space-y-2">
+          {chatThreads.map((t) => {
+            let preview = t.lastMessage ? t.lastMessage.body : 'No messages yet';
+            if (t.lastMessage && t.kind === 'group' && t.lastMessage.senderId !== user.id) {
+              const sender = (t.members || []).find((mm) => mm.userId === t.lastMessage.senderId);
+              const firstName = (sender?.displayName || '').trim().split(/\s+/)[0];
+              if (firstName) preview = `${firstName}: ${t.lastMessage.body}`;
+            }
+            return (
               <button
                 key={t.id}
                 onClick={() => setOpenThread(t)}
-                className="w-full flex items-center gap-3 py-3 text-left"
+                className="w-full flex items-center gap-[11px] text-left bg-white border border-[#e5ebf2] rounded-[18px] px-[13px] py-3 shadow-sm"
               >
+                <InitialsAvatar name={threadTitle(t)} seed={t.kind === 'group' ? t.id : (t.peerId || t.id)} />
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-semibold text-gray-900 truncate">
+                  <p className="text-[14.5px] font-bold text-gray-900 truncate">
                     {threadTitle(t)}
                     {t.kind === 'group' && (
-                      <span className="ml-2 align-middle text-[10px] font-bold uppercase tracking-wide text-green-700 bg-green-100 rounded px-1.5 py-0.5">Group</span>
+                      <span className="ml-1.5 align-[2px] text-[9px] font-extrabold uppercase tracking-[0.8px] text-green-700 bg-green-100 rounded-[5px] px-1.5 py-0.5">Group</span>
                     )}
                   </p>
-                  <p className="text-xs text-gray-600 truncate">{t.lastMessage ? t.lastMessage.body : 'No messages yet'}</p>
+                  <p className="text-[12.5px] text-gray-500 truncate">{preview}</p>
                 </div>
-                <span className="text-[11px] text-gray-500 flex-shrink-0">{formatWhen(t.lastMessage?.createdAt || t.lastMessageAt)}</span>
+                <span className="text-[11px] text-gray-400 flex-none">{inboxWhenLabel(t.lastMessage?.createdAt || t.lastMessageAt)}</span>
                 {!!t.unread && (
-                  <span className="flex-shrink-0 min-w-6 h-6 px-1 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center">
+                  <span className="flex-none min-w-[21px] h-[21px] px-1.5 rounded-full bg-blue-600 text-white text-[11px] font-bold flex items-center justify-center">
                     {t.unread}
                   </span>
                 )}
               </button>
-            ))}
-          </div>
-        </Card>
+            );
+          })}
+        </div>
       )}
 
       <Card>
@@ -543,6 +640,7 @@ export default function MessagesScreen({ onOpenSettings }) {
                     onClick={() => (groupMode ? toggleGroupPick(p) : openDirect(p))}
                     className={`w-full flex items-center gap-3 py-3 text-left ${picked ? 'bg-blue-50' : ''}`}
                   >
+                    <InitialsAvatar name={p.displayName} seed={p.userId} />
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-gray-900 truncate">{p.displayName}</p>
                       <p className="text-xs text-gray-600">Station {p.stationZip}</p>
