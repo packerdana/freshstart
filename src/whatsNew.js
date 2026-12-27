@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.35',
+    date: 'December 27, 2026',
+    bullets: [
+      'The typing box in Texts is always on the screen now. It used to sit too low in a thread, and you had to scroll down to find it, worst of all in App Help, where you land when something is already wrong.',
+      'The box stays pinned at the bottom of the thread while the messages scroll above it, the way the messaging apps on your own phone work. It stays in reach when the keyboard opens, too.',
+      'Nothing about how texting works changed. Same threads, same buttons, same dictation. Just no more hunting for the box.',
+    ],
+  },
+  {
     id: '2026.12.34',
     date: 'December 27, 2026',
     bullets: [

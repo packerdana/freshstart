@@ -60,6 +60,24 @@ import DictationButton from '../shared/DictationButton';
 // stays the full-size DictationButton beside the composer, not
 // a small icon inside the pill, because that button is a
 // deliberate 56px glove target (Dec 24, 2026).
+//
+// Composer pin (Dec 27, 2026; checklist item 50; Dana reported
+// it himself through App Help: the text box sat too low on the
+// screen and users had to scroll down to find it). The thread
+// panel used to size itself with a magic subtraction, height:
+// calc(100dvh - 8.5rem), but the chrome actually around it (the
+// app header, the TEST banner on this branch, this screen's
+// wrapper padding, the fixed bottom nav) adds up to well more
+// than 8.5rem, so the panel ran long and its last row, the
+// composer, landed below the fold; the screen scrolled to
+// reveal it. The fix is structural, not a better constant: the
+// panel fills the height the app shell hands it (h-full through
+// the open-thread wrapper; the shell in App.tsx is h-dvh with
+// main as the one scroller), the message list is the only part
+// that scrolls (flex-1, min-h-0, overflow-y-auto), and the
+// composer is always on screen, keyboard open included. The
+// App Help header paragraph was not the cause: it sits inside
+// the panel's column, where the flexible list absorbs it.
 
 function formatWhen(iso) {
   if (!iso) return '';
@@ -225,7 +243,7 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
   };
 
   return (
-    <div className="flex flex-col bg-gray-100 rounded-[24px] px-3 pb-3 pt-2" style={{ height: 'calc(100dvh - 8.5rem)' }}>
+    <div className="flex flex-col h-full min-h-0 bg-gray-100 rounded-[24px] px-3 pb-3 pt-2">
       <div className="flex items-center gap-2.5 bg-white border border-[#e3e9f0] rounded-2xl px-3 py-2 mb-3">
         <button
           onClick={onBack}
@@ -276,7 +294,7 @@ function ThreadView({ user, conversation, onBack, onChanged }) {
       )}
       {notice && <p className="text-xs text-blue-800 bg-blue-50 border border-blue-200 rounded-lg p-2 mb-2">{notice}</p>}
 
-      <div ref={scrollRef} className="flex-1 overflow-y-auto pr-1">
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto pr-1">
         {!loaded && <p className="text-sm text-gray-500 px-1">Loading…</p>}
         {loaded && messages.length === 0 && (
           <p className="text-sm text-gray-500 px-1">
@@ -472,7 +490,7 @@ export default function MessagesScreen({ onOpenSettings }) {
 
   if (openThread) {
     return (
-      <div className="p-4 pb-24 max-w-2xl mx-auto w-full">
+      <div className="p-4 pb-24 max-w-2xl mx-auto w-full h-full">
         <ThreadView
           user={user}
           conversation={openThread}

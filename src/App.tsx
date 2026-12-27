@@ -362,7 +362,13 @@ function AppContent() {
   };
 
   return (
-    <div className={`min-h-screen flex flex-col${gloveMode ? ' glove-mode' : ''}${sunlightMode ? ' sunlight-mode' : ''}`}>
+    // The shell is exactly the dynamic viewport tall (h-dvh), with
+    // main as the one scroller, so a screen that fills main (the
+    // Texts thread view is the first) can pin a bar to its bottom
+    // and have it stay on screen, keyboard open included. It used
+    // to be min-h-screen (100vh), which can run taller than the
+    // visible area and let a pinned bottom bar slip below the fold.
+    <div className={`h-dvh flex flex-col${gloveMode ? ' glove-mode' : ''}${sunlightMode ? ' sunlight-mode' : ''}`}>
       <header className="bg-blue-600 text-white py-4 px-6 shadow-md">
         <div className="flex items-center justify-between gap-3">
           <img
@@ -407,7 +413,7 @@ function AppContent() {
           }}
         />
       )}
-      <main className="flex-1 overflow-auto">
+      <main className="flex-1 min-h-0 overflow-auto">
         {reportOpen && <ReportProblemModal onClose={() => setReportOpen(false)} />}
         <WhatsNewGate user={user} />
         {breakNudgeVisible && breakType && (
