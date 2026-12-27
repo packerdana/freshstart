@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.46',
+    date: 'December 27, 2026',
+    bullets: [
+      'Did your route change? If territory was added or taken away, tap "My route changed" on your route in Settings. Your office history, your pace, and your pay setup stay exactly as they are. Only your street learning starts over, from the day the change took effect.',
+      'The flow asks for your new total stops, because boxholder credit is figured from that count. Have not counted them yet? Say so in the flow, and your boxholders are figured from the feet you measure instead, the way routes with no stop count on file already work.',
+      'Your old days stay in your History, marked "before the change", and they stop feeding your street number. In December, your December pool earns its days again from the changed route: four December days after the change and your December numbers are yours again.',
+    ],
+  },
+  {
     id: '2026.12.45',
     date: 'December 27, 2026',
     bullets: [

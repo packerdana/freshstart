@@ -21,6 +21,7 @@ import { getTossedSegmentsForDate, restoreSegmentSampleById, getTossedCountsByDa
 import { stuckFlagsByDate, stuckFlagFromOpCode, STUCK_CODE } from '../../utils/stuckFlags';
 import { notesByDate } from '../../utils/dayNotes';
 import { getLocalDateString } from '../../utils/time';
+import { isBeforeRouteChange } from '../../utils/routeChange';
 
 export default function StreetTimeHistoryScreen() {
   const [loading, setLoading] = useState(false);
@@ -41,6 +42,9 @@ export default function StreetTimeHistoryScreen() {
   const [dayToDelete, setDayToDelete] = useState(null);
   const [deleteResult, setDeleteResult] = useState(null);
   const [routeName, setRouteName] = useState(null);
+  // Route change (checklist item 52): the route's street_reset_date
+  // stamp, for the "Before the change" day-card chip.
+  const [streetResetDate, setStreetResetDate] = useState(null);
   const [showExclusionModal, setShowExclusionModal] = useState(false);
   const [exclusionModalDate, setExclusionModalDate] = useState(null);
   const [exclusionModalLoading, setExclusionModalLoading] = useState(false);
@@ -70,14 +74,15 @@ export default function StreetTimeHistoryScreen() {
       try {
         const { data, error } = await supabase
           .from('routes')
-          .select('route_number')
+          .select('route_number, street_reset_date')
           .eq('id', currentRouteId)
           .single();
-        
+
         if (error) throw error;
-        
+
         const displayName = data.route_number || currentRouteId.substring(0, 8) + '...';
         setRouteName(displayName);
+        setStreetResetDate(data.street_reset_date || null);
       } catch (error) {
         console.error('Failed to fetch route:', error);
         setRouteName(currentRouteId.substring(0, 8) + '...');
@@ -664,6 +669,11 @@ export default function StreetTimeHistoryScreen() {
 {item.salvaged && (
   <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-teal-700 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded">
     Salvaged day: street time not recorded
+  </p>
+)}
+{streetResetDate && isBeforeRouteChange(item.date, streetResetDate) && (
+  <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-gray-700 bg-gray-100 border border-gray-300 px-2 py-0.5 rounded">
+    Before the change
   </p>
 )}
 {(routeNotesByDate.get(item.date) || []).length > 0 && (

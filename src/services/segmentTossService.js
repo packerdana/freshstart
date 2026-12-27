@@ -12,6 +12,7 @@ import {
   tossedSegmentsFromRows,
   tossedCountsByDateFromRows,
 } from '../utils/segmentToss';
+import { isBeforeRouteChange } from '../utils/routeChange';
 
 /**
  * Segment-sample toss (Dana, Dec 26, 2026; rules in
@@ -37,11 +38,17 @@ import {
  * median a flag quotes is the pool the model predicts from.
  */
 
-export async function getSegmentReviewForDate(routeId, date) {
+export async function getSegmentReviewForDate(routeId, date, streetResetDate = null) {
   const history = await fetchWaypointHistory(routeId, 30);
   const days = Array.isArray(history) ? history : [];
   const today = days.find((d) => d.date === date) || null;
-  const priors = days.filter((d) => d.date !== date);
+  // Route change (checklist item 52): priors stop at the route's
+  // street_reset_date stamp, so flagging judges a day on the
+  // changed route against the same post-change pool the
+  // predictions use, never against the old territory's segments.
+  const priors = days.filter(
+    (d) => d.date !== date && !isBeforeRouteChange(d.date, streetResetDate)
+  );
 
   // Same pool the predictions use for this date, so the 5-sample
   // minimum and the median are figured from that pool only. The raw

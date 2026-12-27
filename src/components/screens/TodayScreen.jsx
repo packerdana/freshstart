@@ -1756,7 +1756,11 @@ export default function TodayScreen() {
       // leaves the review without the card.
       let segmentReview = null;
       try {
-        const review = await getSegmentReviewForDate(currentRouteId, historyData.date);
+        const review = await getSegmentReviewForDate(
+          currentRouteId,
+          historyData.date,
+          getCurrentRouteConfig()?.streetResetDate ?? null
+        );
         if (review && (review.flags.length > 0 || review.tossed.length > 0)) {
           segmentReview = { routeId: currentRouteId, date: historyData.date, ...review };
         }

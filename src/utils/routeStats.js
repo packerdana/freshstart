@@ -85,6 +85,7 @@
 
 import { lunchDeduction, isNoLunch, grossDayMinutes, shortDayReasonOf, markExcludesFromAverages } from './dayMarks.js';
 import { isRecoveredDay, isSalvagedDay, RECOVERED_EXCLUSION_REASON } from './recoveredDay.js';
+import { isBeforeRouteChange } from './routeChange.js';
 
 // Default lunch length when a caller does not pass the route's own
 // (routes.lunch_duration). Kept exported: paidCrossings still reads
@@ -289,7 +290,7 @@ export function hasAssistance(day) {
  * skipped entirely, the same markers hasAssistance reads. Returns
  * null when no clean day exists; the Stats card then does not render.
  */
-export function bestPerformanceDay(days) {
+export function bestPerformanceDay(days, opts = {}) {
   // A day with no recorded street time (a salvaged day, whose
   // street was dropped because nobody knows when it ended) is
   // never eligible: it has no street performance to be best at.
@@ -297,12 +298,23 @@ export function bestPerformanceDay(days) {
   // missing-value fallback, which read a missing street time as
   // 999999 and would have let a street-less day "win" a history
   // containing nothing else.
+  //
+  // Route change (checklist item 52): with the route's
+  // street_reset_date stamp passed in, days on the old territory
+  // are not eligible either; Best Performance is a street figure.
+  // No stamp (the default) means behavior exactly as before.
+  // This is the ONLY place in this file that reads the stamp:
+  // every paid-hours path below is an office-side figure and
+  // keeps the whole history.
   const recordedStreet = (day) => {
     const n = Number(day?.streetTime ?? day?.street_time);
     return Number.isFinite(n) && n > 0 ? n : null;
   };
   const eligible = (days || []).filter(
-    (day) => day && !hasAssistance(day) && recordedStreet(day) != null
+    (day) => day
+      && !hasAssistance(day)
+      && recordedStreet(day) != null
+      && !isBeforeRouteChange(day.date, opts.streetResetDate ?? null)
   );
   if (!eligible.length) return null;
   return eligible.reduce((best, day) => {

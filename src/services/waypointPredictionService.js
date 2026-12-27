@@ -53,13 +53,17 @@ async function similarSegments(names, routeId, options) {
       .filter((d) => (d.waypoint_timings?.length || 0) >= 2);
   };
 
-  let ranking = rankSimilarDays({ todayMail, history, targetDateStr: target, weights });
+  // Route change (checklist item 52): the route's street_reset_date
+  // stamp rides in on the options; segment sampling never reaches
+  // across it, including on the widened retry below.
+  const streetResetDate = options?.streetResetDate ?? null;
+  let ranking = rankSimilarDays({ todayMail, history, targetDateStr: target, weights, streetResetDate });
   if (!ranking) return null;
   let days = await withTimings(ranking.ranked);
 
   if (days.length < MIN_POOL_DAYS_WITH_TIMINGS && !ranking.poolInfo.widened) {
     const widened = rankSimilarDays({
-      todayMail, history, targetDateStr: target, weights, forceWiden: true,
+      todayMail, history, targetDateStr: target, weights, forceWiden: true, streetResetDate,
     });
     if (widened) {
       const widenedDays = await withTimings(widened.ranked);

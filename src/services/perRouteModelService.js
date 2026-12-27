@@ -1,5 +1,6 @@
 import { getDayType, isDecemberDate } from '../utils/holidays.js';
 import { helpAdjustedStreetMinutes, isAssistanceDay } from '../utils/assistance.js';
+import { daysOnOrAfterRouteChange } from '../utils/routeChange.js';
 
 /**
  * perRouteModelService — TEST BUILD (branch: per-route-model-test)
@@ -725,13 +726,25 @@ const fmtMin = (mins) => {
  * fitted weights and averages. Returns { insufficient: true, cleanDays }
  * when the route does not have enough clean history yet.
  */
-export function getRouteImpactSummary(history, flagDefs = []) {
-  const clean = cleanHistoryForModel(history);
+export function getRouteImpactSummary(history, flagDefs = [], opts = {}) {
+  // Route change (checklist item 52): with a street_reset_date
+  // stamp, the summary describes the changed route only, so the
+  // clean set stops at the stamp. The stamp is echoed back so
+  // Stats can label the card.
+  const clean = daysOnOrAfterRouteChange(
+    cleanHistoryForModel(history),
+    opts.streetResetDate ?? null
+  );
   if (clean.length < MIN_DAYS_FOR_MODEL) {
-    return { insufficient: true, cleanDays: clean.length, daysNeeded: MIN_DAYS_FOR_MODEL };
+    return {
+      insufficient: true,
+      cleanDays: clean.length,
+      daysNeeded: MIN_DAYS_FOR_MODEL,
+      streetResetDate: opts.streetResetDate ?? null,
+    };
   }
   const fit = fitRouteModel(clean, flagDefs);
-  if (!fit) return { insufficient: true, cleanDays: clean.length, daysNeeded: MIN_DAYS_FOR_MODEL };
+  if (!fit) return { insufficient: true, cleanDays: clean.length, daysNeeded: MIN_DAYS_FOR_MODEL, streetResetDate: opts.streetResetDate ?? null };
   const { averages, weights } = fit;
 
   const lines = [];
@@ -785,6 +798,7 @@ export function getRouteImpactSummary(history, flagDefs = []) {
   return {
     insufficient: false,
     cleanDays: clean.length,
+    streetResetDate: opts.streetResetDate ?? null,
     biggestDriver: swings[0],
     swings,
     lines,
@@ -980,8 +994,20 @@ function describeWeather(w) {
  * @returns prediction object compatible with predictionService, or null when
  *          there is not enough clean history (caller falls back).
  */
-export function calculatePerRouteModelPrediction(todayMail, history, targetDateStr, weatherCtx = null) {
-  const clean = cleanHistoryForModel(history);
+export function calculatePerRouteModelPrediction(todayMail, history, targetDateStr, weatherCtx = null, opts = {}) {
+  // Route change (checklist item 52): with a street_reset_date
+  // stamp on the route, only days on or after it exist for
+  // street learning. This one filter covers the fit level, the
+  // flag costs learned inside the fit, the December pool
+  // selection below (the pool re-earns its 4 days from
+  // post-change days), the weather stage, and the safe bias,
+  // because all of them run on the cleaned set. The cold-start
+  // gate below therefore counts post-change days only. No
+  // office consumer reads the stamp (utils/routeChange.js).
+  const clean = daysOnOrAfterRouteChange(
+    cleanHistoryForModel(history),
+    opts.streetResetDate ?? null
+  );
   if (clean.length < MIN_DAYS_FOR_MODEL) return null;
 
   // Effective weather for every clean day: yesterday's snow + that day's

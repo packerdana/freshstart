@@ -7,6 +7,8 @@ import { getWaypointsForRoute, createWaypoint, updateWaypoint, deleteWaypoint, d
 import { createRoute as createRouteService, updateRoute as updateRouteService, setActiveRoute as setActiveRouteService } from '../services/routeManagementService';
 import { deleteRouteEverywhere } from '../services/routeDeleteService';
 import { clearRouteLocalKeys } from '../utils/routeDelete';
+import { applyRouteChange as applyRouteChangeService } from '../services/routeChangeService';
+import { daysOnOrAfterRouteChange } from '../utils/routeChange';
 import { getTemplatesForRoute, saveCurrentWaypointsAsTemplate, instantiateTemplates, ensureRouteWaypointsForToday } from '../services/waypointTemplateService';
 import { getLocalDateString } from '../utils/time';
 
@@ -169,6 +171,7 @@ const useRouteStore = create(
                 lunchDuration: route.lunch_duration,
                 comfortStopDuration: route.comfort_stop_duration,
                 stops: route.stops ?? null,
+                streetResetDate: route.street_reset_date ?? null,
                 baseParcels: route.base_parcels ?? null,
                 manualStreetTime: route.manual_street_time,
                 evaluatedStreetTime: route.evaluated_street_time,
@@ -243,7 +246,13 @@ const useRouteStore = create(
             console.warn('Day-type backfill skipped/failed:', bfErr?.message || bfErr);
           }
 
-          const averages = calculateRouteAverages(history);
+          // The day-type street averages are street figures:
+          // on a route that has changed, they count post-change
+          // days only (checklist item 52). calculateRouteAverages
+          // itself stays stamp-agnostic; the filter lives here.
+          const averages = calculateRouteAverages(
+            daysOnOrAfterRouteChange(history, get().routes[routeId]?.streetResetDate ?? null)
+          );
 
           set((state) => ({
             history,
@@ -331,7 +340,9 @@ const useRouteStore = create(
       addHistoryEntry: (entry) => set((state) => {
         const currentRouteId = state.currentRouteId;
         const newHistory = [entry, ...state.history];
-        const newAverages = calculateRouteAverages(newHistory);
+        const newAverages = calculateRouteAverages(
+          daysOnOrAfterRouteChange(newHistory, state.routes[currentRouteId]?.streetResetDate ?? null)
+        );
 
         return {
           history: newHistory,
@@ -534,6 +545,7 @@ const useRouteStore = create(
           lunchDuration: 30,
           comfortStopDuration: 10,
           stops: null,
+          streetResetDate: null,
           baseParcels: null,
           manualStreetTime: null,
           evaluatedStreetTime: null,
@@ -555,6 +567,7 @@ const useRouteStore = create(
             lunchDuration: newRoute.lunch_duration,
             comfortStopDuration: newRoute.comfort_stop_duration,
             stops: newRoute.stops ?? null,
+            streetResetDate: newRoute.street_reset_date ?? null,
             baseParcels: newRoute.base_parcels ?? null,
             manualStreetTime: newRoute.manual_street_time,
             evaluatedStreetTime: newRoute.evaluated_street_time,
@@ -598,6 +611,7 @@ const useRouteStore = create(
                 lunchDuration: updatedRoute.lunch_duration,
                 comfortStopDuration: updatedRoute.comfort_stop_duration,
                 stops: updatedRoute.stops ?? null,
+                streetResetDate: updatedRoute.street_reset_date ?? state.routes[routeId]?.streetResetDate ?? null,
                 baseParcels: updatedRoute.base_parcels ?? state.routes[routeId]?.baseParcels ?? null,
               },
             },
@@ -610,6 +624,47 @@ const useRouteStore = create(
           return updatedRoute;
         } catch (error) {
           console.error('Error updating route:', error);
+          throw error;
+        }
+      },
+
+      applyRouteChange: async (routeId, change) => {
+        // "My route changed" (services/routeChangeService.js,
+        // checklist item 52): the service stamps street_reset_date
+        // and the re-asked total stops on the route record, and
+        // verifies the stamp read back. Here the route entry
+        // picks up the stamp and the count, and its day-type
+        // street averages recompute from the days the new stamp
+        // leaves standing. History itself is never rewritten.
+        try {
+          const saved = await applyRouteChangeService(routeId, change);
+
+          set((state) => {
+            const existing = state.routes[routeId] || {};
+            const history = existing.history
+              || (state.currentRouteId === routeId ? state.history : [])
+              || [];
+            const averages = history.length
+              ? calculateRouteAverages(daysOnOrAfterRouteChange(history, saved.streetResetDate))
+              : (existing.averages || {});
+            const next = {
+              routes: {
+                ...state.routes,
+                [routeId]: {
+                  ...existing,
+                  streetResetDate: saved.streetResetDate,
+                  stops: saved.stops,
+                  averages,
+                },
+              },
+            };
+            if (state.currentRouteId === routeId) next.averages = averages;
+            return next;
+          });
+
+          return saved;
+        } catch (error) {
+          console.error('Error applying route change:', error);
           throw error;
         }
       },

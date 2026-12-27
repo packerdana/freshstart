@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { format } from 'date-fns';
-import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug, CloudSun, Hand, Sun, Flag, MessageCircle, DollarSign } from 'lucide-react';
+import { LogOut, User, Mail, Clock, Database, Info, Settings as SettingsIcon, Bell, Shield, Download, MapPin, Plus, CreditCard as Edit, Trash2, FileText, AlertTriangle, Bug, CloudSun, Hand, Sun, Flag, MessageCircle, DollarSign, RefreshCw } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import RouteSetupModal from '../shared/RouteSetupModal';
@@ -12,6 +12,8 @@ import useAuthStore from '../../stores/authStore';
 import useRouteStore from '../../stores/routeStore';
 import { createRoute, updateRoute } from '../../services/routeHistoryService';
 import DeleteRouteDialog from '../shared/DeleteRouteDialog';
+import RouteChangedDialog from '../shared/RouteChangedDialog';
+import { formatRouteChangeDate } from '../../utils/routeChange';
 import { getRouteLocation, saveRouteLocation } from '../../services/weatherService';
 import { listDayFlags, createDayFlag, updateDayFlag } from '../../services/dayFlagsService';
 import { MIN_FLAG_DAYS } from '../../services/perRouteModelService';
@@ -626,6 +628,7 @@ export default function SettingsScreen() {
   const [showDiagnosticsModal, setShowDiagnosticsModal] = useState(false);
   const [editingRoute, setEditingRoute] = useState(null);
   const [routeToDelete, setRouteToDelete] = useState(null);
+  const [routeToChange, setRouteToChange] = useState(null);
   const [waypointRoute, setWaypointRoute] = useState(null);
   const [flagsRouteId, setFlagsRouteId] = useState(null);
   const [stampCopied, setStampCopied] = useState(false);
@@ -899,6 +902,11 @@ export default function SettingsScreen() {
                           Est. Street Time: {Math.floor(route.manualStreetTime / 60)}h {route.manualStreetTime % 60}m
                         </div>
                       )}
+                      {route.streetResetDate && (
+                        <div className="col-span-2 text-blue-600 font-medium">
+                          Route changed {formatRouteChangeDate(route.streetResetDate)}: street learning counts from that day.
+                        </div>
+                      )}
                     </div>
                   </div>
                   <div className="flex flex-col gap-2">
@@ -935,6 +943,13 @@ export default function SettingsScreen() {
                     >
                       <Flag className="w-3 h-3" />
                       Day flags
+                    </button>
+                    <button
+                      onClick={() => setRouteToChange(route)}
+                      className="text-xs text-blue-600 font-medium hover:text-blue-700 flex items-center gap-1"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      My route changed
                     </button>
                     {route.id === currentRouteId && (
                       <button
@@ -1203,6 +1218,21 @@ export default function SettingsScreen() {
           route={routeToDelete}
           onClose={() => setRouteToDelete(null)}
           onDeleted={async () => { await loadUserRoutes(); }}
+        />
+      )}
+
+      {routeToChange && (
+        <RouteChangedDialog
+          route={routeToChange}
+          onClose={() => setRouteToChange(null)}
+          onSaved={async ({ openWaypoints } = {}) => {
+            const target = routeToChange;
+            setRouteToChange(null);
+            await loadUserRoutes();
+            if (openWaypoints && target) {
+              setWaypointRoute(useRouteStore.getState().routes[target.id] || target);
+            }
+          }}
         />
       )}
 

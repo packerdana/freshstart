@@ -10,6 +10,7 @@ import { withHelpAdjustedStreet } from '../utils/assistance';
 import { isSidewaysDay } from '../utils/sideways';
 import { isSplitDay } from '../utils/splitDay';
 import { casedBoxholderPieces } from '../utils/casedBoxholder';
+import { daysOnOrAfterRouteChange } from '../utils/routeChange';
 
 function getStreetTime(day) {
   if (day.streetTimeNormalized != null && day.streetTimeNormalized > 0) {
@@ -119,7 +120,14 @@ export function calculateSmartPrediction(todayMail, history, routeConfig, weathe
   // history yet, the model returns null and the cold-start path below
   // runs instead.
   try {
-    const modelPrediction = calculatePerRouteModelPrediction(todayMail, history, toDateString(), weatherCtx);
+    // Route change (checklist item 52): the route's street_reset_date
+    // stamp rides in on the route config; the model reads post-change
+    // days only, so a changed route re-earns the model at 10 clean
+    // post-change days exactly like a new route does.
+    const modelPrediction = calculatePerRouteModelPrediction(
+      todayMail, history, toDateString(), weatherCtx,
+      { streetResetDate: routeConfig?.streetResetDate ?? null }
+    );
     if (modelPrediction) return modelPrediction;
   } catch (err) {
     console.warn('[PREDICTION] Per-route model failed, falling back to the route running mean:', err);
@@ -147,7 +155,15 @@ export function calculateSmartPrediction(todayMail, history, routeConfig, weathe
   // The label is honest about what a few days can support:
   // confidence 'low' and the seedling badge, whatever the mean's own
   // day-count labels would have said.
-  const historyToUse = filterValidHistory(withHelpAdjustedStreet(history));
+  //
+  // Route change (checklist item 52): on a changed route the mean is
+  // the changed route's own mean, so the cleaned days stop at the
+  // stamp before the pool is selected; the December pool here then
+  // re-earns its 4 days from post-change days too.
+  const historyToUse = daysOnOrAfterRouteChange(
+    filterValidHistory(withHelpAdjustedStreet(history)),
+    routeConfig?.streetResetDate ?? null
+  );
   const decemberPool = selectDecemberPool(historyToUse, toDateString());
   const mean = calculateSimplePrediction(decemberPool.daysUsed);
   if (!mean) {
@@ -162,7 +178,13 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
 
   // Dana requirement: keep a stable default street-time until we have at least 3 days of CLEAN history.
   // "Clean" = passes filterValidHistory() (valid, non-excluded, sane values).
-  const cleanHistoryCount = (filterValidHistory(history) || []).length;
+  // Route change (checklist item 52): the count is of post-change
+  // days when the route carries a stamp, so the first day or two on
+  // changed territory lean on the evaluated stand-in below and the
+  // route's own mean takes over at 3 clean post-change days.
+  const cleanHistoryCount = (filterValidHistory(
+    daysOnOrAfterRouteChange(history, routeConfig?.streetResetDate ?? null)
+  ) || []).length;
   const useHistoricalPrediction = cleanHistoryCount >= 3 && streetPrediction && streetPrediction.streetTime > 30;
 
   if (!useHistoricalPrediction) {
@@ -497,6 +519,7 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
         targetDateStr: toDateString(),
         breakEvents: breakStatus?.breakEvents || [],
         weights: streetPrediction?.modelWeights || null,
+        streetResetDate: routeConfig?.streetResetDate ?? null,
       }
     );
     waypointInfo = info;

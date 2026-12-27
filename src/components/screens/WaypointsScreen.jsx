@@ -592,7 +592,12 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         const pauseMinutes = Math.round((waypointPausedSeconds || 0) / 60);
         const { predictions, info } = await predictWaypointTimesDetailed(
           waypoints, startTimeForSchedule, currentRouteId, pauseMinutes, null,
-          { todayMail, history: history || [], breakEvents }
+          {
+            todayMail,
+            history: history || [],
+            breakEvents,
+            streetResetDate: routeConfig?.streetResetDate ?? null,
+          }
         );
         if (!scheduleRunGuardRef.current.isNewest(runId)) return;
         setWaypointPredictions(predictions);

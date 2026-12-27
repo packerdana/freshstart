@@ -1,5 +1,6 @@
 import { getDayType } from '../utils/holidays.js';
 import { timeDifference } from '../utils/time.js';
+import { isBeforeRouteChange } from '../utils/routeChange.js';
 import {
   cleanHistoryForModel,
   fitRouteModel,
@@ -158,10 +159,15 @@ export function volumeDistance(todayMail, todayDayType, day, weights) {
  * an empty route). Flats/letters are joined back from the raw history,
  * which the model cleaning strips.
  */
-export function cleanDaysForMatching(history, targetDateStr) {
+export function cleanDaysForMatching(history, targetDateStr, streetResetDate = null) {
   const rawByDate = new Map((history || []).map((d) => [d?.date, d]));
   return cleanHistoryForModel(history, { includeAssistance: false })
     .filter((d) => d.date !== targetDateStr && (d.dps > 0 || d.pieces > 0))
+    // Route change (checklist item 52): days on the old territory
+    // never teach segments on the changed route. The filter sits
+    // here, before any pool selection or widening, so a widened
+    // search widens only within the post-change days.
+    .filter((d) => !isBeforeRouteChange(d.date, streetResetDate))
     .map((d) => ({
       ...d,
       flats: num(rawByDate.get(d.date)?.flats),
@@ -186,8 +192,9 @@ export function rankSimilarDays({
   targetDateStr,
   weights = null,
   forceWiden = false,
+  streetResetDate = null,
 }) {
-  const clean = cleanDaysForMatching(history, targetDateStr);
+  const clean = cleanDaysForMatching(history, targetDateStr, streetResetDate);
   if (!clean.length) return null;
 
   // The pool is the shared selection (selectDecemberPool, the one
