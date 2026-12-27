@@ -10,7 +10,6 @@ import SettingsScreen from './components/screens/SettingsScreen';
 import FirstLoginSetup from './components/screens/FirstLoginSetup';
 import { isSetupComplete, loadSetupProfile } from './utils/setupProfile';
 import LoginScreen from './components/screens/LoginScreen';
-import ReportProblemModal from './components/ReportProblemModal';
 import WhatsNewGate from './components/shared/WhatsNew';
 import SignupScreen from './components/screens/SignupScreen';
 import AuthCallbackScreen from './components/screens/AuthCallbackScreen';
@@ -32,7 +31,6 @@ function AppContent() {
   const [testMode, setTestMode] = useState<string | null>(null);
   const [showSignup, setShowSignup] = useState(false);
   const [activeTab, setActiveTab] = useState('today');
-  const [reportOpen, setReportOpen] = useState(false);
   const loadUserRoutes = useRouteStore((state: any) => state.loadUserRoutes);
   const checkAndResetDailyData = useRouteStore((state: any) => state.checkAndResetDailyData);
   const autoPopulateWaypointsIfNeeded = useRouteStore((state: any) => state.autoPopulateWaypointsIfNeeded);
@@ -386,13 +384,6 @@ function AppContent() {
           <div className="text-right">
             <p className="text-xs text-blue-100">Signed in as</p>
             <p className="text-xs font-mono text-white truncate max-w-[45vw]">{user?.email || '—'}</p>
-            <button
-              type="button"
-              className="mt-1 text-[10px] text-blue-100 underline"
-              onClick={() => setReportOpen(true)}
-            >
-              Report a problem
-            </button>
           </div>
         </div>
       </header>
@@ -414,7 +405,6 @@ function AppContent() {
         />
       )}
       <main className="flex-1 min-h-0 overflow-auto">
-        {reportOpen && <ReportProblemModal onClose={() => setReportOpen(false)} />}
         <WhatsNewGate user={user} />
         {breakNudgeVisible && breakType && (
           <div className="mx-4 mt-3 mb-2 rounded-xl border border-amber-200 bg-amber-50 p-3">

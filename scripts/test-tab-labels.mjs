@@ -72,4 +72,37 @@ assert.ok(diagnostics.includes("'Add waypoints on the Street screen'"));
 const dayNotes = read('../src/components/shared/DayNotes.jsx');
 assert.ok(dayNotes.includes('Add one here, on Office, or on any day in History.'));
 
-console.log('tab-labels ok: Office, Street, Routes lead the bar; History tops Stats');
+// Header Report a problem removal (Dana, Dec 27, 2026, What's New
+// 2026.12.57): the link under Signed in as was a February leftover
+// that filed into a bug_reports table nobody works out of; problems
+// are handled in Texts, through App Help. The button, its state, its
+// modal, and the modal's service are all gone. Signed in as stays.
+import { existsSync } from 'node:fs';
+assert.ok(!app.includes('ReportProblemModal'), 'App no longer imports the report modal');
+assert.ok(!app.includes('reportOpen'), 'App no longer carries the report open state');
+assert.ok(!app.includes('Report a problem'), 'header no longer offers Report a problem');
+assert.ok(app.includes('Signed in as'), 'header still shows Signed in as');
+assert.ok(app.includes('{user?.email'), 'header still shows the signed in email');
+assert.ok(
+  !existsSync(new URL('../src/components/ReportProblemModal.jsx', import.meta.url)),
+  'ReportProblemModal.jsx is deleted'
+);
+assert.ok(
+  !existsSync(new URL('../src/services/bugReportService.js', import.meta.url)),
+  'bugReportService.js is deleted'
+);
+
+// What's New 2026.12.57, pinned by id: the entry names the removal
+// and points carriers at App Help in Texts, with no em dashes.
+{
+  const { RELEASES } = await import('../src/whatsNew.js');
+  const release = RELEASES.find((r) => r.id === '2026.12.57');
+  assert.ok(release, "What's New 2026.12.57 exists");
+  const text = release.bullets.join(' ');
+  assert.ok(text.includes('Report a problem'), 'entry names the removed link');
+  assert.ok(text.includes('App Help'), 'entry points at App Help');
+  assert.ok(text.includes('Texts'), 'entry names Texts as the channel');
+  for (const b of release.bullets) assert.ok(!b.includes('—'), 'no em dashes in 2026.12.57 bullets');
+}
+
+console.log('tab-labels ok: Office, Street, Routes lead the bar; History tops Stats; header Report a problem gone (.57)');

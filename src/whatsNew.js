@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.57',
+    date: 'December 27, 2026',
+    bullets: [
+      'The Report a problem link in the header is gone. It was an old leftover from before Texts existed, and anything sent through it landed in a place nobody works out of.',
+      'If something is wrong, write to App Help in Texts instead. That is the channel that gets answered, by a person, as RouteWise Support.',
+      'Nothing else in the header changed. Your signed in email still sits in the same spot.',
+    ],
+  },
+  {
     id: '2026.12.56',
     date: 'December 27, 2026',
     bullets: [
