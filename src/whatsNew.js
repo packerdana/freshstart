@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.56',
+    date: 'December 27, 2026',
+    bullets: [
+      'History day details got quieter. The Annual leave, Sick leave, LWOP, and Left early marks now show only on a day that came in under eight hours. On a full day they just sat there, and it read like RouteWise was asking you to pick leave you did not take.',
+      'A day you already marked keeps its buttons, so you can always tap the mark again to clear it.',
+      'The No lunch taken button is right where it was, on every day. Nothing about your totals or your pay figures changed.',
+    ],
+  },
+  {
     id: '2026.12.55',
     date: 'December 27, 2026',
     bullets: [

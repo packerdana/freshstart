@@ -7,6 +7,7 @@ import {
 } from '../src/utils/dayMarks.js';
 import { mergeHistoryDays } from '../src/utils/historySummary.js';
 import { paidMinutesOfDay, workweekHours } from '../src/utils/routeStats.js';
+import { RELEASES } from '../src/whatsNew.js';
 
 // The rule (Dana, Dec 25, 2026; ELM 432.33): over 6 hours gross, the
 // route's lunch comes out of the day total. At or under 6 hours, a
@@ -166,3 +167,45 @@ assert.equal(paidMinutesOfDay({ officeTime: 0, streetTime: 480, pmOfficeTime: 14
   assert.equal(w.days[0].paidMinutes, 350);
 }
 console.log('paid-hours lunch rule ok');
+
+// History Day details gating (.56, Dec 27, 2026): the four leave
+// marks render only on a day that is actually short (the summary
+// item's total_minutes is already net of lunch) or on a day already
+// carrying a mark, so the mark can be cleared. On a full unmarked
+// day the buttons read like the app was asking the carrier to pick
+// leave (Dana's Tue Dec 22, 2026: 595 gross / 565 net, nothing
+// marked). The No lunch taken button stays on every day.
+const showLeaveMarksFor = (item) => isShortDay(item.total_minutes) || !!item.short_day_reason;
+assert.equal(showLeaveMarksFor({ total_minutes: 565, short_day_reason: null }), false, 'full unmarked day hides the leave marks');
+assert.equal(showLeaveMarksFor({ total_minutes: 480, short_day_reason: null }), false, 'exactly eight hours is not short');
+assert.equal(showLeaveMarksFor({ total_minutes: 479, short_day_reason: null }), true, 'a short day shows the leave marks');
+assert.equal(showLeaveMarksFor({ total_minutes: 565, short_day_reason: 'sick' }), true, 'a marked full day keeps its buttons for clearing');
+assert.equal(showLeaveMarksFor({ total_minutes: 0, short_day_reason: null }), false, 'an empty day shows nothing');
+// Source pins: the History block computes the gate once, from the
+// net total and the day's own mark, and applies it to exactly the
+// marks map and the footnote. The EOD card is untouched by this.
+assert.ok(hist.includes("import { SHORT_DAY_MARKS, shortDayMarkLabel, withNoLunch, isShortDay } from '../../utils/dayMarks';"), 'History imports isShortDay');
+assert.ok(hist.includes('const showLeaveMarks = isShortDay(item.total_minutes) || !!item.short_day_reason;'), 'History computes the leave-mark gate from net total or an existing mark');
+assert.ok(hist.includes('{showLeaveMarks && SHORT_DAY_MARKS.map('), 'the leave marks render behind the gate');
+assert.equal(hist.split('showLeaveMarks &&').length - 1, 2, 'the gate wraps exactly the marks and the footnote');
+assert.ok(hist.includes('Annual leave, sick leave, and LWOP also keep the day out of your averages.'), 'the footnote still rides with the marks');
+// No lunch taken renders before and outside the gate.
+{
+  const blockStart = hist.indexOf('Day details (Dana, Dec 25, 2026): lunch and the');
+  const noLunchBtn = hist.indexOf('No lunch taken', blockStart);
+  assert.ok(blockStart >= 0 && noLunchBtn > blockStart, 'Day details block and its No lunch button found');
+  assert.ok(!hist.slice(blockStart, noLunchBtn).includes('showLeaveMarks'), 'No lunch taken is not behind the leave-mark gate');
+}
+console.log('history day details gating ok');
+
+// What's New 2026.12.56, pinned by id: the entry names the gating
+// and the untouched No lunch button, in carrier words, no em dashes.
+{
+  const release = RELEASES.find((r) => r.id === '2026.12.56');
+  assert.ok(release, 'What\'s New 2026.12.56 exists');
+  const text = release.bullets.join(' ');
+  assert.ok(text.includes('under eight hours'), '.56 names the short-day gate');
+  assert.ok(text.includes('No lunch taken'), '.56 names the untouched No lunch button');
+  for (const b of release.bullets) assert.ok(!b.includes('—'), 'no em dashes in .56 bullets');
+}
+console.log('whats new .56 ok');
