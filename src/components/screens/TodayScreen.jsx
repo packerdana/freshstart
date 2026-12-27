@@ -13,6 +13,8 @@ import ForgotRouteDialog from '../shared/ForgotRouteDialog';
 import Reason3996Modal from '../shared/Reason3996Modal';
 import { confidenceToMinutes } from '../../utils/predictionConfidence';
 import { createLatestRunGuard } from '../../utils/latestRunGuard';
+import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCapture';
+import { resolveCompletionClockOut } from '../../utils/completionClockOut';
 import { applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
 import useRouteStore from '../../stores/routeStore';
 import { upsertTodayVolumes } from '../../services/todayVolumesService';
@@ -716,37 +718,38 @@ export default function TodayScreen() {
         if (!predictionRunGuardRef.current.isNewest(runId)) return;
         setPrediction(pred);
 
-        // Morning-number snapshot (Dana, Dec 17 2026). The live
-        // prediction recomputes all day, so what completion used to
-        // save was the last live estimate, never the number given
-        // in the morning. Keep updating this snapshot only while
-        // the route has not started and no waypoint is marked;
-        // the first mark freezes it. It rides dailyLog, which
+        // Morning-number capture (prediction study recommendation
+        // 7, Dec 27, 2026; it replaces the Dec 17, 2026 snapshot,
+        // which kept updating until the first mark and recorded no
+        // inputs). The live prediction recomputes all day, so the
+        // number a day is later judged against has to be frozen
+        // the first time the morning prediction is computed and
+        // shown, together with the mail inputs that produced it,
+        // and never overwritten after: first capture wins for the
+        // day (utils/morningCapture.js). It rides dailyLog, which
         // already autosaves to route_history, so no new column.
+        // The write stays behind the latest-run guard above, so
+        // only the newest run can capture, and it fires only under
+        // morning conditions (route not started, no waypoint
+        // marked): a mid-day recompute is not a morning number and
+        // can never become the capture.
         try {
           const state = useRouteStore.getState();
           const anyMarked = (state.waypoints || []).some((w) => w.status === 'completed' && w.delivery_time);
           if (pred?.clockOutTime instanceof Date && !state.routeStarted && !anyMarked) {
-            const hhmm = (d) => d.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit' });
-            const snap = {
-              clockOut: hhmm(pred.clockOutTime),
-              pointClockOut: pred.pointClockOutTime instanceof Date ? hhmm(pred.pointClockOutTime) : null,
-              depart: pred.projectedDepartTime instanceof Date ? hhmm(pred.projectedDepartTime) : null,
-              officeMinutes: Math.round(pred.officeTime || 0) || null,
-              streetMinutes: Math.round(pred.streetTime || 0) || null,
-              estimatedLoadMinutes: pred.estimatedLoadMinutes || null,
-              pmOfficeMinutes: pred.pmOfficeTime || null,
+            const capture = buildMorningCapture({
+              prediction: pred,
+              mail: todayMail,
+              startTime: routeConfigForPrediction.startTime,
               date: today,
-              capturedAt: new Date().toISOString(),
-            };
-            const existing = state.todayInputs?.dailyLog?.morningPrediction;
-            const same = existing && ['clockOut', 'pointClockOut', 'depart', 'officeMinutes', 'streetMinutes', 'estimatedLoadMinutes', 'pmOfficeMinutes', 'date']
-              .every((k) => existing[k] === snap[k]);
-            if (!same) {
-              updateTodayInputs({ dailyLog: { ...(state.todayInputs?.dailyLog || {}), morningPrediction: snap } });
+            });
+            const currentLog = state.todayInputs?.dailyLog || null;
+            const nextLog = applyMorningCapture(currentLog, capture);
+            if (nextLog && nextLog !== currentLog) {
+              updateTodayInputs({ dailyLog: nextLog });
             }
           }
-        } catch (e) { console.warn('[TodayScreen] Morning snapshot skipped:', e?.message || e); }
+        } catch (e) { console.warn('[TodayScreen] Morning capture skipped:', e?.message || e); }
       } catch (error) {
         // A superseded run that fails must not clear the newer
         // run's prediction either.
@@ -1605,6 +1608,18 @@ export default function TodayScreen() {
       const actualTotalMinutes = officeMinutesFinal + actualStreetTime + pmOfficeTimeMinutes;
       const actualOvertime = Math.max(0, actualTotalMinutes - tourLengthMinutes);
 
+      // The clock-out this completed day records (prediction study
+      // recommendation 7, Dec 27, 2026): the time entered in the
+      // End Tour dialog, or, if that field came back empty or
+      // unusable, the completion moment itself
+      // (utils/completionClockOut.js). The dialog field used to be
+      // the only source, and a cleared field saved NULL for a day
+      // that was in fact completed, one of the leaks behind the
+      // study's 49 percent missing clock-outs. A completed day now
+      // always records one; a day that never reaches this save
+      // still records none.
+      const actualClockOut = resolveCompletionClockOut(completionData.actualClockOut, new Date());
+
       const historyData = {
         date: today,
         dayType: getDayType(today),
@@ -1627,7 +1642,7 @@ export default function TodayScreen() {
         // Provide a timestamp for waypoint elapsed-minute calculations in history.
         streetTimerStartTime: todayInputs.streetTimerStartTime || null,
         leaveOfficeTime: todayInputs.leaveOfficeTime || null,
-        actualClockOut: completionData.actualClockOut || null,
+        actualClockOut,
         auxiliaryAssistance: completionData.auxiliaryAssistance || false,
         assistanceMinutes: completionData.assistanceMinutes || 0,
         mailNotDelivered: completionData.mailNotDelivered || false,

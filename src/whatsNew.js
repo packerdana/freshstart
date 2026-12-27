@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.42',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your morning number is now kept exactly as it was given. The first prediction of the day, the point estimate and the supervisor headline together, is saved with the mail volumes it was figured from, and nothing later in the day can rewrite it, so your day is judged against the real morning number.',
+      'End Tour now always records your clock-out time. If the clock-out field in the End Tour form comes back blank, the time you tap End Tour is what gets saved, so a finished day no longer lands in your history without a finish time.',
+      'The predictions themselves have not changed. This only makes the record of them honest, so accuracy checks from here on measure the number you actually got in the morning.',
+    ],
+  },
+  {
     id: '2026.12.41',
     date: 'December 27, 2026',
     bullets: [

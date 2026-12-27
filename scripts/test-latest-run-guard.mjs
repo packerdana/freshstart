@@ -94,9 +94,9 @@ import { createLatestRunGuard } from '../src/utils/latestRunGuard.js';
   assert.ok(today.includes('predictionRunGuardRef.current.begin()'), 'TodayScreen starts a guarded run per effect');
   const todayGuard = today.indexOf('predictionRunGuardRef.current.isNewest(runId)');
   const todayLand = today.indexOf('setPrediction(pred)');
-  const todaySnapshot = today.indexOf('morningPrediction: snap');
+  const todaySnapshot = today.indexOf('applyMorningCapture(currentLog, capture)');
   assert.ok(todayGuard !== -1 && todayGuard < todayLand, 'TodayScreen checks the guard before setting the prediction');
-  assert.ok(todayGuard < todaySnapshot, 'TodayScreen checks the guard before the morning snapshot write');
+  assert.ok(todayGuard < todaySnapshot, 'TodayScreen checks the guard before the morning capture write');
 
   const street = readFileSync(new URL('../src/components/screens/WaypointsScreen.jsx', import.meta.url), 'utf8');
   assert.ok(street.includes("from '../../utils/latestRunGuard'"), 'WaypointsScreen imports the shared guard');
