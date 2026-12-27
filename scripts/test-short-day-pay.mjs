@@ -209,4 +209,30 @@ const lwop = shortDay({
   assert.equal(over.last30.overDays, 0);
 }
 
+// A marked day with no office time logged still counts
+// (corrected Dec 27, 2026, the pay alignment build). The mark is
+// the carrier's explanation of the day, and a leave day can
+// honestly have no 722 on it. Dana's real Mon Dec 14, 2026 is
+// the case, in the shape routeHistoryService hands over (office
+// null, exclusion flag set, the reason carried only in the log's
+// mark): sick fills it to a full paid 480. The same shape under
+// LWOP counts the worked minutes, and a marked day with no
+// worked minutes at all still counts nothing.
+{
+  const dec14Real = {
+    date: '2026-12-14', officeTime: null, streetTime: 232, pmOfficeTime: 2,
+    excludeFromAverages: true, dailyLog: { shortDayReason: 'sick' },
+  };
+  assert.equal(paidHoursMinutesOfDay(dec14Real), 480, 'sick day, office never logged: full paid 480');
+  assert.equal(
+    paidHoursMinutesOfDay({ ...dec14Real, dailyLog: { shortDayReason: 'lwop' } }),
+    234, 'LWOP day, office never logged: worked minutes only');
+  assert.equal(
+    paidHoursMinutesOfDay({ date: '2026-12-14', officeTime: null, streetTime: null, pmOfficeTime: null, dailyLog: { shortDayReason: 'sick' } }),
+    null, 'a marked day with nothing worked at all still counts nothing');
+  assert.equal(
+    paidHoursMinutesOfDay({ ...dec14Real, officeTime: 300 }),
+    null, 'office over 240 still stays out even when marked and office was logged');
+}
+
 console.log('test-short-day-pay: all assertions passed');

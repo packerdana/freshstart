@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.58',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your pay numbers now agree with each other. The Estimated Pay card on your End of Day Report, and the pay file in Export Data, figure your paid time the same way Hours by Week does.',
+      'That means lunch comes out the same way everywhere, and a day you marked annual leave or sick leave counts a full paid eight hours in the dollar figures too, not just in the hours totals.',
+      'Days marked LWOP or left early still count only the hours you worked, everywhere. Nothing about your recorded times changed, just the counting, so it is the same on every screen.',
+    ],
+  },
+  {
     id: '2026.12.57',
     date: 'December 27, 2026',
     bullets: [

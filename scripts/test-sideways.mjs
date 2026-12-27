@@ -121,7 +121,10 @@ const workedSideways = {
   assistanceMinutes: 0,
   dailyLog: { sideways: true },
 };
-assert.equal(dayPaidMinutes(workedSideways), 719);
+// Since the Dec 27, 2026 pay alignment, dayPaidMinutes runs the
+// same shared computation as paidMinutesOfDay: 719 gross with
+// lunch out = 689, identical on both paths.
+assert.equal(dayPaidMinutes(workedSideways), 689);
 assert.equal(paidMinutesOfDay(workedSideways), 60 + 658 + 1 - 30);
 assert.equal(paidMinutesOfDay({ ...workedSideways, excludeFromAverages: true }), null);
 

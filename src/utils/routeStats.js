@@ -180,9 +180,15 @@ export function paidMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES, helpingMinut
  * exclude_from_averages with the mark itself as the reason, so a
  * day whose exclusion_reason names any other cause stays out, and
  * so does a left-early day under an unrelated exclusion. The
- * implausibility guards stay in force for marked days too: no
- * office logged, office over 240, street over 840, PM office
- * over 180.
+ * implausibility guards stay in force for marked days too: office
+ * over 240, street over 840, PM office over 180. One guard does
+ * NOT apply to a marked day: office logged. A leave day can
+ * honestly carry no 722 (Dana's Dec 14, 2026: sick, street and
+ * PM office only), and the mark explains the day, so a missing
+ * office figure no longer voids it; a marked day with no worked
+ * minutes at all still counts nothing, on the net check.
+ * (Corrected Dec 27, 2026, when the pay alignment build pinned
+ * that real day through this function.)
  *
  * The fill is a PAY figure only. This function feeds the workweek
  * totals and, since the Dec 27, 2026 follow-up Dana approved, the
@@ -267,7 +273,18 @@ export function paidHoursMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES, helping
   const am722 = num(day.officeTime ?? day.office_time);
   const street721 = num(day.streetTime ?? day.street_time);
   const pm744 = num(day.pmOfficeTime ?? day.pm_office_time);
-  if (am722 <= 0 || am722 > 240) return null;
+  // No "office must be logged" guard on a marked day (corrected
+  // Dec 27, 2026, the pay alignment build): the mark itself is
+  // the carrier's explanation of the day, and a leave day can
+  // honestly have no 722 on it. Dana's Mon Dec 14, 2026 is the
+  // real case: marked sick, street 232 + PM office 2, office_time
+  // never logged, and the day must still fill to a paid 480. The
+  // old guard read that day as a broken row and paid it nothing,
+  // on every surface that runs this function. The guards that
+  // stay are the implausible ones (office over 240, street over
+  // 840, PM office over 180) and the net check below: a marked
+  // day with no worked minutes at all still counts nothing.
+  if (am722 > 240) return null;
   if (street721 > 840) return null;
   if (pm744 < 0 || pm744 > 180) return null;
   const own = am722 + street721 + pm744;

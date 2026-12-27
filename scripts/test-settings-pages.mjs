@@ -104,9 +104,25 @@ assert.ok(payCsv !== null);
 assert.ok(payCsv.split('\n')[0].includes('ESTIMATED'));
 assert.ok(payCsv.includes('paid_hours_ESTIMATED'));
 assert.ok(payCsv.includes('gross_pay_ESTIMATED_dollars'));
-// (95 + 22 + 330) paid minutes = 7.45 hours at $40.01 straight time.
-assert.ok(payCsv.includes('"7.45"'));
-assert.ok(payCsv.includes('"298.07"'));
+// Paid minutes run on the shared paid rule (Dec 27, 2026 pay
+// alignment): (95 + 22 + 330) gross, lunch out = 417 paid
+// minutes = 6.95 hours at $40.01 straight time. The .49 build
+// counted this file on the gross (7.45 / $298.07); Dana's
+// alignment superseded that.
+assert.ok(payCsv.includes('"6.95"'));
+assert.ok(payCsv.includes('"278.07"'));
+// The route's own lunch length rides in per route when held.
+const payCsv45 = payEstimatesToCsv([day], profile, { r1: '25' }, { r1: 45 });
+assert.ok(payCsv45.includes('"6.70"'), 'a 45 minute lunch on the route comes out at 45');
+assert.ok(payCsv45.includes('"268.07"'));
+// A marked sick day fills to a full paid 8.00 in the file, the
+// same as Hours by Week (Dec 14, 2026 shape: no office logged).
+const sickDay = {
+  date: '2026-12-14', routeId: 'r1', officeTime: null, streetTime: 232, pmOfficeTime: 2,
+  excludeFromAverages: true, dailyLog: { shortDayReason: 'sick' },
+};
+const payCsvSick = payEstimatesToCsv([sickDay], profile, { r1: '25' });
+assert.ok(payCsvSick.includes('"2026-12-14","25","8.00"'), 'sick day fills to a paid 8.00 in the export');
 
 /* Source pins */
 const settings = read('src/components/screens/SettingsScreen.jsx');

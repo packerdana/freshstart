@@ -104,8 +104,18 @@ export function historyToCsv(rows, routeLabels = {}) {
  * Pay estimates file. Null when pay is not configured (Dana's rule:
  * table, step, and anniversary date all present, or no estimate).
  * The first two rows and the column names all say ESTIMATED.
+ * Paid minutes run on the one shared paid rule (dayPaidMinutes,
+ * Dec 27, 2026 pay alignment): lunch out and annual or sick days
+ * filled to a full paid day, exactly as Hours by Week counts
+ * them. The .49 build deliberately left this file on the
+ * estimator's own plainer count, without the leave fill; Dana's
+ * Dec 27, 2026 ruling ("every one should agree") supersedes
+ * that. lunchMinutesByRouteId carries each route's own lunch
+ * length when the caller holds it (the export can span routes);
+ * a route without an entry gets the shared default, the same
+ * stand-in Stats uses for a route it does not hold.
  */
-export function payEstimatesToCsv(rows, profile, routeLabels = {}) {
+export function payEstimatesToCsv(rows, profile, routeLabels = {}, lunchMinutesByRouteId = {}) {
   if (!isPayConfigured(profile)) return null;
   const rate = hourlyRateFor(profile);
   if (!rate) return null;
@@ -116,7 +126,7 @@ export function payEstimatesToCsv(rows, profile, routeLabels = {}) {
   ];
   const sorted = [...(rows || [])].sort((a, b) => String(a.date).localeCompare(String(b.date)));
   for (const r of sorted) {
-    const paid = dayPaidMinutes(r);
+    const paid = dayPaidMinutes(r, lunchMinutesByRouteId?.[r.routeId]);
     if (!(paid > 0)) continue;
     const est = estimateDayPay(paid / 60, rate, r.date);
     if (!est) continue;

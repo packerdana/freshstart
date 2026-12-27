@@ -116,7 +116,13 @@ export function ExportDataPage({ onClose }) {
   const routesMap = useRouteStore((s) => s.routes);
   const currentRouteId = useRouteStore((s) => s.currentRouteId);
   const routeList = useMemo(
-    () => Object.values(routesMap || {}).filter((r) => r?.id).map((r) => ({ id: r.id, label: String(r.routeNumber || r.route_number || 'Route') })),
+    () => Object.values(routesMap || {}).filter((r) => r?.id).map((r) => ({
+      id: r.id,
+      label: String(r.routeNumber || r.route_number || 'Route'),
+      // The route's own lunch length, for the pay export's shared
+      // paid rule (Dec 27, 2026 pay alignment).
+      lunchMinutes: Number(r.lunchDuration ?? r.lunch_duration) || undefined,
+    })),
     [routesMap]
   );
   const presets = useMemo(() => exportRangePresets(new Date()), []);

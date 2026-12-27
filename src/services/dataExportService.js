@@ -65,7 +65,17 @@ export async function runDataExport({ user, routes, from, to, includeWaypointTim
   }
 
   const profile = loadSetupProfile(user);
-  const payCsv = payEstimatesToCsv(rows, profile, routeLabels);
+  // Each route's own lunch length rides along for the pay file:
+  // paid minutes there run on the shared paid rule, which takes
+  // the route's own lunch out the same way Stats does (Dec 27,
+  // 2026 pay alignment). Routes whose lunch length the caller
+  // did not pass fall back to the shared default inside the
+  // builder.
+  const lunchMinutesByRouteId = {};
+  for (const r of routes || []) {
+    if (r?.id && r.lunchMinutes != null) lunchMinutesByRouteId[r.id] = r.lunchMinutes;
+  }
+  const payCsv = payEstimatesToCsv(rows, profile, routeLabels, lunchMinutesByRouteId);
   if (payCsv) {
     download(exportFileName('pay-estimates', from, to), payCsv);
     files.push(exportFileName('pay-estimates', from, to));
