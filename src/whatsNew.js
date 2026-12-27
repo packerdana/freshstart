@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.65',
+    date: 'December 27, 2026',
+    bullets: [
+      'A fix on the Record Day Performance card: the SPRs record was missing, and the new Packages record was not counting your SPRs, so it just matched your Parcels record.',
+      'Both read right now. Your SPRs record is back on the card, and Packages counts your parcels and SPRs together, the way it should.',
+      'Nothing else on the card changed. Your other records are just as they were.',
+    ],
+  },
+  {
     id: '2026.12.64',
     date: 'December 27, 2026',
     bullets: [

@@ -32,9 +32,17 @@ export function calculateRecordDays(history) {
       records.flats.value = day.flats;
       records.flats.date = day.date;
     }
+    // SPRs ride the converted history shape as `sprs`:
+    // convertHistoryFieldNames maps the database column `spurs` to
+    // `sprs`, so converted rows (what Stats actually receives) have
+    // no `spurs` key at all. Resolve both spellings, the same dual
+    // check as the exclude flag above (.65 fix: reading day.spurs
+    // alone left the SPRs record at 0 forever and made Packages
+    // equal Parcels, because the SPR half of the sum was undefined).
+    const sprs = day.sprs ?? day.spurs ?? 0;
     // Packages is the combined day: parcels (bigger than a shoebox)
     // plus SPRs, Dana's terminology ruling, Dec 27, 2026.
-    const packages = (day.parcels || 0) + (day.spurs || 0);
+    const packages = (day.parcels || 0) + sprs;
     if (packages > records.packages.value) {
       records.packages.value = packages;
       records.packages.date = day.date;
@@ -43,8 +51,8 @@ export function calculateRecordDays(history) {
       records.parcels.value = day.parcels;
       records.parcels.date = day.date;
     }
-    if (day.spurs > records.spurs.value) {
-      records.spurs.value = day.spurs;
+    if (sprs > records.spurs.value) {
+      records.spurs.value = sprs;
       records.spurs.date = day.date;
     }
   });
@@ -68,10 +76,11 @@ export function formatRecordValue(value, category) {
   
   const formattedNumber = displayValue.toLocaleString();
   
-  if (category === 'dps' || category === 'letters' || category === 'flats' || category === 'packages' || category === 'parcels') {
+  // SPRs are pieces like everything else on the card (.65: the old
+  // 'routes' wording was a leftover that only stayed hidden because
+  // the SPRs line never rendered).
+  if (category === 'dps' || category === 'letters' || category === 'flats' || category === 'packages' || category === 'parcels' || category === 'spurs') {
     return `${formattedNumber} pieces`;
-  } else if (category === 'spurs') {
-    return `${formattedNumber} routes`;
   }
   
   return formattedNumber;

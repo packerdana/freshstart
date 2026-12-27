@@ -223,4 +223,74 @@ console.log('item 4 (accuracy report capture grading) ok');
 }
 console.log('item 58 (records respect exclusions + packages record) ok');
 
+// --- 6. Item 58 follow-up (.65): SPRs ride the converted shape -----
+// Dana checked .64 on his phone and found Packages and Parcels
+// identical and no SPRs line at all. Root cause: the history the
+// Stats screen actually receives has been through
+// convertHistoryFieldNames, which maps the database column `spurs`
+// to `sprs`. The section 5 fixtures used the raw `spurs` spelling,
+// so they passed while every real converted day read day.spurs as
+// undefined: the SPRs record stayed 0 (line never renders) and the
+// packages sum lost its SPR half. These fixtures mirror the REAL
+// converted shape (sprs, no spurs key).
+{
+  const { calculateRecordDays, formatRecordValue } = await import('../src/services/recordStatsService.js');
+
+  // The Dana acceptance shape, converted spelling: Dec 21 holds all
+  // three package records; the excluded Nov 18 day holds nothing.
+  const convertedShape = [
+    { date: '2026-10-13', dps: 2945, letters: 0.5, flats: 1, parcels: 50, sprs: 40 },
+    { date: '2026-11-18', dps: 1175, letters: 0.25, flats: 1.25, parcels: 333, sprs: 0, exclude_from_averages: true },
+    { date: '2026-12-21', dps: 1718, letters: 0.35, flats: 1.5, parcels: 146, sprs: 186 },
+  ];
+  for (const day of convertedShape) {
+    assert.ok(!('spurs' in day), 'fixture mirrors the converted shape: no spurs key');
+  }
+  const rec = calculateRecordDays(convertedShape);
+  assert.equal(rec.packages.value, 332, 'converted shape: packages counts SPRs (146 + 186)');
+  assert.equal(rec.packages.date, '2026-12-21', 'converted shape: packages date');
+  assert.equal(rec.parcels.value, 146, 'converted shape: parcels record');
+  assert.equal(rec.parcels.date, '2026-12-21', 'converted shape: parcels date');
+  assert.equal(rec.spurs.value, 186, 'converted shape: SPRs record reads day.sprs');
+  assert.equal(rec.spurs.date, '2026-12-21', 'converted shape: SPRs date');
+  assert.equal(rec.dps.value, 2945, 'converted shape: DPS record untouched');
+  assert.equal(rec.dps.date, '2026-10-13', 'converted shape: DPS date');
+
+  // An excluded day under the converted spelling holds nothing,
+  // even with the biggest SPR count in the list.
+  const convertedExcluded = [
+    { date: '2026-11-18', dps: 0, letters: 0, flats: 0, parcels: 333, sprs: 500, exclude_from_averages: true },
+    { date: '2026-12-21', dps: 0, letters: 0, flats: 0, parcels: 146, sprs: 186 },
+  ];
+  const recX = calculateRecordDays(convertedExcluded);
+  assert.equal(recX.spurs.value, 186, 'excluded converted day holds no SPRs record');
+  assert.equal(recX.packages.value, 332, 'excluded converted day holds no packages record');
+  assert.equal(recX.parcels.value, 146, 'excluded converted day holds no parcels record');
+
+  // The raw spelling still works through the same dual check
+  // (section 5 pins it in depth; this is the direct branch pin).
+  const rawShape = [
+    { date: '2026-12-21', dps: 0, letters: 0, flats: 0, parcels: 146, spurs: 186 },
+  ];
+  const recR = calculateRecordDays(rawShape);
+  assert.equal(recR.spurs.value, 186, 'raw shape: SPRs record reads day.spurs');
+  assert.equal(recR.packages.value, 332, 'raw shape: packages counts SPRs');
+
+  // SPRs format as pieces, like everything else on the card (the
+  // old 'routes' wording was a leftover hidden by the missing line).
+  assert.equal(formatRecordValue(186, 'spurs'), '186 pieces', 'SPRs format as pieces, not routes');
+
+  // Source pin: the SPR count resolves both spellings.
+  const recordService = read('src/services/recordStatsService.js');
+  assert.ok(recordService.includes('day.sprs ?? day.spurs ?? 0'),
+    'calculateRecordDays resolves SPRs under both spellings');
+
+  // What's New 2026.12.65 pinned, no em dashes.
+  assert.ok(RELEASES.some((r) => r.id === '2026.12.65'), 'What\'s New carries the 2026.12.65 release');
+  const whatsNewSrc = read('src/whatsNew.js');
+  const entry65 = whatsNewSrc.slice(whatsNewSrc.indexOf("id: '2026.12.65'"), whatsNewSrc.indexOf("id: '2026.12.64'"));
+  assert.ok(!entry65.includes('—'), 'What\'s New 2026.12.65 has no em dashes');
+}
+console.log('item 58 follow-up (SPRs converted-shape fix) ok');
+
 console.log('test-stats-followups: all assertions passed');
