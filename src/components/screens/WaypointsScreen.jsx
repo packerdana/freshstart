@@ -26,6 +26,7 @@ import { notEnoughInfoLine } from '../../services/similarWaypointService';
 import { calculateFullDayPrediction } from '../../services/predictionService';
 import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCapture';
 import { splitSourceFor } from '../../utils/sprSplit';
+import { effectiveBoxholderCount } from '../../utils/boxholderCounts';
 import { activeDayFlags } from '../../utils/dayFlags';
 import useAuthStore from '../../stores/authStore';
 import { loadSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
@@ -547,8 +548,10 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         curtailedFlats: todayInputs.curtailedFlats || 0,
         safetyTalk: todayInputs.safetyTalk || 0,
         hasBoxholder: todayInputs.hasBoxholder || false,
+        boxholderCount: effectiveBoxholderCount(todayInputs.boxholderCount, todayInputs.hasBoxholder),
         casedBoxholder: todayInputs.casedBoxholder || false,
         casedBoxholderType: todayInputs.casedBoxholderType || '',
+        casedBoxholderCount: effectiveBoxholderCount(todayInputs.casedBoxholderCount, todayInputs.casedBoxholder),
         routeStops: routeConfig?.stops || 0,
       };
       const hasVolumes = todayMail.dps || todayMail.parcels || todayMail.sprs;
@@ -965,8 +968,10 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
       curtailedFlats: inputs.curtailedFlats || 0,
       safetyTalk: inputs.safetyTalk || 0,
       hasBoxholder: inputs.hasBoxholder || false,
+      boxholderCount: effectiveBoxholderCount(inputs.boxholderCount, inputs.hasBoxholder),
       casedBoxholder: inputs.casedBoxholder || false,
       casedBoxholderType: inputs.casedBoxholderType || '',
+      casedBoxholderCount: effectiveBoxholderCount(inputs.casedBoxholderCount, inputs.casedBoxholder),
       casedBoxholderFeet: inputs.dailyLog?.casedBoxholderFeet || 0,
       dayFlags: inputs.dayFlags || [],
       flagDefs: activeDayFlags(state.routeDayFlags || []).map((f) => ({ id: f.id, name: f.name })),

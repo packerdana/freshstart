@@ -136,3 +136,53 @@ console.log('cased boxholder footage decision ok');
     'the screen decides the footage path from the route stops count');
 }
 console.log('cased boxholder wiring ok');
+
+// Multiple cased boxholders (Dec 27, 2026, checklist item 59): the
+// day can carry a cased count. The stops path credits one piece
+// per stop PER boxholder cased. The footage path does not
+// multiply: the feet the carrier enters are the total for all of
+// them, so the count leaves that path exactly as it was. A
+// missing or invalid count reads as one, the pre-count behavior.
+{
+  assert.deepEqual(
+    casedBoxholderPieces({ casedBoxholder: true, casedBoxholderType: 'flats', routeStops: 850, casedBoxholderFeet: 0, casedBoxholderCount: 2, ...PER_FOOT }),
+    { flatsPieces: 1700, lettersPieces: 0, pieces: 1700, source: 'stops' },
+    'two cased on the stops path credit two pieces per stop');
+  assert.deepEqual(
+    casedBoxholderPieces({ casedBoxholder: true, casedBoxholderType: 'letters', routeStops: 850, casedBoxholderFeet: 0, casedBoxholderCount: 3, ...PER_FOOT }),
+    { flatsPieces: 0, lettersPieces: 2550, pieces: 2550, source: 'stops' },
+    'three cased on the stops path credit three pieces per stop');
+  assert.deepEqual(
+    casedBoxholderPieces({ casedBoxholder: true, casedBoxholderType: 'flats', routeStops: 850, casedBoxholderFeet: 0, casedBoxholderCount: 1, ...PER_FOOT }),
+    { flatsPieces: 850, lettersPieces: 0, pieces: 850, source: 'stops' },
+    'a count of one is the old behavior');
+  assert.deepEqual(
+    casedBoxholderPieces({ casedBoxholder: true, casedBoxholderType: 'flats', routeStops: 850, casedBoxholderFeet: 0, ...PER_FOOT }),
+    { flatsPieces: 850, lettersPieces: 0, pieces: 850, source: 'stops' },
+    'no count at all is the old behavior');
+  for (const bad of [0, -2, 'x', NaN]) {
+    assert.equal(
+      casedBoxholderPieces({ casedBoxholder: true, casedBoxholderType: 'flats', routeStops: 850, casedBoxholderFeet: 0, casedBoxholderCount: bad, ...PER_FOOT }).pieces,
+      850, `an invalid count (${String(bad)}) reads as one`);
+  }
+  // Footage: total feet already aggregate, count or no count.
+  assert.deepEqual(
+    casedBoxholderPieces({ casedBoxholder: true, casedBoxholderType: 'flats', routeStops: 0, casedBoxholderFeet: 2, casedBoxholderCount: 2, ...PER_FOOT }),
+    { flatsPieces: 230, lettersPieces: 0, pieces: 230, source: 'footage' },
+    'the footage path never multiplies by the count');
+  assert.deepEqual(
+    casedBoxholderPieces({ casedBoxholder: false, casedBoxholderType: 'flats', routeStops: 850, casedBoxholderFeet: 0, casedBoxholderCount: 2, ...PER_FOOT }),
+    { flatsPieces: 0, lettersPieces: 0, pieces: 0, source: null },
+    'not cased, no credit, whatever the count says');
+}
+console.log('cased boxholder counts ok');
+
+// Wiring for the count: the prediction resolves the day's
+// effective cased count and passes it into the helper.
+{
+  const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
+  const prediction = read('../src/services/predictionService.js');
+  assert.ok(prediction.includes('casedBoxholderCount: effectiveBoxholderCount(todayMail.casedBoxholderCount, todayMail.casedBoxholder)'),
+    'prediction passes the day\'s effective cased count into the helper');
+}
+console.log('cased boxholder count wiring ok');

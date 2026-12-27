@@ -133,15 +133,73 @@ export default function FixDayEditor() {
               <Input label="PM Office 744 (min)" type="number" value={fixDayForm.pmOfficeTime} onChange={(e) => setFixDayForm((s) => ({ ...s, pmOfficeTime: e.target.value }))} />
             </div>
 
-            <label className="flex items-center gap-2 text-sm text-gray-700">
-              <input
-                type="checkbox"
-                checked={!!fixDayForm.hasBoxholder}
-                onChange={(e) => setFixDayForm((s) => ({ ...s, hasBoxholder: e.target.checked }))}
-                className="w-4 h-4"
-              />
-              Boxholder/ECRWSS
-            </label>
+            <div>
+              <label className="flex items-center gap-2 text-sm text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={!!fixDayForm.hasBoxholder}
+                  onChange={(e) => setFixDayForm((s) => ({ ...s, hasBoxholder: e.target.checked }))}
+                  className="w-4 h-4"
+                />
+                Boxholder/ECRWSS
+              </label>
+              {!!fixDayForm.hasBoxholder && (
+                <div className="flex items-center gap-2 mt-2 ml-6">
+                  <label className="text-sm text-gray-700" htmlFor="fix-boxholder-count">How many?</label>
+                  <select
+                    id="fix-boxholder-count"
+                    className="px-3 py-2 border border-gray-300 rounded-lg bg-white text-sm"
+                    value={fixDayForm.boxholderCount || 1}
+                    onChange={(e) => setFixDayForm((s) => ({ ...s, boxholderCount: Number(e.target.value) || 1 }))}
+                  >
+                    <option value={1}>1</option>
+                    <option value={2}>2</option>
+                    <option value={3}>3</option>
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="flex items-center gap-2 text-sm text-gray-700">
+                <input
+                  type="checkbox"
+                  checked={!!fixDayForm.casedBoxholder}
+                  onChange={(e) => setFixDayForm((s) => ({ ...s, casedBoxholder: e.target.checked }))}
+                  className="w-4 h-4"
+                />
+                Cased boxholder
+              </label>
+              {!!fixDayForm.casedBoxholder && (
+                <div className="mt-2 ml-6 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <label className="text-sm text-gray-700" htmlFor="fix-cased-boxholder-count">How many cased?</label>
+                    <select
+                      id="fix-cased-boxholder-count"
+                      className="px-3 py-2 border border-gray-300 rounded-lg bg-white text-sm"
+                      value={fixDayForm.casedBoxholderCount || 1}
+                      onChange={(e) => setFixDayForm((s) => ({ ...s, casedBoxholderCount: Number(e.target.value) || 1 }))}
+                    >
+                      <option value={1}>1</option>
+                      <option value={2}>2</option>
+                      <option value={3}>3</option>
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="text-sm text-gray-700" htmlFor="fix-cased-boxholder-type">Size</label>
+                    <select
+                      id="fix-cased-boxholder-type"
+                      className="px-3 py-2 border border-gray-300 rounded-lg bg-white text-sm"
+                      value={fixDayForm.casedBoxholderType || 'flats'}
+                      onChange={(e) => setFixDayForm((s) => ({ ...s, casedBoxholderType: e.target.value }))}
+                    >
+                      <option value="letters">Letter size</option>
+                      <option value="flats">Flat size</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+            </div>
 
             <label className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg">
               <input
@@ -206,6 +264,14 @@ export default function FixDayEditor() {
                     street_time_normalized: Number(fixDayForm.streetTime || 0) || 0,
                     pm_office_time: Number(fixDayForm.pmOfficeTime || 0) || 0,
                     has_boxholder: !!fixDayForm.hasBoxholder,
+                    // Boxholder counts (Dec 27, 2026, item 59),
+                    // written synced with their checkboxes: an
+                    // unchecked kind stores 0, a checked one its
+                    // picked count.
+                    boxholder_count: fixDayForm.hasBoxholder ? (Number(fixDayForm.boxholderCount) || 1) : 0,
+                    cased_boxholder: !!fixDayForm.casedBoxholder,
+                    cased_boxholder_type: fixDayForm.casedBoxholder ? (fixDayForm.casedBoxholderType || 'flats') : null,
+                    cased_boxholder_count: fixDayForm.casedBoxholder ? (Number(fixDayForm.casedBoxholderCount) || 1) : 0,
                     exclude_from_averages: !!fixDayForm.excludeFromAverages,
                     auxiliary_assistance: !!fixDayForm.assistance,
                     assistance_minutes: fixDayForm.assistance ? (Number(fixDayForm.assistanceMinutes || 0) || 0) : 0,
@@ -213,7 +279,18 @@ export default function FixDayEditor() {
                     updated_at: new Date().toISOString(),
                   };
 
-                  await updateRouteHistory(fixDayRecord.id, updates);
+                  try {
+                    await updateRouteHistory(fixDayRecord.id, updates);
+                  } catch (e) {
+                    // A database without the count columns yet
+                    // (migration 20261227060000) rejects the whole
+                    // update over two fields; retry without them,
+                    // the same tolerance the save services run.
+                    const msg = String(e?.message || e);
+                    if (!msg.includes('boxholder_count') && !msg.includes('cased_boxholder_count')) throw e;
+                    const { boxholder_count, cased_boxholder_count, ...withoutCounts } = updates;
+                    await updateRouteHistory(fixDayRecord.id, withoutCounts);
+                  }
 
                   // If the carrier fixed 744 minutes manually, backfill an operation_codes row so
                   // the History -> Daily Timeline can display 744.

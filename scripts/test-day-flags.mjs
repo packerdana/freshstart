@@ -331,4 +331,119 @@ function makePlainDays(rareCount) {
     'the card renders the true total, not history.length');
 }
 
+// ── Multiple boxholders: the flag toggle's count floor (item 59) ────
+// Checking a boxholder-kind flag may only RAISE the day's street
+// boxholder count to at least one. A count the carrier set higher
+// is theirs and never comes down through a flag, checked or not.
+{
+  const boxFlag = { id: 'fb', name: 'ADVO', isBoxholder: true };
+  const plainFlag = { id: 'fp', name: 'Newspaper', isBoxholder: false };
+
+  let t = applyFlagToggle({ dayFlags: [], hasBoxholder: false, boxholderCount: 3 }, boxFlag, true);
+  assert.equal(t.hasBoxholder, true);
+  assert.equal(t.boxholderCount, 3, 'the auto-check never lowers a count the carrier set');
+
+  t = applyFlagToggle({ dayFlags: [], hasBoxholder: false }, boxFlag, true);
+  assert.equal(t.boxholderCount, 1, 'the auto-check raises an unset count to one');
+
+  t = applyFlagToggle({ dayFlags: [], hasBoxholder: true, boxholderCount: 2 }, boxFlag, true);
+  assert.equal(t.boxholderCount, 2, 'a set count survives the auto-check untouched');
+
+  t = applyFlagToggle({ dayFlags: ['fb'], hasBoxholder: true, boxholderCount: 3 }, boxFlag, false);
+  assert.equal(t.boxholderCount, 3, 'unchecking a flag never touches the count');
+
+  t = applyFlagToggle({ dayFlags: [], hasBoxholder: false, boxholderCount: 2 }, plainFlag, true);
+  assert.equal(t.boxholderCount, 2, 'a plain flag never touches the count');
+  assert.equal(t.hasBoxholder, false);
+}
+console.log('boxholder count flag floor ok');
+
+// ── Multiple boxholders: the street model prices per boxholder ─────
+// Converted-shape fixtures (the .64/.65 lesson: mirror what
+// convertHistoryFieldNames hands the model, camelCase counts and
+// all). Truth: street = 400 + 30 PER boxholder. Count-1 days are
+// written in the LEGACY shape (boolean only, no count field), the
+// way every saved day read before this build; count-2 days carry
+// the count. The learned per-boxholder cost must come out the
+// same either way, and a two-boxholder morning must be credited
+// two of it.
+function makeCountDays({ count = 48 } = {}) {
+  const days = [];
+  let d = new Date(2026, 1, 2); // Mon Feb 2, 2026
+  let i = 0;
+  while (days.length < count) {
+    if (d.getDay() !== 0) {
+      const c = [0, 1, 2, 1][i % 4];
+      const day = {
+        date: ymd(d),
+        dps: 1000,
+        parcels: 50,
+        sprs: 20,
+        streetTime: 400 + 30 * c,
+        hasBoxholder: c > 0,
+        dayFlags: [],
+      };
+      if (c === 2) day.boxholderCount = 2; // count-1 days stay legacy-shaped
+      days.push(day);
+      i++;
+    }
+    d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+  }
+  return days;
+}
+{
+  const days = makeCountDays();
+  const clean = cleanHistoryForModel(days);
+  assert.equal(clean.find((d) => d.boxholderCount === 2)?.boxholderCount, 2,
+    'a saved count survives cleaning');
+  assert.ok(clean.filter((d) => d.hasBoxholder && d.boxholderCount === 1).length > 0,
+    'legacy boolean-only days clean to a count of one');
+  assert.ok(clean.filter((d) => !d.hasBoxholder).every((d) => d.boxholderCount === 0),
+    'no boxholder cleans to a count of zero');
+
+  const fit = fitRouteModel(clean, []);
+  assert.ok(Math.abs(fit.averages.boxholderShare - 1) < 0.05,
+    `the pool center is the mean count: got ${fit.averages.boxholderShare}, want ~1`);
+  assert.ok(Math.abs(fit.weights.boxholderMin - 30) < 3,
+    `per-boxholder cost recovered: got ${fit.weights.boxholderMin}, want ~30`);
+
+  const mail = { dps: 1000, parcels: 50, sprs: 20, dayFlags: [] };
+  const pred0 = calculatePerRouteModelPrediction({ ...mail, hasBoxholder: false }, days, '2026-03-03');
+  const pred1 = calculatePerRouteModelPrediction({ ...mail, hasBoxholder: true, boxholderCount: 1 }, days, '2026-03-03');
+  const predLegacy = calculatePerRouteModelPrediction({ ...mail, hasBoxholder: true }, days, '2026-03-03');
+  const pred2 = calculatePerRouteModelPrediction({ ...mail, hasBoxholder: true, boxholderCount: 2 }, days, '2026-03-03');
+  assert.equal(predLegacy.streetTime, pred1.streetTime,
+    'a legacy boolean-only morning predicts exactly like a count of one');
+  assert.ok(pred1.streetTime > pred0.streetTime, 'one boxholder adds street time');
+  const step = pred2.streetTime - pred1.streetTime;
+  assert.ok(step > 24 && step < 37,
+    `the second boxholder adds another per-boxholder cost: got ${step}, want ~30`);
+  const line2 = pred2.modelBreakdown.find((l) => l.key === 'boxholder');
+  assert.equal(line2.label, 'Boxholder x2', 'the breakdown names the count over one');
+  const line1 = pred1.modelBreakdown.find((l) => l.key === 'boxholder');
+  assert.equal(line1.label, 'Boxholder day', 'a single boxholder keeps the existing wording');
+}
+console.log('boxholder count model ok');
+
+// ── Multiple boxholders: wiring + What's New (item 59) ───────────────
+{
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const converter = readFileSync(join(root, 'src/services/routeHistoryService.js'), 'utf8');
+  assert.ok(converter.includes('boxholderCount: dbRecord.boxholder_count ?? null'),
+    'the converted history shape exposes the street count');
+  assert.ok(converter.includes('casedBoxholderCount: dbRecord.cased_boxholder_count ?? null'),
+    'the converted history shape exposes the cased count');
+  const volumes = readFileSync(join(root, 'src/services/todayVolumesService.js'), 'utf8');
+  assert.ok(volumes.includes('boxholder_count: effectiveBoxholderCount(boxholderCount, hasBoxholder)'),
+    'the morning save writes the street count synced with its boolean');
+  assert.ok(volumes.includes('cased_boxholder_count: effectiveBoxholderCount(casedBoxholderCount, casedBoxholder)'),
+    'the morning save writes the cased count synced with its boolean');
+
+  const release = RELEASES.find((r) => r.id === '2026.12.66');
+  assert.ok(release, 'What\'s New 2026.12.66 exists');
+  assert.ok(release.bullets.some((b) => b.includes('two boxholders')), '.66 names the double boxholder day');
+  assert.ok(!release.bullets.some((b) => b.includes('—')), 'no em dashes in .66 copy');
+}
+console.log('boxholder count wiring ok');
+
 console.log('test-day-flags: all assertions passed');

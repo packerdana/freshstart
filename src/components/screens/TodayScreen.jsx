@@ -37,6 +37,7 @@ import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate, helpingRoutesOf } from '../../utils/offRoute';
 import { grossDayMinutes } from '../../utils/dayMarks';
 import { casedBoxholderUsesFootage } from '../../utils/casedBoxholder';
+import { effectiveBoxholderCount } from '../../utils/boxholderCounts';
 import { DEFAULT_ROUTE_CONFIG } from '../../utils/constants';
 import { getLocalDateString, formatTimeAMPM, parseLocalDate } from '../../utils/time';
 import { supabase } from '../../lib/supabase';
@@ -347,9 +348,11 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         if (rh.sprs != null) next.sprs = rh.sprs;
         if (rh.safetyTalk != null) next.safetyTalk = rh.safetyTalk;
         if (rh.hasBoxholder != null) next.hasBoxholder = rh.hasBoxholder;
+        if (rh.boxholderCount != null) next.boxholderCount = rh.boxholderCount;
         if (Array.isArray(rh.dayFlags)) next.dayFlags = rh.dayFlags;
         if (rh.casedBoxholder != null) next.casedBoxholder = rh.casedBoxholder;
         if (rh.casedBoxholderType != null) next.casedBoxholderType = rh.casedBoxholderType;
+        if (rh.casedBoxholderCount != null) next.casedBoxholderCount = rh.casedBoxholderCount;
         if (rh.curtailedLetters != null) next.curtailedLetters = rh.curtailedLetters;
         if (rh.curtailedFlats != null) next.curtailedFlats = rh.curtailedFlats;
         if (rh.dailyLog != null) next.dailyLog = rh.dailyLog;
@@ -601,8 +604,13 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         curtailedFlats: todayInputs.curtailedFlats || 0,
         safetyTalk: todayInputs.safetyTalk || 0,
         hasBoxholder: todayInputs.hasBoxholder || false,
+        // How many of each kind today carries (Dec 27, 2026, item
+        // 59), resolved to the effective counts so the model and
+        // the office credit each price every one of them.
+        boxholderCount: effectiveBoxholderCount(todayInputs.boxholderCount, todayInputs.hasBoxholder),
         casedBoxholder: todayInputs.casedBoxholder || false,
         casedBoxholderType: todayInputs.casedBoxholderType || '',
+        casedBoxholderCount: effectiveBoxholderCount(todayInputs.casedBoxholderCount, todayInputs.casedBoxholder),
         // Footage stand-in for the cased boxholder piece count on
         // routes with no total stops on file (Dana, Dec 26, 2026).
         // It rides daily_log, the day's existing JSON store, so the
@@ -776,8 +784,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       packagesManuallyUpdated: !!nextInputs.packagesManuallyUpdated,
       safetyTalk: nextInputs.safetyTalk || 0,
       hasBoxholder: nextInputs.hasBoxholder || false,
+      boxholderCount: nextInputs.boxholderCount ?? null,
       casedBoxholder: nextInputs.casedBoxholder || false,
       casedBoxholderType: nextInputs.casedBoxholderType || '',
+      casedBoxholderCount: nextInputs.casedBoxholderCount ?? null,
       curtailedLetters: nextInputs.curtailedLetters || 0,
       curtailedFlats: nextInputs.curtailedFlats || 0,
       dailyLog: nextInputs.dailyLog || null,
@@ -868,13 +878,13 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // and the boxholder row above stays the carrier's to change.
   const handleToggleDayFlag = (flag, checked) => {
     if (!flag?.id) return;
-    const { dayFlags: nextFlags, hasBoxholder: nextBoxholder } = applyFlagToggle(
-      { dayFlags: todayInputs.dayFlags, hasBoxholder: todayInputs.hasBoxholder },
+    const { dayFlags: nextFlags, hasBoxholder: nextBoxholder, boxholderCount: nextBoxholderCount } = applyFlagToggle(
+      { dayFlags: todayInputs.dayFlags, hasBoxholder: todayInputs.hasBoxholder, boxholderCount: todayInputs.boxholderCount },
       flag,
       checked
     );
-    const nextInputs = { ...todayInputs, dayFlags: nextFlags, hasBoxholder: nextBoxholder };
-    updateTodayInputs({ dayFlags: nextFlags, hasBoxholder: nextBoxholder });
+    const nextInputs = { ...todayInputs, dayFlags: nextFlags, hasBoxholder: nextBoxholder, boxholderCount: nextBoxholderCount };
+    updateTodayInputs({ dayFlags: nextFlags, hasBoxholder: nextBoxholder, boxholderCount: nextBoxholderCount });
     scheduleVolumesAutosave(nextInputs);
   };
 
@@ -1664,8 +1674,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               curtailedFlats: todayInputs.curtailedFlats || 0,
               safetyTalk: todayInputs.safetyTalk || 0,
               hasBoxholder: todayInputs.hasBoxholder || false,
+              boxholderCount: effectiveBoxholderCount(todayInputs.boxholderCount, todayInputs.hasBoxholder),
               casedBoxholder: todayInputs.casedBoxholder || false,
               casedBoxholderType: todayInputs.casedBoxholderType || '',
+              casedBoxholderCount: effectiveBoxholderCount(todayInputs.casedBoxholderCount, todayInputs.casedBoxholder),
               casedBoxholderFeet: todayInputs.dailyLog?.casedBoxholderFeet || 0,
               dayFlags: todayInputs.dayFlags || [],
               routeStops: routeConfig?.stops || 0,
@@ -1721,6 +1733,18 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         notes: completionData.notes || null,
         safetyTalk: todayInputs.safetyTalk || 0,
         hasBoxholder: todayInputs.hasBoxholder || false,
+        // The boxholder kinds and counts ride the End Tour save
+        // too (Dec 27, 2026, item 59). They were morning-autosave
+        // only before this build, and the End Tour payload never
+        // carried the cased fields at all, so every End Tour
+        // rewrote the day's cased_boxholder back to false (the
+        // live table holds 185 has_boxholder days and zero
+        // cased_boxholder ones). Same values the autosave writes,
+        // from the same inputs, so the two saves agree.
+        boxholderCount: todayInputs.boxholderCount ?? null,
+        casedBoxholder: todayInputs.casedBoxholder || false,
+        casedBoxholderType: todayInputs.casedBoxholderType || '',
+        casedBoxholderCount: todayInputs.casedBoxholderCount ?? null,
         dayFlags: todayInputs.dayFlags || [],
         casingWithdrawalMinutes: todayInputs.casingWithdrawalMinutes || null,
         dailyLog: dailyLogForSave,
@@ -2703,14 +2727,45 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               type="checkbox"
               checked={todayInputs.hasBoxholder || false}
               onChange={(e) => {
-                const nextInputs = { ...todayInputs, hasBoxholder: e.target.checked };
-                updateTodayInputs({ hasBoxholder: e.target.checked });
+                const checked = e.target.checked;
+                // Checking the box asks how many (item 59): the
+                // count starts at what the day already carries,
+                // at least one. Unchecking zeroes it, so the saved
+                // count and the box can never disagree.
+                const patch = {
+                  hasBoxholder: checked,
+                  boxholderCount: checked
+                    ? effectiveBoxholderCount(todayInputs.boxholderCount, todayInputs.hasBoxholder)
+                    : 0,
+                };
+                const nextInputs = { ...todayInputs, ...patch };
+                updateTodayInputs(patch);
                 scheduleVolumesAutosave(nextInputs);
               }}
               className="w-5 h-5 shrink-0 text-blue-600"
             />
             <span className="text-sm text-gray-700">Boxholder/ECRWSS</span>
           </label>
+          {todayInputs.hasBoxholder && (
+            <div className="pl-6 flex items-center gap-2 py-1">
+              <label className="text-sm text-gray-700" htmlFor="boxholder-count">How many?</label>
+              <select
+                id="boxholder-count"
+                className="px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                value={effectiveBoxholderCount(todayInputs.boxholderCount, todayInputs.hasBoxholder)}
+                onChange={(e) => {
+                  const patch = { boxholderCount: Number(e.target.value) || 1 };
+                  const nextInputs = { ...todayInputs, ...patch };
+                  updateTodayInputs(patch);
+                  scheduleVolumesAutosave(nextInputs);
+                }}
+              >
+                <option value={1}>1</option>
+                <option value={2}>2</option>
+                <option value={3}>3</option>
+              </select>
+            </div>
+          )}
           <p className="text-xs text-gray-500 pl-6">
             Average street time uses last X Boxholder days (with fallback to overall average if needed).
           </p>
@@ -2737,6 +2792,18 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
                     // If you cased it, you definitely had one.
                     hasBoxholder: checked ? true : (todayInputs.hasBoxholder || false),
                     casedBoxholderType: checked ? (todayInputs.casedBoxholderType || 'flats') : '',
+                    // Counts (item 59): casing one raises the
+                    // street count floor to one without lowering
+                    // a count already set, and the cased count
+                    // starts at what the day already carries.
+                    // Unchecking zeroes the cased count with the
+                    // box, same as the size and the footage.
+                    boxholderCount: checked
+                      ? Math.max(effectiveBoxholderCount(todayInputs.boxholderCount, todayInputs.hasBoxholder), 1)
+                      : (todayInputs.boxholderCount ?? null),
+                    casedBoxholderCount: checked
+                      ? effectiveBoxholderCount(todayInputs.casedBoxholderCount, todayInputs.casedBoxholder)
+                      : 0,
                   };
                   if (!checked) {
                     const clearedLog = clearCasedBoxholderFeet(todayInputs);
@@ -2761,6 +2828,21 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
 
             {todayInputs.casedBoxholder ? (
               <div className="mt-2">
+                <label className="block text-xs font-semibold text-gray-600 mb-1">How many cased?</label>
+                <select
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm mb-2"
+                  value={effectiveBoxholderCount(todayInputs.casedBoxholderCount, todayInputs.casedBoxholder)}
+                  onChange={(e) => {
+                    const patch = { casedBoxholderCount: Number(e.target.value) || 1 };
+                    const nextInputs = { ...todayInputs, ...patch };
+                    updateTodayInputs(patch);
+                    scheduleVolumesAutosave(nextInputs);
+                  }}
+                >
+                  <option value={1}>1</option>
+                  <option value={2}>2</option>
+                  <option value={3}>3</option>
+                </select>
                 <label className="block text-xs font-semibold text-gray-600 mb-1">Boxholder size</label>
                 <select
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm"
@@ -2789,13 +2871,18 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
                         placeholder="0"
                       />
                     </div>
+                    {effectiveBoxholderCount(todayInputs.casedBoxholderCount, todayInputs.casedBoxholder) > 1 && (
+                      <p className="text-[11px] text-gray-500 mt-1">
+                        Enter the total feet for all of them together.
+                      </p>
+                    )}
                     <p className="text-[11px] text-gray-500 mt-1">
                       Estimate only: the feet are turned into pieces at the same per-foot counts the app uses for flats and letters.
                     </p>
                   </div>
                 ) : (
                   <p className="text-[11px] text-gray-500 mt-1">
-                    Credits 1 piece per stop into Letters or Flats casing totals.
+                    Credits {effectiveBoxholderCount(todayInputs.casedBoxholderCount, todayInputs.casedBoxholder)} piece{effectiveBoxholderCount(todayInputs.casedBoxholderCount, todayInputs.casedBoxholder) > 1 ? 's' : ''} per stop into Letters or Flats casing totals.
                   </p>
                 )}
               </div>

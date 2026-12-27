@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.66',
+    date: 'December 27, 2026',
+    bullets: [
+      'Some days bring two boxholders, once in a while three. RouteWise can record that now: check Boxholder in the morning and pick how many, and do the same on Cased boxholder.',
+      'Your estimate credits each one. Two street boxholders add two of your route\'s learned boxholder time, and two cased boxholders credit two pieces per stop.',
+      'A mixed day works the way you run it: case one and carry one out, and the day records one of each. Fix This Day and your History day cards show the counts too.',
+    ],
+  },
+  {
     id: '2026.12.65',
     date: 'December 27, 2026',
     bullets: [

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import useRouteStore from './routeStore';
 import { ensureRouteHistoryDay } from '../services/routeHistoryService';
+import { effectiveBoxholderCount } from '../utils/boxholderCounts';
 
 // Fix Day editor state (checklist item 56, Dec 27, 2026).
 //
@@ -27,6 +28,13 @@ export function formFromRecord(record) {
     streetTime: record.streetTimeNormalized ?? record.street_time_normalized ?? record.streetTime ?? record.street_time ?? '',
     pmOfficeTime: record.pmOfficeTime ?? record.pm_office_time ?? '',
     hasBoxholder: !!record.hasBoxholder,
+    // Boxholder counts (Dec 27, 2026, item 59): the form holds
+    // the day's EFFECTIVE counts, so a day saved before the count
+    // columns existed opens at one, exactly what it always meant.
+    boxholderCount: effectiveBoxholderCount(record.boxholderCount, record.hasBoxholder),
+    casedBoxholder: !!record.casedBoxholder,
+    casedBoxholderType: record.casedBoxholderType || 'flats',
+    casedBoxholderCount: effectiveBoxholderCount(record.casedBoxholderCount, record.casedBoxholder),
     excludeFromAverages: !!record.excludeFromAverages,
     assistance: !!record.auxiliaryAssistance,
     assistanceMinutes: record.assistanceMinutes ?? '',

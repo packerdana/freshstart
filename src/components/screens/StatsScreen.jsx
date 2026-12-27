@@ -20,6 +20,7 @@ import { loadSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { getRouteImpactSummary } from '../../services/perRouteModelService';
 import { listDayFlags } from '../../services/dayFlagsService';
 import { activeDayFlags } from '../../utils/dayFlags';
+import { effectiveBoxholderCount } from '../../utils/boxholderCounts';
 import { getRouteHistory } from '../../services/routeHistoryService';
 import { getOperationCodesForDate } from '../../services/streetTimeHistoryService';
 import { formatUtcAsChicago } from '../../utils/timezone';
@@ -117,6 +118,8 @@ export default function StatsScreen() {
         curtailed: 0,
         safetyTalk: todayInputs.safetyTalk || 0,
         hasBoxholder: todayInputs.hasBoxholder || false,
+        boxholderCount: effectiveBoxholderCount(todayInputs.boxholderCount, todayInputs.hasBoxholder),
+        casedBoxholderCount: effectiveBoxholderCount(todayInputs.casedBoxholderCount, todayInputs.casedBoxholder),
       };
 
       const routeConfig = getCurrentRouteConfig?.() || {};

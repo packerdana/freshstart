@@ -12,6 +12,8 @@
 // weekday hints) so it can be unit-tested in Node. Storage lives in
 // services/dayFlagsService.js.
 
+import { effectiveBoxholderCount } from './boxholderCounts.js';
+
 // Morning screen space is the hard limit, and every flag needs its own
 // stack of flagged days before it means anything. Four covers every
 // real case we have heard (design proposal, Dec 22, 2026).
@@ -77,6 +79,7 @@ export function applyFlagToggle(current, flag, checked) {
     return {
       dayFlags: Array.isArray(current?.dayFlags) ? [...current.dayFlags] : [],
       hasBoxholder: !!current?.hasBoxholder,
+      boxholderCount: current?.boxholderCount ?? null,
     };
   }
   const cur = Array.isArray(current?.dayFlags) ? current.dayFlags : [];
@@ -84,7 +87,18 @@ export function applyFlagToggle(current, flag, checked) {
     ? [...new Set([...cur, flag.id])]
     : cur.filter((id) => id !== flag.id);
   const hasBoxholder = checked && flagIsBoxholderKind(flag) ? true : !!current?.hasBoxholder;
-  return { dayFlags, hasBoxholder };
+  // Boxholder count floor (Dec 27, 2026, item 59): the auto-check
+  // may only RAISE the day's street boxholder count to at least
+  // one. A count the carrier set higher (a two-boxholder day) is
+  // theirs; checking or unchecking a flag never brings it down.
+  let boxholderCount = current?.boxholderCount ?? null;
+  if (checked && flagIsBoxholderKind(flag)) {
+    boxholderCount = Math.max(
+      effectiveBoxholderCount(current?.boxholderCount, current?.hasBoxholder),
+      1
+    );
+  }
+  return { dayFlags, hasBoxholder, boxholderCount };
 }
 
 /** How many history rows (raw route_history shape) carry a flag. */

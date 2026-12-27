@@ -35,6 +35,15 @@
  * re-export of uspsConstants only resolves under Vite). A missing
  * or invalid per-foot value earns no footage credit rather than
  * a guessed one.
+ *
+ * Multiple cased boxholders (Dec 27, 2026, checklist item 59):
+ * the day can carry a cased count. On the stops path the credit
+ * multiplies, one piece per stop per boxholder cased. On the
+ * footage path the entered feet are the TOTAL feet of all the
+ * day's cased boxholders (the carrier footage-counts what is
+ * standing at the case), so the count does not multiply there;
+ * the feet already aggregate. A missing or invalid count reads
+ * as one, the pre-count behavior.
  */
 export function casedBoxholderPieces({
   casedBoxholder,
@@ -43,6 +52,7 @@ export function casedBoxholderPieces({
   casedBoxholderFeet,
   flatsPerFoot,
   lettersPerFoot,
+  casedBoxholderCount,
 } = {}) {
   const none = { flatsPieces: 0, lettersPieces: 0, pieces: 0, source: null };
   if (!casedBoxholder) return none;
@@ -52,11 +62,15 @@ export function casedBoxholderPieces({
   const isLetters = t === 'letters' || t === 'letter';
   if (!isFlats && !isLetters) return none;
 
+  const countRaw = Math.round(Number(casedBoxholderCount));
+  const count = Number.isFinite(countRaw) && countRaw > 0 ? countRaw : 1;
+
   const stops = Math.max(0, Math.round(Number(routeStops || 0) || 0));
   if (stops > 0) {
+    const pieces = stops * count;
     return isFlats
-      ? { flatsPieces: stops, lettersPieces: 0, pieces: stops, source: 'stops' }
-      : { flatsPieces: 0, lettersPieces: stops, pieces: stops, source: 'stops' };
+      ? { flatsPieces: pieces, lettersPieces: 0, pieces, source: 'stops' }
+      : { flatsPieces: 0, lettersPieces: pieces, pieces, source: 'stops' };
   }
 
   const feet = Math.max(0, Number(casedBoxholderFeet || 0) || 0);
