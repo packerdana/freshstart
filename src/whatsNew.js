@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.40',
+    date: 'December 27, 2026',
+    bullets: [
+      'Mondays and the day after a holiday run long in the office, and your morning office estimate now allows for it: about 8 extra minutes on a Monday and about 15 on the day after a holiday, figured into the office time before your leave and clock-out times are set.',
+      'The team found this in a year of route history: those mornings genuinely take longer at the same mail volume, and allowing for the day brought the office estimate closer on the days tested.',
+      'It applies whichever office basis you run, the standard or your own average, and nothing else about your predictions changed.',
+    ],
+  },
+  {
     id: '2026.12.39',
     date: 'December 27, 2026',
     bullets: [

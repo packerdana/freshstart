@@ -1,10 +1,10 @@
 import { TIME_CONSTANTS } from '../utils/constants';
 import { USPS_STANDARDS } from '../utils/uspsConstants';
 import { parseTime, addMinutes, timeDifference } from '../utils/time';
-import { canExceedStreetTimeLimit } from '../utils/holidays';
+import { getDayType, canExceedStreetTimeLimit } from '../utils/holidays';
 import { calculatePerRouteModelPrediction, selectDecemberPool } from './perRouteModelService';
 import { estimateReturnTime, predictWaypointTimesDetailed } from './waypointPredictionService';
-import { officeResidualsFromHistory, computeDepartTimes, morningDeviations, officePaceFromHistory, applyOfficeBasis, splitDayProjection, MIN_OFFICE_PACE_DAYS } from '../utils/departPrediction';
+import { officeResidualsFromHistory, computeDepartTimes, morningDeviations, officePaceFromHistory, applyOfficeBasis, officeDayTypeBumpMinutes, splitDayProjection, MIN_OFFICE_PACE_DAYS } from '../utils/departPrediction';
 import { typicalPmOfficeMinutes } from '../utils/paidCrossings';
 import { withHelpAdjustedStreet } from '../utils/assistance';
 import { isSidewaysDay } from '../utils/sideways';
@@ -259,7 +259,19 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
   const officeBasisPref = options?.officeTimeBasis === 'ownAverage' ? 'ownAverage' : 'standard';
   const officePace = officePaceFromHistory(history);
   const officeApplied = applyOfficeBasis(formulaOfficeTime, officeBasisPref, officePace);
-  const totalOfficeTime = officeApplied.minutes;
+  // Day-type bump (prediction study recommendation 5, Dec 27,
+  // 2026): Mondays and the day after a holiday run long in the
+  // office at the same volume, so the estimate adds time for the
+  // day itself (utils/departPrediction.officeDayTypeBumpMinutes).
+  // It is a property of the day, not of the basis, so it adds
+  // after the basis, unscaled, and lands the same under the
+  // standard basis and under ownAverage. It stays out of
+  // formulaOfficeTime, so the stored predicted_office_time
+  // remains the raw formula value the pace factor and the office
+  // residuals are fitted against.
+  const officeDayType = getDayType(toDateString());
+  const officeDayTypeBump = officeDayTypeBumpMinutes(officeDayType);
+  const totalOfficeTime = officeApplied.minutes + officeDayTypeBump;
   const officeBasis = {
     preference: officeBasisPref,
     used: officeApplied.basisUsed,
@@ -269,6 +281,8 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
     minDays: MIN_OFFICE_PACE_DAYS,
     standardMinutes: formulaOfficeTime,
     ownAverageMinutes: officePace.ready && officePace.factor > 0 ? formulaOfficeTime * officePace.factor : null,
+    dayType: officeDayType,
+    dayTypeBumpMinutes: officeDayTypeBump,
   };
 
   // FIXED (Feb 25, 2026): Use actual measured load truck time from timer if available
