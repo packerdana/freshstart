@@ -4,13 +4,17 @@
 // follow a rule Dana already set:
 //
 // 1. Item 3 follow-up (.30): the two StatsScreen lunchDeduction
-//    call sites still floor-tested an own-route gross. Both now run
+//    call sites still floor-tested an own-route gross. Both ran
 //    the floor test on grossDayMinutes, the whole worked day,
 //    helping included: the average-day composition builds it from
 //    the day's fields under their codes with the day's recorded
 //    helping minutes (736) fed from the off-route map, and the Day
-//    History detail runs it over the day's full code map, the same
-//    gross History stores for the day.
+//    History detail ran it over the day's full code map, the same
+//    gross History stores for the day. SUPERSEDED IN PART by item
+//    56 (.63): the Day History card is retired from Stats, so one
+//    site remains (the average-day composition); the Timeline's
+//    own totals come from the history service, whose gross is
+//    pinned in test-gross-minutes.mjs.
 // 2. Item 6 follow-up (.33): the 3996 card (overEightByWeekday)
 //    now reads the paid path (usablePaidDays /
 //    paidHoursMinutesOfDay), the same one the workweek totals use,
@@ -50,14 +54,14 @@ const statsScreen = read('src/components/screens/StatsScreen.jsx');
 assert.ok(statsScreen.includes('grossDayMinutes'),
   'StatsScreen imports grossDayMinutes');
 assert.equal(
-  (statsScreen.match(/grossMinutes: grossDayMinutes\(/g) || []).length, 2,
-  'both StatsScreen lunchDeduction sites floor-test grossDayMinutes');
+  (statsScreen.match(/grossMinutes: grossDayMinutes\(/g) || []).length, 1,
+  'the one remaining StatsScreen lunchDeduction site (the average-day composition) floor-tests grossDayMinutes; the Day History site retired with its card (item 56)');
 assert.ok(statsScreen.includes("'736': Number(offRouteMap?.[d.date]?.minutes || 0) || 0"),
   'the average-day composition feeds recorded helping (736) into the gross');
-assert.ok(statsScreen.includes('grossMinutes: grossDayMinutes(codes)'),
-  'the Day History detail floor-tests the day\'s full code map');
+assert.ok(!statsScreen.includes('grossMinutes: grossDayMinutes(codes)'),
+  'the Day History detail is gone from StatsScreen (item 56); its floor test retired with the card');
 assert.ok(!statsScreen.includes('grossMinutes: m722 + m721 + m744'),
-  'the own-route-only gross is gone from the Day History detail');
+  'the own-route-only gross never returned');
 assert.ok(!statsScreen.includes('+ (Number(d.pmOfficeTime ?? d.pm_office_time ?? 0) || 0),\n      lunchMinutes: routeLunch'),
   'the own-route-only gross is gone from the average-day composition');
 

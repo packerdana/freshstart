@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.63',
+    date: 'December 27, 2026',
+    bullets: [
+      'Stats is shorter now. The Day History and Daily Volume Log cards are gone from it, because History already shows every day you have run, organized by month and year.',
+      'The Daily Timeline in History is the one place for your day-by-day history now: your mail volumes, your 722, 721, and 744 times, and your day marks, all on the same day card.',
+      'Edit this day moved with it. Open any day in the Timeline and tap Edit this day to fix that day\'s volumes or times. It is the same editor as before, just in its new home.',
+    ],
+  },
+  {
     id: '2026.12.62',
     date: 'December 27, 2026',
     bullets: [

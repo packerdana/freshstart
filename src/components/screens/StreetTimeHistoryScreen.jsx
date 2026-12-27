@@ -1,8 +1,10 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { History, Calendar, Clock, ChevronDown, ChevronUp, Search, TrendingUp, Trash2, AlertCircle, Check, Ban, Users, NotebookPen, LifeBuoy, Flag } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import ExclusionReasonModal from '../shared/ExclusionReasonModal';
+import FixDayEditor from '../shared/FixDayEditor';
+import useFixDayStore from '../../stores/fixDayStore';
 import useRouteStore from '../../stores/routeStore';
 import { supabase } from '../../lib/supabase';
 import { getStreetTimeSummaryByDate, getOperationCodesForDate, formatDuration } from '../../services/streetTimeHistoryService';
@@ -149,6 +151,17 @@ export default function StreetTimeHistoryScreen() {
       setLoading(false);
     }
   };
+
+  // Fix Day editor saves (item 56): the editor lives in a shared
+  // store; when it reports a save or a move, reload this screen's
+  // own summary so the day card reflects the fix.
+  const fixDaySavedCount = useFixDayStore((s) => s.savedCount);
+  const seenFixDaySaves = useRef(fixDaySavedCount);
+  useEffect(() => {
+    if (fixDaySavedCount === seenFixDaySaves.current) return;
+    seenFixDaySaves.current = fixDaySavedCount;
+    loadHistorySummary();
+  }, [fixDaySavedCount]);
 
   const loadCodesForDate = async (date) => {
     if (expandedDate === date) {
@@ -889,6 +902,20 @@ export default function StreetTimeHistoryScreen() {
                     ) : (
                       <p className="text-sm text-gray-500 text-center py-4">No operation code details available</p>
                     )}
+                    {/* Edit this day (checklist item 56, Dec 27, 2026):
+                        the Fix Day editor moved here from Stats when
+                        the Daily Volume Log and Day History cards
+                        retired. Same editor, same save; it opens
+                        through the shared fixDayStore. */}
+                    <div className="mb-3">
+                      <Button
+                        onClick={(e) => { e.stopPropagation(); void useFixDayStore.getState().openDay(item.date); }}
+                        variant="secondary"
+                        className="w-full flex items-center justify-center gap-2 bg-gray-200 hover:bg-gray-300 text-gray-900"
+                      >
+                        ✏️ Edit this day
+                      </Button>
+                    </div>
                     {/* Day details (Dana, Dec 25, 2026): lunch and the
                         short-day marks, editable after the fact. The
                         total above already has lunch out on days over
@@ -1038,6 +1065,11 @@ export default function StreetTimeHistoryScreen() {
         }}
         isLoading={exclusionModalLoading}
       />
+
+      {/* The one shared Fix Day editor (item 56): opened from this
+          screen's Edit this day buttons, and from Stats' Casing
+          Performance Fix button, through the fixDayStore. */}
+      <FixDayEditor />
     </div>
   );
 }

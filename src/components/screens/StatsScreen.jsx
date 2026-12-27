@@ -2,9 +2,9 @@ import { useState, useEffect, useMemo } from 'react';
 import { format } from 'date-fns';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
-import Input from '../shared/Input';
 import StreetTimeHistoryScreen from './StreetTimeHistoryScreen';
 import useRouteStore from '../../stores/routeStore';
+import useFixDayStore from '../../stores/fixDayStore';
 import useBreakStore from '../../stores/breakStore';
 // pmOfficeService removed (744 PM Office Time card removed)
 import { routeProtectionService } from '../../services/routeProtectionService';
@@ -20,12 +20,10 @@ import { loadSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { getRouteImpactSummary } from '../../services/perRouteModelService';
 import { listDayFlags } from '../../services/dayFlagsService';
 import { activeDayFlags } from '../../utils/dayFlags';
-import { ensureRouteHistoryDay, updateRouteHistory, moveDayToRoute, getRouteHistory } from '../../services/routeHistoryService';
-import { getStreetTimeSummaryByDate, getOperationCodesForDate } from '../../services/streetTimeHistoryService';
-import { syncPmOfficeToHistory } from '../../services/pmOfficeSyncService';
+import { getRouteHistory } from '../../services/routeHistoryService';
+import { getOperationCodesForDate } from '../../services/streetTimeHistoryService';
 import { formatUtcAsChicago } from '../../utils/timezone';
 import { deriveOfficeTimeMinutes, findFirst721 } from '../../utils/deriveOfficeTime';
-import { buildExpandedDayHistoryRows, shouldUseFixedCoreRows } from '../../utils/dayHistoryDisplay';
 import { isSidewaysDay } from '../../utils/sideways';
 import { lunchDeduction, isNoLunch, grossDayMinutes } from '../../utils/dayMarks';
 import { typicalPmOfficeMinutes } from '../../utils/paidCrossings';
@@ -33,7 +31,7 @@ import { isSalvagedDay } from '../../utils/recoveredDay';
 import { isBeforeRouteChange, formatRouteChangeDate } from '../../utils/routeChange';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate } from '../../utils/offRoute';
-import { Clock, TrendingUp, Calendar, Package, Timer, Target, Activity, Award, AlertTriangle, Shield, Trophy, History as HistoryIcon } from 'lucide-react';
+import { Clock, TrendingUp, Package, Timer, Target, Activity, Award, AlertTriangle, Shield, Trophy } from 'lucide-react';
 
 function formatDurationMinutes(totalMinutes) {
   if (!Number.isFinite(totalMinutes)) return '--';
@@ -52,27 +50,6 @@ export default function StatsScreen() {
   // post-change days only; office figures keep the whole history.
   const routeChangeStamp = getCurrentRouteConfig?.()?.streetResetDate ?? null;
 
-  const [fixDayOpen, setFixDayOpen] = useState(false);
-  const [fixDaySaving, setFixDaySaving] = useState(false);
-  const [fixDayMoving, setFixDayMoving] = useState(false);
-  const [fixDayMoveRouteId, setFixDayMoveRouteId] = useState('');
-  const [fixDayRecord, setFixDayRecord] = useState(null);
-  const [fixDayForm, setFixDayForm] = useState({
-    dps: '',
-    flats: '',
-    letters: '',
-    parcels: '',
-    sprs: '',
-    safetyTalk: '',
-    amOfficeTime: '',
-    streetTime: '',
-    pmOfficeTime: '',
-    hasBoxholder: false,
-    excludeFromAverages: false,
-    assistance: false,
-    assistanceMinutes: '',
-    notes: '',
-  });
   const [currentTime, setCurrentTime] = useState(new Date());
   // Recorded 732/736 by date: out of every clock-out accuracy number.
   const [offRouteMap, setOffRouteMap] = useState({});
@@ -99,18 +76,10 @@ export default function StatsScreen() {
   // Today's timeline
   const [todayOps, setTodayOps] = useState([]);
 
-  // Day History (operation codes)
-  const [daySummaries, setDaySummaries] = useState([]);
-  const [dayDetails, setDayDetails] = useState({});
-  const [expandedDay, setExpandedDay] = useState(null);
   // TEST BUILD (per-route-model-test): the old stats page stacked ~14 cards.
   // The redesign leads with what matters in the morning (per-route impacts,
-  // Today, Day History) and tucks the rest behind this toggle.
+  // Today) and tucks the rest behind this toggle.
   const [showMoreStats, setShowMoreStats] = useState(false);
-
-
-  // Daily Volume Log (debugging volumes saved to Supabase)
-  const [expandedVolumeDate, setExpandedVolumeDate] = useState(null);
 
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000);
@@ -120,22 +89,6 @@ export default function StatsScreen() {
   useEffect(() => {
     loadProtectionData();
   }, [activeRoute?.id]);
-
-  useEffect(() => {
-    // Load day summaries for the current route (recent days)
-    async function loadDaySummaries() {
-      if (!currentRouteId) return;
-      try {
-        const summary = await getStreetTimeSummaryByDate(currentRouteId);
-        setDaySummaries(Array.isArray(summary) ? summary.slice(0, 14) : []);
-      } catch (e) {
-        console.warn('[StatsScreen] Failed to load day summaries:', e?.message || e);
-        setDaySummaries([]);
-      }
-    }
-
-    loadDaySummaries();
-  }, [currentRouteId]);
 
   // Ensure history is loaded when visiting Stats (mobile users often jump here first)
   useEffect(() => {
@@ -257,35 +210,6 @@ export default function StatsScreen() {
       return null;
     }
   }, [history, statsDayFlags, routeChangeStamp]);
-
-  const volumeRows = useMemo(() => {
-    // routeStore.loadRouteHistory loads ~90 days by default
-    const rows = Array.isArray(history) ? history.slice(0, 90) : [];
-
-    // Important: treat missing (null/undefined) as “not saved yet”, not as 0.
-    // 0 is a real value; null means we don’t have data for that field/day.
-    const numOrNull = (v) => {
-      if (v === null || v === undefined || v === '') return null;
-      const n = Number(v);
-      return Number.isFinite(n) ? n : null;
-    };
-
-    return rows
-      .filter((r) => r?.date)
-      .map((r) => ({
-        date: r.date,
-        dps: numOrNull(r.dps),
-        flats: numOrNull(r.flats),
-        letters: numOrNull(r.letters),
-        parcels: numOrNull(r.parcels),
-        sprs: numOrNull(r.sprs),
-        scannerTotal: numOrNull(r.scannerTotal),
-        curtailedLetters: numOrNull(r.curtailedLetters) ?? 0,
-        curtailedFlats: numOrNull(r.curtailedFlats) ?? 0,
-        hasBoxholder: !!r.hasBoxholder,
-        notes: r.notes || '',
-      }));
-  }, [history]);
 
   const hasActiveRoute = useMemo(() => {
     // Must be boolean; returning a number here can render a stray "0" in React when used like:
@@ -778,34 +702,6 @@ export default function StatsScreen() {
     );
   }
 
-  const getDayDetail = async (date) => {
-    if (!currentRouteId || !date) return;
-
-    // Toggle collapse if clicking the open one
-    if (expandedDay === date) {
-      setExpandedDay(null);
-      return;
-    }
-
-    setExpandedDay(date);
-
-    if (dayDetails?.[date]) return;
-
-    try {
-      const rows = await getOperationCodesForDate(currentRouteId, date);
-      setDayDetails((prev) => ({
-        ...(prev || {}),
-        [date]: rows || [],
-      }));
-    } catch (e) {
-      console.warn('[StatsScreen] Failed to load operation codes for', date, e?.message || e);
-      setDayDetails((prev) => ({
-        ...(prev || {}),
-        [date]: [],
-      }));
-    }
-  };
-
   return (
     <>
       <StreetTimeHistoryScreen />
@@ -1200,145 +1096,6 @@ export default function StatsScreen() {
         )}
       </Card>
 
-      <Card className={`mb-4 bg-gradient-to-br from-indigo-50 to-slate-50 border-2 border-indigo-200 ${showMoreStats ? '' : 'hidden'}`}>
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2">
-            <Calendar className="w-5 h-5 text-indigo-700" />
-            <h3 className="font-bold text-gray-900">Daily Volume Log</h3>
-          </div>
-          <span className="text-sm text-gray-700">last {Math.min(90, volumeRows.length)} days • from Supabase</span>
-        </div>
-
-        {volumeRows.length === 0 ? (
-          <div className="bg-white/70 rounded-lg p-4">
-            <p className="text-sm text-gray-700">No saved volume history found yet.</p>
-            <p className="text-sm text-gray-600 mt-1">This list shows what RouteWise actually saved to Supabase for each day.</p>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {volumeRows.map((r) => {
-              const isOpen = expandedVolumeDate === r.date;
-              const display = (v) => (v === null || v === undefined ? '—' : v);
-              const hasAnyVolume = [r.dps, r.flats, r.letters, r.parcels, r.sprs].some((v) => v !== null && v !== undefined);
-              const total = (r.dps || 0) + (r.flats || 0) + (r.letters || 0) + (r.parcels || 0) + (r.sprs || 0);
-              const today = getLocalDateString();
-              const isToday = r.date === today;
-
-              return (
-                <div key={r.date} className={`bg-white rounded-lg p-3 border ${isToday ? 'border-red-300 bg-red-50' : 'border-indigo-100'}`}>
-                  <button
-                    type="button"
-                    className="w-full text-left"
-                    onClick={() => setExpandedVolumeDate((cur) => (cur === r.date ? null : r.date))}
-                  >
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className={`font-semibold ${isToday ? 'text-red-900' : 'text-gray-900'}`}>
-                          {format(parseLocalDate(r.date), 'EEE MMM d')}
-                          {isToday ? <span className="ml-2 text-red-700">(today)</span> : null}
-                        </p>
-                        <p className={`text-sm ${isToday ? 'text-red-700' : 'text-gray-600'}`}>
-                          D {display(r.dps)} • F {display(r.flats)} • L {display(r.letters)} • P {display(r.parcels)} • SPR {display(r.sprs)}
-                          {!hasAnyVolume ? <span className="ml-2 font-semibold text-amber-700">(not saved)</span> : null}
-                        </p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-sm text-gray-600">Total</p>
-                        <p className={`font-mono text-sm ${isToday ? 'text-red-700 font-bold' : 'text-gray-900'}`}>
-                          {hasAnyVolume ? total : '—'}
-                        </p>
-                      </div>
-                    </div>
-                  </button>
-
-                  {isOpen && (
-                    <div className={`mt-3 pt-3 border-t ${isToday ? 'border-red-200' : 'border-indigo-100'} text-sm text-gray-800`}>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <p className="text-sm text-gray-600">DPS</p>
-                          <p className="font-mono">{display(r.dps)}</p>
-                        </div>
-                        <div>
-                          <p className="text-sm text-gray-600">Flats</p>
-                          <p className="font-mono">{display(r.flats)}</p>
-                        </div>
-                        <div>
-                          <p className="text-sm text-gray-600">Letters</p>
-                          <p className="font-mono">{display(r.letters)}</p>
-                        </div>
-                        <div>
-                          <p className="text-sm text-gray-600">Parcels</p>
-                          <p className="font-mono">{display(r.parcels)}</p>
-                        </div>
-                        <div>
-                          <p className="text-sm text-gray-600">SPRs</p>
-                          <p className="font-mono">{display(r.sprs)}</p>
-                        </div>
-                        <div>
-                          <p className="text-sm text-gray-600">Scanner Total</p>
-                          <p className="font-mono">{display(r.scannerTotal)}</p>
-                        </div>
-                      </div>
-                      <div className="mt-2 text-sm text-gray-600">
-                        {r.hasBoxholder ? 'Boxholder: yes' : 'Boxholder: no'}
-                        {(r.curtailedLetters || r.curtailedFlats) ? ` • Curtailed L ${r.curtailedLetters} / F ${r.curtailedFlats}` : ''}
-                      </div>
-                      {r.notes ? (
-                        <p className="mt-2 text-sm text-gray-600 whitespace-pre-line">Notes: {r.notes}</p>
-                      ) : null}
-                      
-                      {/* Edit this day button */}
-                      <button
-                        type="button"
-                        className={`mt-3 w-full px-3 py-2 rounded-lg font-semibold text-sm transition ${
-                          isToday
-                            ? 'bg-red-600 text-white hover:bg-red-700'
-                            : 'bg-blue-600 text-white hover:bg-blue-700'
-                        }`}
-                        onClick={async () => {
-                          let record = (history || []).find((h) => h?.date === r.date) || null;
-                          if (!record) {
-                            try {
-                              record = await ensureRouteHistoryDay(currentRouteId, r.date);
-                              await loadRouteHistory(currentRouteId);
-                            } catch (e) {
-                              alert(e?.message || 'No saved day record found yet for that date.');
-                              return;
-                            }
-                          }
-
-                          setFixDayRecord(record);
-                          setFixDayMoveRouteId(currentRouteId || '');
-                          setFixDayForm({
-                            dps: record.dps ?? '',
-                            flats: record.flats ?? '',
-                            letters: record.letters ?? '',
-                            parcels: record.parcels ?? '',
-                            sprs: record.sprs ?? '',
-                            safetyTalk: record.safetyTalk ?? '',
-                            amOfficeTime: record.officeTime ?? record.office_time ?? '',
-                            streetTime: record.streetTimeNormalized ?? record.street_time_normalized ?? record.streetTime ?? record.street_time ?? '',
-                            pmOfficeTime: record.pmOfficeTime ?? record.pm_office_time ?? '',
-                            hasBoxholder: !!record.hasBoxholder,
-                            excludeFromAverages: !!record.excludeFromAverages,
-                            assistance: !!record.auxiliaryAssistance,
-                            assistanceMinutes: record.assistanceMinutes ?? '',
-                            notes: record.notes ?? '',
-                          });
-                          setFixDayOpen(true);
-                        }}
-                      >
-                        ✏️ Edit this day
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </Card>
-
       {protectionStatus?.needsAttention && (
         <Card className={`mb-4 bg-gradient-to-br from-orange-50 to-red-50 border-2 border-orange-300 ${showMoreStats ? '' : 'hidden'}`}>
           <div className="flex items-start gap-3">
@@ -1416,286 +1173,15 @@ export default function StatsScreen() {
         </Card>
       )}
 
-      {daySummaries && daySummaries.length > 0 && (
-        <Card className="mb-4 bg-gradient-to-br from-white to-slate-50 border-2 border-slate-200">
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-2">
-              <HistoryIcon className="w-5 h-5 text-slate-700" />
-              <h3 className="font-bold text-gray-900">Day History</h3>
-            </div>
-            <span className="text-sm text-gray-600">tap a day to expand</span>
-          </div>
-
-          <div className="space-y-2">
-            {daySummaries.map((d) => {
-              const codes = d?.codes || {};
-
-              // 722 is not always recorded as an operation code (often derived from clock-in -> 721 start).
-              // route_history is normally the source of truth, BUT we must tolerate bad/partial rows
-              // (e.g. if the browser lost state or End Tour never saved correctly).
-              const hist = (history || []).find((h) => h?.date === d.date);
-
-              const routeStartHHMM = (routes?.[currentRouteId]?.startTime || todayInputs?.startTimeOverride || '07:30');
-              const first721StartUtc = d?.first_721_start || null;
-              const derived722 = first721StartUtc ? deriveOfficeTimeMinutes(routeStartHHMM, first721StartUtc) : 0;
-
-              const codes722 = Number(codes['722'] ?? 0) || 0;
-              const codes721 = Number(codes['721'] ?? 0) || 0;
-              const codes744 = Number(codes['744'] ?? 0) || 0;
-
-              const hist722 = Number(hist?.officeTime ?? hist?.office_time ?? 0) || 0;
-              const hist721 = Number(hist?.streetTimeNormalized ?? hist?.street_time_normalized ?? hist?.streetTime ?? hist?.street_time ?? 0) || 0;
-              const hist744 = Number(hist?.pmOfficeTime ?? hist?.pm_office_time ?? 0) || 0;
-
-              // Prefer history when it looks sane; otherwise fall back to operation_codes.
-              // This fixes cases where timers show (e.g.) 7:12 street time but route_history shows 0:42.
-              let m722 = hist722 || codes722 || 0;
-              if (!m722 && derived722) m722 = derived722;
-
-              const m721 = (hist721 > 0 && (codes721 <= 0 || hist721 >= Math.round(codes721 * 0.8)))
-                ? hist721
-                : (codes721 || hist721 || 0);
-
-              const m744 = (hist744 > 0 && (codes744 <= 0 || hist744 >= Math.round(codes744 * 0.8)))
-                ? hist744
-                : (codes744 || hist744 || 0);
-
-              // Same lunch rule as the History totals (utils/dayMarks.js):
-              // out only over six hours, never on a No lunch taken day.
-              // The floor test sees the WHOLE worked day (Dana, Dec 26,
-              // 2026, .30): the shared grossDayMinutes over this day's
-              // full code map, helping codes in and break rows out, the
-              // same gross History itself stored for the day. This site
-              // used to test 722 + 721 + 744 only, so a day that crossed
-              // six hours only with helping counted kept its lunch in
-              // this detail while the History total took it out.
-              const lunch = lunchDeduction({
-                grossMinutes: grossDayMinutes(codes),
-                lunchMinutes: Number(routes?.[currentRouteId]?.lunchDuration ?? 30) || 0,
-                noLunch: isNoLunch(hist),
-              });
-              const core = Math.max(0, m722 + m721 + m744 - lunch);
-
-              const offRoute = Object.entries(codes)
-                .filter(([code]) => !['722', '721', '744'].includes(code))
-                .reduce((s, [, mins]) => s + (Number(mins) || 0), 0);
-
-              const total = core + offRoute;
-
-              const isOpen = expandedDay === d.date;
-
-              const detailRows = (dayDetails?.[d.date] || []);
-
-              // If the user has manually fixed minutes for this day (Fix this day modal), the
-              // route_history minutes become the source of truth. The timer-based detail rows can be stale
-              // (e.g. 721 shows 0:00) and should not be displayed for core codes.
-              const useFixedCore = shouldUseFixedCoreRows({ hist, detailRows });
-
-              // In timer mode, we sometimes synthesize a derived 722 row (clock-in -> first 721 start).
-              const hasRecorded722 = detailRows.some((r) => String(r?.code) === '722');
-              const computed722Row = (!useFixedCore && !hasRecorded722 && derived722 > 0 && first721StartUtc)
-                ? {
-                    id: `derived-722-${d.date}`,
-                    code: '722',
-                    code_name: 'AM Office (derived)',
-                    duration_minutes: derived722,
-                    start_time: `${d.date}T${routeStartHHMM}:00`,
-                    end_time: first721StartUtc,
-                    _derived: true,
-                  }
-                : null;
-
-              const timerRows = computed722Row ? [computed722Row, ...detailRows] : detailRows;
-
-              const { rows: displayRows } = buildExpandedDayHistoryRows({
-                date: d.date,
-                detailRows: timerRows,
-                hist,
-                codeNameByCode: {
-                  '722': 'AM Office',
-                  '721': 'Street Time',
-                  '744': 'PM Office',
-                },
-                useFixed: useFixedCore,
-              });
-
-              return (
-                <div key={d.date} className="bg-white/70 rounded-lg border border-slate-200 overflow-hidden">
-                  <button
-                    className="w-full text-left p-4"
-                    onClick={() => getDayDetail(d.date)}
-                    type="button"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-sm font-semibold text-gray-900">
-                          {format(parseLocalDate(d.date), 'EEEE, MMM d, yyyy')}
-                        </p>
-                        {isSidewaysDay(hist) ? (
-                          <p className="inline-block text-xs font-bold text-amber-800 bg-amber-100 border border-amber-300 rounded px-1.5 py-0.5 mt-1">
-                            Day went sideways
-                          </p>
-                        ) : null}
-                        {isSalvagedDay(hist) ? (
-                          <p className="inline-block text-xs font-bold text-teal-800 bg-teal-100 border border-teal-300 rounded px-1.5 py-0.5 mt-1 ml-1">
-                            Salvaged day: street time not recorded
-                          </p>
-                        ) : null}
-                        {routeChangeStamp && isBeforeRouteChange(d.date, routeChangeStamp) ? (
-                          <p className="inline-block text-xs font-bold text-gray-700 bg-gray-100 border border-gray-300 rounded px-1.5 py-0.5 mt-1 ml-1">
-                            Before the change
-                          </p>
-                        ) : null}
-                        <p className="text-sm text-gray-600 mt-0.5">Route time: {formatMinutesAsTime(Math.round(total))}</p>
-                      </div>
-                      <div className="text-right">
-                        <p className="text-sm text-gray-600">722+721+744−30</p>
-                        <p className="text-sm font-bold text-gray-900">{formatMinutesAsTime(Math.round(core))}</p>
-                        {offRoute > 0 ? (
-                          <p className="text-sm font-semibold text-orange-700 mt-0.5">Off-route: +{Math.round(offRoute)}m</p>
-                        ) : null}
-                      </div>
-                    </div>
-                  </button>
-
-                  {isOpen ? (
-                    <div className="border-t border-slate-200 p-4">
-                      <div className="flex items-center justify-between mb-2">
-                        <button
-                          className="text-sm font-semibold text-blue-700 underline"
-                          onClick={async () => {
-                            let record = (history || []).find((h) => h?.date === d.date) || null;
-                            if (!record) {
-                              try {
-                                record = await ensureRouteHistoryDay(currentRouteId, d.date);
-                                await loadRouteHistory(currentRouteId);
-                              } catch (e) {
-                                alert(e?.message || 'No saved day record found yet for that date.');
-                                return;
-                              }
-                            }
-
-                            setFixDayRecord(record);
-                            setFixDayMoveRouteId(currentRouteId || '');
-                            setFixDayForm({
-                              dps: record.dps ?? '',
-                              flats: record.flats ?? '',
-                              letters: record.letters ?? '',
-                              parcels: record.parcels ?? '',
-                              sprs: record.sprs ?? '',
-                              safetyTalk: record.safetyTalk ?? '',
-                              amOfficeTime: record.officeTime ?? record.office_time ?? '',
-                              streetTime: record.streetTimeNormalized ?? record.street_time_normalized ?? record.streetTime ?? record.street_time ?? '',
-                              pmOfficeTime: record.pmOfficeTime ?? record.pm_office_time ?? '',
-                              hasBoxholder: !!record.hasBoxholder,
-                              excludeFromAverages: !!record.excludeFromAverages,
-                              assistance: !!record.auxiliaryAssistance,
-                              assistanceMinutes: record.assistanceMinutes ?? '',
-                              notes: record.notes ?? '',
-                            });
-                            setFixDayOpen(true);
-                          }}
-                        >
-                          Fix this day
-                        </button>
-
-                        <button
-                          className="text-sm font-semibold text-slate-700 underline"
-                          onClick={async () => {
-                            try {
-                              let record = (history || []).find((h) => h?.date === d.date) || null;
-                              if (!record) {
-                                record = await ensureRouteHistoryDay(currentRouteId, d.date);
-                              }
-
-                              // Compute minutes from the timers (operation_codes) for this day.
-                              const c = d?.codes || {};
-                              const routeStartHHMM = (routes?.[currentRouteId]?.startTime || todayInputs?.startTimeOverride || '07:30');
-                              const first721StartUtc = d?.first_721_start || null;
-                              const derived722 = first721StartUtc ? deriveOfficeTimeMinutes(routeStartHHMM, first721StartUtc) : 0;
-
-                              const m722 = Number(c['722'] || 0) || derived722 || 0;
-                              const m721 = Number(c['721'] || 0) || 0;
-                              const m744 = Number(c['744'] || 0) || 0;
-
-                              // ⚠️ Safety: "Sync from timers" should NOT erase a manually-fixed 744 (or other overrides)
-                              // just because the timer session row is missing.
-                              // Example: carrier starts 744 then hits End Tour (timer row fails to persist) → m744=0.
-                              // In that case, keep the existing route_history.pm_office_time.
-                              const existing722 = Number(record?.office_time || 0) || 0;
-                              const existing721 = Number(record?.street_time || 0) || 0;
-                              const existing744 = Number(record?.pm_office_time || 0) || 0;
-
-                              const next722 = (m722 > 0) ? Math.round(m722) : existing722;
-                              const next721 = (m721 > 0) ? Math.round(m721) : existing721;
-                              const next744 = (m744 > 0) ? Math.round(m744) : existing744;
-
-                              await updateRouteHistory(record.id, {
-                                office_time: next722,
-                                street_time: next721,
-                                street_time_normalized: next721,
-                                pm_office_time: next744,
-                              });
-
-                              await loadRouteHistory(currentRouteId);
-                              alert('Synced this day from timers (operation codes).');
-                            } catch (e) {
-                              alert(e?.message || 'Could not sync from timers.');
-                            }
-                          }}
-                          type="button"
-                        >
-                          Sync from timers
-                        </button>
-                      </div>
-                      {displayRows.length === 0 ? (
-                        <p className="text-sm text-gray-700">No detailed codes saved for this day.</p>
-                      ) : (
-                        <div className="space-y-2">
-                          {displayRows.map((row) => {
-                            const mins = Number(row.duration_minutes || 0) || 0;
-                            const label = row.code_name || row.code || 'Code';
-                            const start = row?._derived
-                              ? formatTimeAMPM(new Date(`${d.date}T${routeStartHHMM}:00`))
-                              : (row.start_time ? formatUtcAsChicago(row.start_time) : '--');
-                            const end = row?._derived
-                              ? (first721StartUtc ? formatUtcAsChicago(first721StartUtc) : '--')
-                              : (row.end_time ? formatUtcAsChicago(row.end_time) : '--');
-
-                            const subline = row?._fixed
-                              ? 'fixed'
-                              : `${start} → ${end}`;
-
-                            return (
-                              <div key={row.id} className="flex items-center justify-between bg-white rounded-lg p-3 text-sm">
-                                <div>
-                                  <p className="font-semibold text-gray-900">{row.code} — {label}{row?._fixed ? ' (fixed)' : ''}</p>
-                                  <p className="text-sm text-gray-600">{subline}</p>
-                                </div>
-                                <div className="font-mono text-gray-900">{formatMinutesAsTime(Math.round(mins))}</div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        </Card>
-      )}
-
       {/* TEST BUILD: everything that used to stack up on this page —
-          prediction accuracy, averages, workweek, volume log, trends —
+          prediction accuracy, averages, workweek, trends —
           now lives behind this one toggle. */}
       <button
         type="button"
         onClick={() => setShowMoreStats((v) => !v)}
         className="mb-4 w-full rounded-xl border-2 border-dashed border-gray-300 bg-white px-4 py-3 text-sm font-semibold text-gray-700"
       >
-        {showMoreStats ? 'Hide the extra numbers ↑' : 'Show more numbers (averages, workweek, accuracy, volume log…) ↓'}
+        {showMoreStats ? 'Hide the extra numbers ↑' : 'Show more numbers (averages, workweek, accuracy…) ↓'}
       </button>
 
 
@@ -1807,38 +1293,7 @@ export default function StatsScreen() {
                         </span>
                         <button
                           className="text-xs font-semibold text-blue-700 underline"
-                          onClick={async () => {
-                            let record = (history || []).find((h) => h.date === day.date) || null;
-                            if (!record) {
-                              try {
-                                record = await ensureRouteHistoryDay(currentRouteId, day.date);
-                                await loadRouteHistory(currentRouteId);
-                              } catch (e) {
-                                alert(e?.message || 'No saved day record found yet for that date.');
-                                return;
-                              }
-                            }
-
-                            setFixDayRecord(record);
-                            setFixDayMoveRouteId(currentRouteId || '');
-                            setFixDayForm({
-                              dps: record.dps ?? '',
-                              flats: record.flats ?? '',
-                              letters: record.letters ?? '',
-                              parcels: record.parcels ?? '',
-                              sprs: record.sprs ?? '',
-                              safetyTalk: record.safetyTalk ?? '',
-                              amOfficeTime: record.officeTime ?? record.office_time ?? '',
-                              streetTime: record.streetTimeNormalized ?? record.street_time_normalized ?? record.streetTime ?? record.street_time ?? '',
-                              pmOfficeTime: record.pmOfficeTime ?? record.pm_office_time ?? '',
-                              hasBoxholder: !!record.hasBoxholder,
-                              excludeFromAverages: !!record.excludeFromAverages,
-                              assistance: !!record.auxiliaryAssistance,
-                              assistanceMinutes: record.assistanceMinutes ?? '',
-                              notes: record.notes ?? '',
-                            });
-                            setFixDayOpen(true);
-                          }}
+                          onClick={() => { void useFixDayStore.getState().openDay(day.date); }}
                         >
                           Fix
                         </button>
@@ -2128,223 +1583,6 @@ export default function StatsScreen() {
             )}
           </div>
         </Card>
-      )}
-
-      {fixDayOpen && fixDayRecord && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
-          <div className="bg-white rounded-lg max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden">
-            <div className="p-6 pb-0 shrink-0">
-              <h2 className="text-xl font-bold text-gray-900 mb-1">Fix This Day</h2>
-              <p className="text-sm text-gray-600">
-                {format(parseLocalDate(fixDayRecord.date), 'EEEE, MMMM d, yyyy')}
-              </p>
-            </div>
-
-            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-6">
-              <div className="space-y-3">
-                {/* T-6 / multi-route recovery: move this day to another route */}
-                {Object.keys(routes || {}).length > 1 ? (
-                  <div className="p-3 border border-gray-200 rounded-lg bg-gray-50">
-                    <p className="font-semibold text-gray-900 text-sm">Route for this day</p>
-                    <p className="text-sm text-gray-600 mb-2">If this day saved under the wrong route, move it here.</p>
-                    <select
-                      value={fixDayMoveRouteId || ''}
-                      onChange={(e) => setFixDayMoveRouteId(e.target.value)}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white"
-                    >
-                      {Object.values(routes || {}).map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.routeNumber ? `Route ${r.routeNumber}` : r.id}
-                        </option>
-                      ))}
-                    </select>
-                    <div className="flex gap-2 mt-2">
-                      <Button
-                        variant="secondary"
-                        className="flex-1"
-                        disabled={fixDayMoving || fixDaySaving || !fixDayMoveRouteId || fixDayMoveRouteId === currentRouteId}
-                        onClick={async () => {
-                          if (!fixDayRecord?.date) return;
-                          if (!fixDayMoveRouteId || fixDayMoveRouteId === currentRouteId) return;
-                          const ok = window.confirm(
-                            `Move ${fixDayRecord.date} from the current route to the selected route?\n\nThis will move BOTH the day totals and timers for that date.`
-                          );
-                          if (!ok) return;
-
-                          try {
-                            setFixDayMoving(true);
-
-                            // If destination already has data, offer overwrite.
-                            // We don't pre-check via API here; just ask if they want overwrite when needed.
-                            let overwrite = window.confirm(
-                              `If the selected route already has data for ${fixDayRecord.date}, should we overwrite it?\n\nOK = overwrite if needed\nCancel = do not overwrite`
-                            );
-
-                            await moveDayToRoute({
-                              fromRouteId: currentRouteId,
-                              toRouteId: fixDayMoveRouteId,
-                              date: fixDayRecord.date,
-                              overwrite,
-                            });
-
-                            alert('Moved day to the selected route.');
-                            setFixDayOpen(false);
-                            setFixDayRecord(null);
-                            await loadRouteHistory(currentRouteId);
-                          } catch (e) {
-                            alert(e?.message || 'Failed to move day');
-                          } finally {
-                            setFixDayMoving(false);
-                          }
-                        }}
-                      >
-                        {fixDayMoving ? 'Moving…' : 'Move day'}
-                      </Button>
-                    </div>
-                  </div>
-                ) : null}
-
-                <label className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg">
-                  <input
-                    type="checkbox"
-                    checked={!!fixDayForm.excludeFromAverages}
-                    onChange={(e) => setFixDayForm((s) => ({ ...s, excludeFromAverages: e.target.checked }))}
-                    className="w-5 h-5"
-                  />
-                  <div>
-                    <p className="font-semibold text-gray-900">Exclude from averages</p>
-                    <p className="text-sm text-gray-600">Use for bad data days so predictions stay clean.</p>
-                  </div>
-                </label>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <Input label="DPS" type="number" value={fixDayForm.dps} onChange={(e) => setFixDayForm((s) => ({ ...s, dps: e.target.value }))} />
-                  <Input label="Parcels" type="number" value={fixDayForm.parcels} onChange={(e) => setFixDayForm((s) => ({ ...s, parcels: e.target.value }))} />
-                  <Input label="Flats (ft)" type="number" step="0.1" value={fixDayForm.flats} onChange={(e) => setFixDayForm((s) => ({ ...s, flats: e.target.value }))} />
-                  <Input label="SPRs" type="number" value={fixDayForm.sprs} onChange={(e) => setFixDayForm((s) => ({ ...s, sprs: e.target.value }))} />
-                  <Input label="Letters (ft)" type="number" step="0.1" value={fixDayForm.letters} onChange={(e) => setFixDayForm((s) => ({ ...s, letters: e.target.value }))} />
-                  <Input label="Safety/Training (min)" type="number" value={fixDayForm.safetyTalk} onChange={(e) => setFixDayForm((s) => ({ ...s, safetyTalk: e.target.value }))} />
-                  <Input label="AM Office 722 (min)" type="number" value={fixDayForm.amOfficeTime} onChange={(e) => setFixDayForm((s) => ({ ...s, amOfficeTime: e.target.value }))} />
-                  <Input label="Street 721 (min)" type="number" value={fixDayForm.streetTime} onChange={(e) => setFixDayForm((s) => ({ ...s, streetTime: e.target.value }))} />
-                  <Input label="PM Office 744 (min)" type="number" value={fixDayForm.pmOfficeTime} onChange={(e) => setFixDayForm((s) => ({ ...s, pmOfficeTime: e.target.value }))} />
-                </div>
-
-                <label className="flex items-center gap-2 text-sm text-gray-700">
-                  <input
-                    type="checkbox"
-                    checked={!!fixDayForm.hasBoxholder}
-                    onChange={(e) => setFixDayForm((s) => ({ ...s, hasBoxholder: e.target.checked }))}
-                    className="w-4 h-4"
-                  />
-                  Boxholder/ECRWSS
-                </label>
-
-                <label className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg">
-                  <input
-                    type="checkbox"
-                    checked={!!fixDayForm.assistance}
-                    onChange={(e) => setFixDayForm((s) => ({ ...s, assistance: e.target.checked }))}
-                    className="w-5 h-5"
-                  />
-                  <div className="flex-1">
-                    <p className="font-semibold text-gray-900">Assistance / gave away part of route</p>
-                    <p className="text-sm text-gray-600">If yes, enter the minutes of your street work someone else delivered, all helpers combined.</p>
-                  </div>
-                </label>
-
-                {fixDayForm.assistance && (
-                  <Input
-                    label="Minutes of your street work someone else delivered (all helpers combined)"
-                    type="number"
-                    value={fixDayForm.assistanceMinutes}
-                    onChange={(e) => setFixDayForm((s) => ({ ...s, assistanceMinutes: e.target.value }))}
-                  />
-                )}
-
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">Notes</label>
-                  <textarea
-                    value={fixDayForm.notes}
-                    onChange={(e) => setFixDayForm((s) => ({ ...s, notes: e.target.value }))}
-                    rows={3}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="flex gap-3 px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-gray-200 bg-white shrink-0">
-              <Button
-                variant="secondary"
-                className="flex-1"
-                disabled={fixDaySaving}
-                onClick={() => {
-                  setFixDayOpen(false);
-                  setFixDayRecord(null);
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                  className="flex-1"
-                  disabled={fixDaySaving}
-                  onClick={async () => {
-                    try {
-                      setFixDaySaving(true);
-                      const updates = {
-                        dps: Number(fixDayForm.dps || 0) || 0,
-                        flats: Number(fixDayForm.flats || 0) || 0,
-                        letters: Number(fixDayForm.letters || 0) || 0,
-                        parcels: Number(fixDayForm.parcels || 0) || 0,
-                        spurs: Number(fixDayForm.sprs || 0) || 0,
-                        safety_talk: Number(fixDayForm.safetyTalk || 0) || 0,
-                        office_time: Number(fixDayForm.amOfficeTime || 0) || 0,
-                        street_time: Number(fixDayForm.streetTime || 0) || 0,
-                        street_time_normalized: Number(fixDayForm.streetTime || 0) || 0,
-                        pm_office_time: Number(fixDayForm.pmOfficeTime || 0) || 0,
-                        has_boxholder: !!fixDayForm.hasBoxholder,
-                        exclude_from_averages: !!fixDayForm.excludeFromAverages,
-                        auxiliary_assistance: !!fixDayForm.assistance,
-                        assistance_minutes: fixDayForm.assistance ? (Number(fixDayForm.assistanceMinutes || 0) || 0) : 0,
-                        notes: String(fixDayForm.notes || '').trim() || null,
-                        updated_at: new Date().toISOString(),
-                      };
-
-                      await updateRouteHistory(fixDayRecord.id, updates);
-
-                      // If the carrier fixed 744 minutes manually, backfill an operation_codes row so
-                      // the History -> Daily Timeline can display 744.
-                      try {
-                        const fixed744 = Number(updates.pm_office_time || 0) || 0;
-                        if (fixed744 > 0 && currentRouteId && fixDayRecord?.date) {
-                          await syncPmOfficeToHistory({
-                            routeId: currentRouteId,
-                            date: fixDayRecord.date,
-                            minutes: fixed744,
-                            startedAt: null,
-                            endedAt: null,
-                          });
-                        }
-                      } catch (e) {
-                        // Non-fatal; route_history already saved.
-                        console.warn('[StatsScreen] Failed to backfill 744 operation code:', e?.message || e);
-                      }
-
-                      await loadRouteHistory(currentRouteId);
-                      setFixDayOpen(false);
-                      setFixDayRecord(null);
-                    } catch (e) {
-                      alert(e?.message || 'Failed to save day');
-                    } finally {
-                      setFixDaySaving(false);
-                    }
-                  }}
-                >
-                  {fixDaySaving ? 'Saving…' : 'Save'}
-                </Button>
-            </div>
-          </div>
-        </div>
       )}
 
       {/* Recent History removed */}
