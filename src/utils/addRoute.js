@@ -45,6 +45,10 @@ export function routeDraftToCreateInput(draft, profile) {
     baseParcels: d.baseUnknown
       ? null
       : (numVal(d.baseParcels) ? Math.round(numVal(d.baseParcels)) : null),
+    // SPR handling (Dec 27, 2026): only an explicit 'load' answer
+    // loads straight to the truck; blank or 'case' creates as
+    // 'case', the behavior the app has always had.
+    sprHandling: d.sprHandling === 'load' ? 'load' : 'case',
     tourLength: 8.5,
     lunchDuration: p.lunch === 'none' ? 0 : 30,
     comfortStopDuration: 10,

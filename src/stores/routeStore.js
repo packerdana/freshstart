@@ -6,6 +6,7 @@ import { calculateRouteAverages } from '../services/routeAveragesService';
 import { getWaypointsForRoute, createWaypoint, updateWaypoint, deleteWaypoint, deleteAllWaypoints } from '../services/waypointsService';
 import { createRoute as createRouteService, updateRoute as updateRouteService, setActiveRoute as setActiveRouteService, updateRouteUsualPauses as updateRouteUsualPausesService } from '../services/routeManagementService';
 import { normalizeUsualPauses } from '../utils/usualPauses';
+import { normalizeSprHandling } from '../utils/sprSplit';
 import { deleteRouteEverywhere } from '../services/routeDeleteService';
 import { clearRouteLocalKeys } from '../utils/routeDelete';
 import { applyRouteChange as applyRouteChangeService } from '../services/routeChangeService';
@@ -173,6 +174,7 @@ const useRouteStore = create(
                 comfortStopDuration: route.comfort_stop_duration,
                 stops: route.stops ?? null,
                 streetResetDate: route.street_reset_date ?? null,
+                sprHandling: normalizeSprHandling(route.spr_handling),
                 usualPauses: normalizeUsualPauses(route.usual_pauses),
                 baseParcels: route.base_parcels ?? null,
                 manualStreetTime: route.manual_street_time,
@@ -548,6 +550,7 @@ const useRouteStore = create(
           comfortStopDuration: 10,
           stops: null,
           streetResetDate: null,
+          sprHandling: 'case',
           usualPauses: null,
           baseParcels: null,
           manualStreetTime: null,
@@ -576,6 +579,7 @@ const useRouteStore = create(
             comfortStopDuration: newRoute.comfort_stop_duration,
             stops: newRoute.stops ?? null,
             streetResetDate: newRoute.street_reset_date ?? null,
+            sprHandling: normalizeSprHandling(newRoute.spr_handling),
             usualPauses: normalizeUsualPauses(newRoute.usual_pauses),
             baseParcels: newRoute.base_parcels ?? null,
             manualStreetTime: newRoute.manual_street_time,
@@ -623,6 +627,9 @@ const useRouteStore = create(
                 comfortStopDuration: updatedRoute.comfort_stop_duration,
                 stops: updatedRoute.stops ?? null,
                 streetResetDate: updatedRoute.street_reset_date ?? state.routes[routeId]?.streetResetDate ?? null,
+                sprHandling: updatedRoute.spr_handling != null
+                  ? normalizeSprHandling(updatedRoute.spr_handling)
+                  : (state.routes[routeId]?.sprHandling ?? 'case'),
                 usualPauses: updatedRoute.usual_pauses != null
                   ? normalizeUsualPauses(updatedRoute.usual_pauses)
                   : (state.routes[routeId]?.usualPauses ?? null),

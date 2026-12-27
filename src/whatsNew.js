@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.60',
+    date: 'December 27, 2026',
+    bullets: [
+      'Your morning parcel split is learned from your own route now. RouteWise used to split your scanner total at 56 percent SPRs for every route. Now it figures the split from your route\u2019s own saved days, and until you type the real parcel count in, the two lines say Estimated parcels and Estimated SPRs, because that is what they are.',
+      'Route setup asks one new question: do you case your SPRs, or load them straight to the truck? If you load them straight, RouteWise stops giving office casing time for SPRs, in the morning estimate and in Percent to Standard alike. Routes that never answered count as casing them, same as before. You can change the answer any time in Edit Route.',
+      'Your scanner total is saved with the day now. History and Stats show what the scanner actually said, next to the parcels and SPRs you ran, instead of a blank where that number should be.',
+    ],
+  },
+  {
     id: '2026.12.59',
     date: 'December 27, 2026',
     bullets: [

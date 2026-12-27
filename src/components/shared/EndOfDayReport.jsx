@@ -2,6 +2,7 @@ import { CheckCircle, Package, Clock, Calendar, AlertCircle, FileText, TrendingU
 import { formatMinutesAsTime } from '../../utils/time';
 import { helpingSuffix } from '../../utils/offRoute';
 import { calculatePercentToStandard } from '../../utils/percentToStandard';
+import { sprsForOffice } from '../../utils/sprSplit';
 import Card from './Card';
 import Button from './Button';
 import WhereTheDayWentCard from './eod/WhereTheDayWentCard';
@@ -35,16 +36,21 @@ export default function EndOfDayReport({ reportData, onClose }) {
     mailNotDelivered,
     notes,
     weekTotal,
+    sprHandling,
   } = reportData;
 
-  // Calculate % to Standard for office performance
+  // Calculate % to Standard for office performance. SPRs enter
+  // through the route's SPR handling answer (Dec 27, 2026): a
+  // carrier who loads them straight to the truck never cased
+  // them, so the evening grade prices zero, exactly as the
+  // morning office estimate did. A missing answer reads 'case'.
   let officePerformance = null;
   if (mailVolumes && officeTime722 > 0 && (mailVolumes.letters > 0 || mailVolumes.flats > 0)) {
     officePerformance = calculatePercentToStandard(
       mailVolumes.letters,
       mailVolumes.flats,
       officeTime722,
-      mailVolumes.sprs || 0,
+      sprsForOffice(mailVolumes.sprs || 0, sprHandling),
       predictedOfficeTime // Use predicted time as the standard, not DOIS formula
     );
   }

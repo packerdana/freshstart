@@ -11,6 +11,7 @@ import { isSidewaysDay } from '../utils/sideways';
 import { isSplitDay } from '../utils/splitDay';
 import { casedBoxholderPieces } from '../utils/casedBoxholder';
 import { daysOnOrAfterRouteChange } from '../utils/routeChange';
+import { sprsForOffice } from '../utils/sprSplit';
 
 function getStreetTime(day) {
   if (day.streetTimeNormalized != null && day.streetTimeNormalized > 0) {
@@ -254,9 +255,20 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
 
   const flatsCaseTime = flatsInPieces / TIME_CONSTANTS.FLATS_CASE_RATE;
   const lettersCaseTime = lettersInPieces / TIME_CONSTANTS.LETTERS_CASE_RATE;
-  const sprsCaseTime = (todayMail.sprs || 0) / TIME_CONSTANTS.FLATS_CASE_RATE;
 
-  const totalCasedPieces = flatsInPieces + lettersInPieces + (todayMail.sprs || 0);
+  // SPR handling (Dec 27, 2026, Dana's setup question): a route
+  // whose carrier loads SPRs straight to the truck never cases
+  // them, so the office formula prices zero of them: no SPR
+  // casing time, and no SPR pieces in the cased pieces driving
+  // pulldown. A 'case' route (the default, including any route
+  // that never answered) prices them exactly as before. Percent
+  // to Standard applies the same answer (utils/sprSplit), so the
+  // morning estimate and the evening grade agree. The street
+  // side never reads this: it runs on the combined count.
+  const officeSprs = sprsForOffice(todayMail.sprs || 0, routeConfig?.sprHandling);
+  const sprsCaseTime = officeSprs / TIME_CONSTANTS.FLATS_CASE_RATE;
+
+  const totalCasedPieces = flatsInPieces + lettersInPieces + officeSprs;
   const pullDownTime = totalCasedPieces / USPS_STANDARDS.PULLDOWN_RATE;
 
   const caseTime = flatsCaseTime + lettersCaseTime + sprsCaseTime;
@@ -347,7 +359,12 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
       time: lettersCaseTime,
     },
     sprs: {
-      pieces: todayMail.sprs || 0,
+      // The office breakdown shows the SPRs the office formula
+      // priced (officeSprs): on a 'load' route that is zero,
+      // because none were cased. The entered count itself still
+      // lives in parcels.count's combined load pricing and in
+      // the saved day.
+      pieces: officeSprs,
       time: sprsCaseTime,
     },
     casedMail: {

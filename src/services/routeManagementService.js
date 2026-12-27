@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { normalizeUsualPauses } from '../utils/usualPauses';
+import { normalizeSprHandling } from '../utils/sprSplit';
 
 // Helper to get authenticated session with retry logic
 async function getAuthenticatedSession(retries = 3, delay = 500) {
@@ -50,11 +51,28 @@ export async function createRoute(routeData) {
     if (routeData.evaluatedOfficeTime != null) insert.evaluated_office_time = routeData.evaluatedOfficeTime;
     if (routeData.evaluatedStreetTime != null) insert.evaluated_street_time = routeData.evaluatedStreetTime;
 
-    const { data, error } = await supabase
+    // SPR handling (Dec 27, 2026): the setup answer to "Do you case
+    // your SPRs, or load them straight to the truck?", stored on
+    // routes.spr_handling (migration 20261227040000). Until that
+    // migration lands the insert retries without the column, the
+    // has_boxholder / daily_log pattern; the route then reads as
+    // 'case' everywhere, which is today's behavior.
+    insert.spr_handling = normalizeSprHandling(routeData.sprHandling);
+
+    let { data, error } = await supabase
       .from('routes')
       .insert(insert)
       .select()
       .maybeSingle();
+
+    if (error && String(error.message || error).includes('spr_handling')) {
+      delete insert.spr_handling;
+      ({ data, error } = await supabase
+        .from('routes')
+        .insert(insert)
+        .select()
+        .maybeSingle());
+    }
     
     if (error) {
       console.error('Error creating route:', error);
@@ -81,23 +99,43 @@ export async function updateRoute(routeId, updates) {
     const session = await getAuthenticatedSession();
     const user = session.user;
     
-    const { data, error } = await supabase
+    const updateData = {
+      route_number: updates.routeNumber,
+      route_type: updates.routeType || 'mixed',
+      stops: updates.stops ?? null,
+      base_parcels: updates.baseParcels ?? null,
+      start_time: updates.startTime,
+      tour_length: parseFloat(updates.tourLength),
+      lunch_duration: parseInt(updates.lunchDuration),
+      comfort_stop_duration: parseInt(updates.comfortStopDuration),
+      updated_at: new Date().toISOString(),
+    };
+
+    // SPR handling rides along only when the caller answered it,
+    // and retries without the column until migration
+    // 20261227040000 lands (same tolerance as createRoute above).
+    if (updates.sprHandling !== undefined) {
+      updateData.spr_handling = normalizeSprHandling(updates.sprHandling);
+    }
+
+    let { data, error } = await supabase
       .from('routes')
-      .update({
-        route_number: updates.routeNumber,
-        route_type: updates.routeType || 'mixed',
-        stops: updates.stops ?? null,
-        base_parcels: updates.baseParcels ?? null,
-        start_time: updates.startTime,
-        tour_length: parseFloat(updates.tourLength),
-        lunch_duration: parseInt(updates.lunchDuration),
-        comfort_stop_duration: parseInt(updates.comfortStopDuration),
-        updated_at: new Date().toISOString(),
-      })
+      .update(updateData)
       .eq('id', routeId)
       .eq('user_id', user.id)
       .select()
       .maybeSingle();
+
+    if (error && updateData.spr_handling !== undefined && String(error.message || error).includes('spr_handling')) {
+      delete updateData.spr_handling;
+      ({ data, error } = await supabase
+        .from('routes')
+        .update(updateData)
+        .eq('id', routeId)
+        .eq('user_id', user.id)
+        .select()
+        .maybeSingle());
+    }
     
     if (error) {
       console.error('Error updating route:', error);

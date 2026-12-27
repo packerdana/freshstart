@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { splitSourceFor } from '../utils/sprSplit';
 
 /**
  * Persist critical "Today" volumes early so mobile refresh/storage-eviction can't wipe them.
@@ -14,6 +15,8 @@ export async function upsertTodayVolumes({
   letters,
   parcels,
   sprs,
+  scannerTotal,
+  packagesManuallyUpdated,
   safetyTalk,
   hasBoxholder,
   casedBoxholder,
@@ -34,6 +37,17 @@ export async function upsertTodayVolumes({
     letters: Number(letters || 0) || 0,
     parcels: Math.round(Number(parcels || 0)) || 0,
     spurs: Math.round(Number(sprs || 0)) || 0,
+    // Scanner total + split source (Dec 27, 2026, migration
+    // 20261227050000): the day's last entered scanner total rides
+    // every autosave, so the saved row ends the day holding the
+    // final one, plus the mark of how the split was produced.
+    scanner_total: Number(scannerTotal || 0) > 0 ? Math.round(Number(scannerTotal)) : null,
+    split_source: splitSourceFor({
+      scannerTotal,
+      parcels,
+      sprs,
+      packagesManuallyUpdated,
+    }),
     safety_talk: Math.round(Number(safetyTalk || 0)) || 0,
     has_boxholder: !!hasBoxholder,
     cased_boxholder: !!casedBoxholder,
@@ -49,7 +63,7 @@ export async function upsertTodayVolumes({
 
   const doUpsert = async (p, skipCols = []) => {
     // Build select list dynamically to avoid columns that don't exist
-    let selectCols = ['id', 'route_id', 'date', 'dps', 'flats', 'letters', 'parcels', 'spurs', 'safety_talk', 'has_boxholder', 'cased_boxholder', 'cased_boxholder_type', 'curtailed_letters', 'curtailed_flats', 'daily_log', 'day_flags', 'updated_at'];
+    let selectCols = ['id', 'route_id', 'date', 'dps', 'flats', 'letters', 'parcels', 'spurs', 'scanner_total', 'split_source', 'safety_talk', 'has_boxholder', 'cased_boxholder', 'cased_boxholder_type', 'curtailed_letters', 'curtailed_flats', 'daily_log', 'day_flags', 'updated_at'];
     selectCols = selectCols.filter(col => !skipCols.includes(col));
     
     return supabase
@@ -70,10 +84,14 @@ export async function upsertTodayVolumes({
     const missingCasedBoxholder = msg.includes('cased_boxholder') && msg.includes('does not exist');
     const missingCasedBoxholderType = msg.includes('cased_boxholder_type') && msg.includes('does not exist');
     const missingDayFlags = msg.includes('day_flags') && (msg.includes('does not exist') || msg.includes('schema cache'));
+    // scanner_total and split_source arrive in the same migration;
+    // an error naming either one strips both.
+    const missingScannerSplit = (msg.includes('scanner_total') || msg.includes('split_source')) && (msg.includes('does not exist') || msg.includes('schema cache'));
 
-    if (missingDailyLog || missingHasBoxholder || missingCurtailedLetters || missingCurtailedFlats || missingCasedBoxholder || missingCasedBoxholderType || missingDayFlags) {
+    if (missingDailyLog || missingHasBoxholder || missingCurtailedLetters || missingCurtailedFlats || missingCasedBoxholder || missingCasedBoxholderType || missingDayFlags || missingScannerSplit) {
       const fallback = { ...payload };
       const skipCols = [];
+      if (missingScannerSplit) { delete fallback.scanner_total; delete fallback.split_source; skipCols.push('scanner_total', 'split_source'); }
       if (missingDayFlags) { delete fallback.day_flags; skipCols.push('day_flags'); }
       if (missingDailyLog) { delete fallback.daily_log; skipCols.push('daily_log'); }
       if (missingHasBoxholder) { delete fallback.has_boxholder; skipCols.push('has_boxholder'); }

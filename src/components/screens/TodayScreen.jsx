@@ -53,10 +53,18 @@ import { findOrphanedStreetDays } from '../../services/recoveredDayService';
 import { orphanSnoozeKey, isOrphanSnoozed } from '../../utils/recoveredDay';
 import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { activeDayFlags, applyFlagToggle, canAddDayFlag, isUsuallyOn, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX } from '../../utils/dayFlags';
+import { learnedSprShare, autoSplitPackages, normalizeSprHandling } from '../../utils/sprSplit';
 
 export default function TodayScreen() {
   const { todayInputs, updateTodayInputs, history, getCurrentRouteConfig, currentRouteId, addHistoryEntry, waypoints, routeStarted, setRouteStarted, routes, switchToRoute, preRouteLoadingMinutes, streetPreloadSeconds, setStreetPreloadSeconds } = useRouteStore();
   const today = getLocalDateString();
+  // The learned SPR share for the Morning Inputs auto-split
+  // (Dec 27, 2026, utils/sprSplit): this route's own share from
+  // its saved days, or the flat 56 percent fallback until the
+  // route has enough days of its own. Today's own row is left
+  // out: its split is the thing being estimated, and a morning
+  // reload can put the in-progress row in history.
+  const sprShare = learnedSprShare((history || []).filter((day) => day?.date !== today));
   const waypointPausedSeconds = useBreakStore((state) => state.waypointPausedSeconds);
   // Break/lunch state as recorded, for the 30-Second End-of-Day Review
   // inside the End Tour dialog (display only; nothing here feeds a save).
@@ -780,6 +788,11 @@ export default function TodayScreen() {
       letters: nextInputs.letters || 0,
       parcels: nextInputs.parcels || 0,
       sprs: nextInputs.sprs || 0,
+      // The scanner total and the split's source ride the autosave
+      // too (Dec 27, 2026), so the day's row holds the last total
+      // the carrier entered, not just the End Tour one.
+      scannerTotal: nextInputs.scannerTotal || 0,
+      packagesManuallyUpdated: !!nextInputs.packagesManuallyUpdated,
       safetyTalk: nextInputs.safetyTalk || 0,
       hasBoxholder: nextInputs.hasBoxholder || false,
       casedBoxholder: nextInputs.casedBoxholder || false,
@@ -1637,6 +1650,9 @@ export default function TodayScreen() {
         parcels: todayInputs.parcels || 0,
         sprs: todayInputs.sprs || 0,
         scannerTotal: todayInputs.scannerTotal || 0,
+        // How the saved split was produced (Dec 27, 2026): rides to
+        // saveRouteHistory, which stamps split_source from it.
+        packagesManuallyUpdated: !!todayInputs.packagesManuallyUpdated,
         curtailed: 0,
         officeTime: officeMinutesFinal,
         streetTime: actualStreetTime,
@@ -1779,6 +1795,9 @@ export default function TodayScreen() {
       const reportData = {
         date: historyData.date,
         routeNumber: currentRoute?.routeNumber || 'Unknown',
+        // The route's SPR handling answer, so the report's Percent
+        // to Standard prices SPRs the way the morning estimate did.
+        sprHandling: normalizeSprHandling(getCurrentRouteConfig()?.sprHandling),
         mailVolumes: {
           parcels: historyData.parcels || 0,
           flats: historyData.flats || 0,
@@ -2440,9 +2459,12 @@ export default function TodayScreen() {
                 return;
               }
 
-              // Default auto-split
-              const sprs = Math.round(value * 0.56);
-              const parcels = value - sprs;
+              // Default auto-split: the route's learned SPR share
+              // (utils/sprSplit), not a flat percentage for every
+              // route. Until the carrier enters a parcel count the
+              // split is an estimate, and the breakdown below says
+              // so on both lines.
+              const { sprs, parcels } = autoSplitPackages(value, sprShare.share);
               updateTodayInputs({
                 scannerTotal: value,
                 sprs,
@@ -2457,7 +2479,7 @@ export default function TodayScreen() {
           {todayInputs.scannerTotal > 0 && (
             <div className="mt-3 bg-blue-50 border border-blue-200 rounded-xl p-4">
               <p className="text-xs text-blue-800 font-medium mb-2">
-                📊 {todayInputs.packagesManuallyUpdated ? 'Manual Split (SPRs = Total − Parcels)' : 'Auto-Split: 56% SPRs / 44% Parcels'}
+                📊 {todayInputs.packagesManuallyUpdated ? 'Manual Split (SPRs = Total − Parcels)' : `Auto-Split (estimated): ${Math.round(sprShare.share * 100)}% SPRs / ${100 - Math.round(sprShare.share * 100)}% Parcels`}
               </p>
               <div className="grid grid-cols-3 gap-2 text-center">
                 <div>
@@ -2465,18 +2487,20 @@ export default function TodayScreen() {
                   <p className="text-xl font-extrabold text-gray-900 tabular-nums mt-0.5">{todayInputs.scannerTotal}</p>
                 </div>
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">SPRs</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">{todayInputs.packagesManuallyUpdated ? 'SPRs' : 'Estimated SPRs'}</p>
                   <p className="text-xl font-extrabold text-green-600 tabular-nums mt-0.5">{todayInputs.sprs || 0}</p>
                 </div>
                 <div>
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Parcels</p>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">{todayInputs.packagesManuallyUpdated ? 'Parcels' : 'Estimated parcels'}</p>
                   <p className="text-xl font-extrabold text-blue-600 tabular-nums mt-0.5">{todayInputs.parcels || 0}</p>
                 </div>
               </div>
               <p className="text-xs text-gray-500 mt-2">
                 💡 {todayInputs.packagesManuallyUpdated 
                   ? 'Manually adjusted - update as needed' 
-                  : 'Adjust counts below when loading truck for accuracy'}
+                  : sprShare.learned
+                    ? 'Split learned from this route\u2019s own days. Adjust counts below when loading truck for accuracy'
+                    : 'Adjust counts below when loading truck for accuracy'}
               </p>
             </div>
           )}
@@ -2612,7 +2636,7 @@ export default function TodayScreen() {
             placeholder="0"
           />
           <div className="flex flex-col">
-            <label className="text-sm font-medium text-gray-700 mb-2">SPRs (auto)</label>
+            <label className="text-sm font-medium text-gray-700 mb-2">{todayInputs.packagesManuallyUpdated ? 'SPRs (auto)' : 'Estimated SPRs (auto)'}</label>
             <div className="px-3 py-2 border border-gray-200 rounded-lg bg-gray-50 text-gray-700 font-semibold tabular-nums">
               {todayInputs.scannerTotal > 0 ? (todayInputs.sprs || 0) : 0}
             </div>

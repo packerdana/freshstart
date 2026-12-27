@@ -317,6 +317,17 @@ export function RouteNumbersStep({ draft, setD, why, demoParcels, setDemoParcels
       <div className="mb-5">
         <ParcelPayoff draft={draft} demoParcels={demoParcels} setDemoParcels={setDemoParcels} />
       </div>
+      <div className="mb-6">
+        <FieldLabel>Do you case your SPRs, or load them straight to the truck?</FieldLabel>
+        <Hint>If you case them in, RouteWise gives you office time for casing them. If they go straight on the truck, it does not, here or in Percent to Standard. You can change this later in Edit Route.</Hint>
+        <div className="mt-2">
+          <Chips
+            options={[['case', 'I case them in'], ['load', 'I load them straight to the truck']]}
+            value={draft.sprHandling}
+            onPick={(v) => setD('sprHandling', v)}
+          />
+        </div>
+      </div>
       <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-sm text-gray-700 mb-6">
         <b>Not asked, on purpose:</b> typical parcels and boxholders a week. RouteWise figures both out from your real days, so you are not guessing them here.
       </div>

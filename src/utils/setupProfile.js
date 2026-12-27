@@ -25,6 +25,10 @@ export function blankSetupRoute() {
     number: '', zip: '', type: '', mixMounted: '', mixWalking: '', mixCbu: '',
     deliveries: '',
     baseParcels: '', baseUnknown: false,
+    // SPR handling (Dec 27, 2026): '' = unanswered, which creates
+    // as 'case', today's behavior. 'load' means the SPRs go
+    // straight on the truck and are never cased.
+    sprHandling: '',
     evalOfficeH: '', evalOfficeM: '', evalStreetH: '', evalStreetM: '',
     collections: '', pickups: '', latestCollection: '',
   };

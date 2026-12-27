@@ -4,6 +4,7 @@ import { fetchRestJSON, getAccessTokenFromStorage, restUpsert, restWrite, safeGe
 import { calculatePenaltyOT, getWorkweekStart, getWorkweekEnd } from '../utils/uspsConstants';
 import { toLocalDateKey } from '../utils/dateKey';
 import { getDayType } from '../utils/holidays';
+import { splitSourceFor, normalizeSprHandling } from '../utils/sprSplit';
 
 /**
  * Convert snake_case database fields to camelCase for prediction service
@@ -21,6 +22,12 @@ function convertHistoryFieldNames(dbRecord) {
     letters: dbRecord.letters,
     parcels: dbRecord.parcels,
     sprs: dbRecord.spurs, // Note: database uses 'spurs', code uses 'sprs'
+    // Scanner total + split source (Dec 27, 2026): what the scanner
+    // actually said that day, and whether the saved split came from
+    // the estimate or from entered parcels. Rows saved before
+    // migration 20261227050000 (or on a DB without it) read null.
+    scannerTotal: dbRecord.scanner_total ?? null,
+    splitSource: dbRecord.split_source ?? null,
     curtailed: dbRecord.curtailed,
     curtailedLetters: dbRecord.curtailed_letters,
     curtailedFlats: dbRecord.curtailed_flats,
@@ -184,6 +191,20 @@ export async function saveRouteHistory(routeId, historyData, waypoints = null) {
     casing_withdrawal_minutes: historyData.casingWithdrawalMinutes != null ? Math.round(historyData.casingWithdrawalMinutes) : null,
     daily_log: historyData.dailyLog ?? null,
     day_flags: Array.isArray(historyData.dayFlags) ? historyData.dayFlags.filter((id) => typeof id === 'string') : [],
+    // Scanner total + split source (Dec 27, 2026, migration
+    // 20261227050000): the day's last entered scanner total, and
+    // whether the split was still the estimate when the day
+    // saved. Extended-payload only, so a DB without the columns
+    // strips them through the same retry path as daily_log.
+    scanner_total: historyData.scannerTotal != null && Number(historyData.scannerTotal) > 0
+      ? Math.round(Number(historyData.scannerTotal))
+      : null,
+    split_source: splitSourceFor({
+      scannerTotal: historyData.scannerTotal,
+      parcels: historyData.parcels,
+      sprs: historyData.sprs,
+      packagesManuallyUpdated: historyData.packagesManuallyUpdated,
+    }),
   };
 
   const tryUpsert = async (payload) => {
@@ -221,6 +242,8 @@ export async function saveRouteHistory(routeId, historyData, waypoints = null) {
     const missingCasingCol = msg.includes('casing_withdrawal_minutes') && msg.includes('does not exist');
     const missingDailyLogCol = msg.includes('daily_log') && msg.includes('does not exist');
     const missingDayFlagsCol = msg.includes('day_flags') && (msg.includes('does not exist') || msg.includes('schema cache'));
+    const missingScannerTotalCol = msg.includes('scanner_total') && (msg.includes('does not exist') || msg.includes('schema cache'));
+    const missingSplitSourceCol = msg.includes('split_source') && (msg.includes('does not exist') || msg.includes('schema cache'));
 
     // Boxholder columns were added later; tolerate older DBs.
     const missingHasBoxholder = msg.includes('has_boxholder') && msg.includes('schema cache');
@@ -231,6 +254,9 @@ export async function saveRouteHistory(routeId, historyData, waypoints = null) {
     if (missingCasingCol) colsToStrip.push('casing_withdrawal_minutes');
     if (missingDailyLogCol) colsToStrip.push('daily_log');
     if (missingDayFlagsCol) colsToStrip.push('day_flags');
+    // scanner_total and split_source arrive in the same migration;
+    // PostgREST names only the first missing column, so strip both.
+    if (missingScannerTotalCol || missingSplitSourceCol) colsToStrip.push('scanner_total', 'split_source');
     if (missingHasBoxholder) colsToStrip.push('has_boxholder');
     if (missingCasedBoxholder) colsToStrip.push('cased_boxholder');
     if (missingCasedBoxholderType) colsToStrip.push('cased_boxholder_type');
@@ -305,6 +331,8 @@ export async function saveRouteHistory(routeId, historyData, waypoints = null) {
       const missingCasingCol = msg.includes('casing_withdrawal_minutes') && msg.includes('schema cache');
       const missingDailyLogCol = msg.includes('daily_log') && msg.includes('schema cache');
       const missingDayFlagsCol = msg.includes('day_flags') && msg.includes('schema cache');
+      const missingScannerTotalCol = msg.includes('scanner_total') && msg.includes('schema cache');
+      const missingSplitSourceCol = msg.includes('split_source') && msg.includes('schema cache');
       const missingHasBoxholder = msg.includes('has_boxholder') && msg.includes('schema cache');
       const missingCasedBoxholder = msg.includes('cased_boxholder') && msg.includes('schema cache');
       const missingCasedBoxholderType = msg.includes('cased_boxholder_type') && msg.includes('schema cache');
@@ -313,6 +341,7 @@ export async function saveRouteHistory(routeId, historyData, waypoints = null) {
       if (missingCasingCol) colsToStrip.push('casing_withdrawal_minutes');
       if (missingDailyLogCol) colsToStrip.push('daily_log');
       if (missingDayFlagsCol) colsToStrip.push('day_flags');
+      if (missingScannerTotalCol || missingSplitSourceCol) colsToStrip.push('scanner_total', 'split_source');
       if (missingHasBoxholder) colsToStrip.push('has_boxholder');
       if (missingCasedBoxholder) colsToStrip.push('cased_boxholder');
       if (missingCasedBoxholderType) colsToStrip.push('cased_boxholder_type');
@@ -860,6 +889,16 @@ export async function updateRoute(routeId, updates) {
   if (updates.lunchDuration !== undefined) updateData.lunch_duration = parseInt(updates.lunchDuration);
   if (updates.comfortStopDuration !== undefined) updateData.comfort_stop_duration = parseInt(updates.comfortStopDuration);
   if (updates.manualStreetTime !== undefined) updateData.manual_street_time = updates.manualStreetTime ? parseInt(updates.manualStreetTime) : null;
+  // SPR handling (Dec 27, 2026): the Settings edit path writes it
+  // too, normalized; until migration 20261227040000 lands, a write
+  // that names the missing column retries without it.
+  if (updates.sprHandling !== undefined) updateData.spr_handling = normalizeSprHandling(updates.sprHandling);
+
+  const stripSprHandling = (data) => {
+    const copy = { ...data };
+    delete copy.spr_handling;
+    return copy;
+  };
 
   try {
     const { data, error } = await withTimeout(
@@ -871,23 +910,45 @@ export async function updateRoute(routeId, updates) {
     if (error) throw error;
     return data;
   } catch (e) {
+    const msg = String(e?.message || e);
+    if (updateData.spr_handling !== undefined && msg.includes('spr_handling')) {
+      const { data, error } = await withTimeout(
+        supabase.from('routes').update(stripSprHandling(updateData)).eq('id', routeId).select().maybeSingle(),
+        10000,
+        'updateRoute (no spr_handling)'
+      );
+      if (error) throw error;
+      return data;
+    }
+
     console.warn('[updateRoute] Falling back to REST:', e?.message || e);
     if (!supabaseUrl || !supabaseAnonKey) throw e;
 
     const token = getAccessTokenFromStorage();
-    const rows = await restWrite({
-      supabaseUrl,
-      anonKey: supabaseAnonKey,
-      token,
-      path: '/rest/v1/routes',
-      method: 'PATCH',
-      body: updateData,
-      query: { id: `eq.${routeId}` },
-      timeoutMs: 12000,
-      label: 'REST updateRoute',
-    });
+    const tryRest = async (body) => {
+      const rows = await restWrite({
+        supabaseUrl,
+        anonKey: supabaseAnonKey,
+        token,
+        path: '/rest/v1/routes',
+        method: 'PATCH',
+        body,
+        query: { id: `eq.${routeId}` },
+        timeoutMs: 12000,
+        label: 'REST updateRoute',
+      });
+      return Array.isArray(rows) ? rows[0] : rows;
+    };
 
-    return Array.isArray(rows) ? rows[0] : rows;
+    try {
+      return await tryRest(updateData);
+    } catch (e2) {
+      const msg2 = String(e2?.message || e2);
+      if (updateData.spr_handling !== undefined && msg2.includes('spr_handling')) {
+        return tryRest(stripSprHandling(updateData));
+      }
+      throw e2;
+    }
   }
 }
 
