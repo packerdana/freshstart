@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.59',
+    date: 'December 27, 2026',
+    bullets: [
+      'The Leave Office card on the Office screen now agrees with itself. Its variance line is figured against the projected leave time printed right on the card, so if you do the subtraction from the two times in front of you, you get the same number it shows.',
+      'Before, that line was quietly figured against a different estimate the card never showed, so it could read minutes off from what the printed times said.',
+      'The labels on that card say Projected leave and Actual leave now. Nothing about your times or your predictions changed, just the counting on that one line.',
+    ],
+  },
+  {
     id: '2026.12.58',
     date: 'December 27, 2026',
     bullets: [

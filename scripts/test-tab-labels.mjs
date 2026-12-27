@@ -105,4 +105,46 @@ assert.ok(
   for (const b of release.bullets) assert.ok(!b.includes('—'), 'no em dashes in 2026.12.57 bullets');
 }
 
-console.log('tab-labels ok: Office, Street, Routes lead the bar; History tops Stats; header Report a problem gone (.57)');
+// Leave Office card agreement + labels (Dana, Dec 27, 2026, What's
+// New 2026.12.59): the card printed the SAFE projected depart but
+// figured its Variance against the middle estimate (pointDepartTime),
+// a time the card never shows, so the printed times and the printed
+// variance disagreed. The variance is now figured against the same
+// projectedDepartTime the card prints, and shows a dash when that
+// time is absent (no fallback to the middle estimate; that fallback
+// was the bug). Labels are Dana's ruled words from the Start Route
+// pop-up design: Projected leave, Actual leave.
+{
+  const cardStart = today.indexOf('>Leave Office</p>');
+  assert.ok(cardStart !== -1, 'TodayScreen renders the Leave Office card');
+  const card = today.slice(cardStart, today.indexOf('today-start-744', cardStart));
+  assert.ok(card.includes('>Projected leave</p>'), 'card labels the projected time Projected leave');
+  assert.ok(card.includes('>Actual leave</p>'), 'card labels the actual time Actual leave');
+  assert.ok(card.includes('>Variance (vs projected leave)</p>'), 'variance label names projected leave');
+  assert.ok(
+    card.includes('new Date(streetTimeSession.start_time) - new Date(prediction.projectedDepartTime)'),
+    'variance is figured against the printed projectedDepartTime'
+  );
+  assert.ok(card.includes('prediction?.projectedDepartTime'), 'variance is gated on projectedDepartTime');
+  assert.ok(!card.includes('pointDepartTime'), 'card variance no longer reads the middle estimate');
+  assert.ok(!card.includes('Projected Depart (load included)'), 'old projected label is gone from the card');
+  assert.ok(!card.includes('Actual 721 Start'), 'old actual label is gone from the card');
+  assert.ok(!card.includes('Variance (vs projected depart)'), 'old variance label is gone from the card');
+  assert.ok(!today.includes('Projected Depart (load included)'), 'old projected label is gone from TodayScreen');
+  assert.ok(!today.includes('Actual 721 Start'), 'old actual label is gone from TodayScreen');
+}
+
+// What's New 2026.12.59, pinned by id: the entry names the card
+// agreement fix and the two labels, with no em dashes.
+{
+  const { RELEASES } = await import('../src/whatsNew.js');
+  const release = RELEASES.find((r) => r.id === '2026.12.59');
+  assert.ok(release, "What's New 2026.12.59 exists");
+  const text = release.bullets.join(' ');
+  assert.ok(text.includes('Leave Office card'), 'entry names the Leave Office card');
+  assert.ok(text.includes('Projected leave'), 'entry names the Projected leave label');
+  assert.ok(text.includes('Actual leave'), 'entry names the Actual leave label');
+  for (const b of release.bullets) assert.ok(!b.includes('—'), 'no em dashes in 2026.12.59 bullets');
+}
+
+console.log('tab-labels ok: Office, Street, Routes lead the bar; History tops Stats; header Report a problem gone (.57); Leave Office card agrees with itself (.59)');

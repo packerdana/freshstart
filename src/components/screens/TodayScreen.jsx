@@ -21,7 +21,6 @@ import { upsertTodayVolumes } from '../../services/todayVolumesService';
 import { getTodayRouteHistory } from '../../services/routeHistoryService';
 import useBreakStore from '../../stores/breakStore';
 import useAuthStore from '../../stores/authStore';
-import { addMinutes } from '../../utils/time';
 import { calculateFullDayPrediction } from '../../services/predictionService';
 import { getWeatherContextForPrediction, maybeAutoBackfillWeather } from '../../services/weatherBackfillService';
 import { saveRouteHistory, getWeekTotalMinutes } from '../../services/routeHistoryService';
@@ -3142,7 +3141,7 @@ export default function TodayScreen() {
                 <p className="text-sm font-semibold text-gray-700 mb-2">Leave Office</p>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <p className="text-xs text-gray-500">Projected Depart (load included)</p>
+                    <p className="text-xs text-gray-500">Projected leave</p>
                     <p className="text-lg font-bold text-blue-700">
                       {prediction?.projectedDepartTime
                         ? new Date(prediction.projectedDepartTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
@@ -3163,7 +3162,7 @@ export default function TodayScreen() {
                     )}
                   </div>
                   <div>
-                    <p className="text-xs text-gray-500">Actual 721 Start</p>
+                    <p className="text-xs text-gray-500">Actual leave</p>
                     <p className="text-lg font-bold text-gray-900">
                       {todayInputs.leaveOfficeTime
                         ? new Date(`1970-01-01T${todayInputs.leaveOfficeTime}:00`).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
@@ -3180,16 +3179,10 @@ export default function TodayScreen() {
                     </p>
                   </div>
                   <div>
-                    <p className="text-xs text-gray-500">Variance (vs projected depart)</p>
+                    <p className="text-xs text-gray-500">Variance (vs projected leave)</p>
                     <p className="text-base font-bold text-gray-900">
-                      {prediction?.leaveOfficeTime
-                        ? (() => {
-                            const base = new Date(prediction.leaveOfficeTime);
-                            const projected = (preRouteLoadingMinutes || 0) > 0
-                              ? addMinutes(base, preRouteLoadingMinutes)
-                              : (prediction.pointDepartTime ? new Date(prediction.pointDepartTime) : base); // variance vs the middle estimate, not the safe margin
-                            return `${Math.round((new Date(streetTimeSession.start_time) - projected) / 60000)} min`;
-                          })()
+                      {prediction?.projectedDepartTime
+                        ? `${Math.round((new Date(streetTimeSession.start_time) - new Date(prediction.projectedDepartTime)) / 60000)} min`
                         : '—'}
                     </p>
                   </div>
