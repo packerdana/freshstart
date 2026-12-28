@@ -1,4 +1,5 @@
 import { format, parseISO } from 'date-fns';
+import { isManualDay } from '../utils/manualDay.js';
 
 export function calculateRecordDays(history) {
   if (!history || history.length === 0) {
@@ -20,6 +21,9 @@ export function calculateRecordDays(history) {
     // converted history rows carry excludeFromAverages, raw rows
     // carry exclude_from_averages (predictionService / routeStats).
     if (day.exclude_from_averages || day.excludeFromAverages) return;
+    // A day added by hand (checklist item 60) is pay-only: typed
+    // hours set no records, even when the row carries volumes.
+    if (isManualDay(day)) return;
     if (day.dps > records.dps.value) {
       records.dps.value = day.dps;
       records.dps.date = day.date;

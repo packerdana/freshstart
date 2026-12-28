@@ -8,6 +8,7 @@ import {
   buildPredictionChain,
   computeLivePace,
   describeSimilarWaypointInfo,
+  trimStopName,
   volumesOf,
   MAX_SIMILAR_DAYS,
   MIN_POOL_DAYS_WITH_TIMINGS,
@@ -76,8 +77,27 @@ async function similarSegments(names, routeId, options) {
   }
   if (!days.length) return null;
 
+  // History-average fallback (build .70): the fetched pools above
+  // only ever see the ranked candidate dates (~30 days). A segment
+  // timed only in older history read as "no history" and broke the
+  // chain. Fetch the route's FULL waypoint history for the fallback
+  // map — one extra query, only on this path — never reaching
+  // across a route change, same as every other pool here.
+  let fullHistory = [];
+  try {
+    const fetched = await fetchWaypointHistory(routeId, 3650);
+    fullHistory = (fetched || []).filter(
+      (d) => !streetResetDate || (d.date && d.date >= streetResetDate)
+    );
+  } catch (e) {
+    console.warn('[WAYPOINTS] Full-history fallback fetch unavailable:', e?.message || e);
+  }
+
   const selected = days.slice(0, MAX_SIMILAR_DAYS);
-  const segments = buildSegmentDurations(names, selected, days.slice(MAX_SIMILAR_DAYS));
+  const segments = buildSegmentDurations(names, selected, days.slice(MAX_SIMILAR_DAYS), {
+    fullHistory,
+    routeHistoryDays: history?.length || 0,
+  });
   return {
     segments,
     info: {
@@ -92,6 +112,8 @@ async function similarSegments(names, routeId, options) {
         hasBoxholder: d.hasBoxholder,
       })),
       broaderSegments: segments.filter((s) => s.source === 'broader-average').length,
+      historySegments: segments.filter((s) => s.source === 'history-average').length,
+      standinSegments: segments.filter((s) => s.source === 'route-median').length,
       missingSegments: segments.filter((s) => s.source === 'none').length,
     },
   };
@@ -133,7 +155,11 @@ export async function predictWaypointTimesDetailed(waypoints, startTime, routeId
     baseStartTime.setHours(parseInt(timeMatch[1], 10), parseInt(timeMatch[2], 10), 0, 0);
   }
 
-  const names = input.map((w) => w.address || w.name);
+  // Today's stop names are matched trimmed everywhere (build .70):
+  // a name carrying a stray trailing space is the same stop as its
+  // trimmed history. The waypoint rows themselves keep their saved
+  // spelling; only the matching keys are normalized.
+  const names = input.map((w) => trimStopName(w.address || w.name));
 
   let similar = null;
   try {
@@ -152,7 +178,7 @@ export async function predictWaypointTimesDetailed(waypoints, startTime, routeId
     if (!allAverages?.length) return empty();
     segments = names.map((name, index) => {
       if (index === 0) return { name, minutes: 0, source: 'recent-average', sampleSize: 0 };
-      const avg = allAverages.find((a) => a.name === name);
+      const avg = allAverages.find((a) => trimStopName(a.name) === name);
       return avg?.averageDuration != null
         ? { name, minutes: avg.averageDuration, source: 'recent-average', sampleSize: avg.sampleSize }
         : { name, minutes: null, source: 'none', sampleSize: 0 };
@@ -161,6 +187,8 @@ export async function predictWaypointTimesDetailed(waypoints, startTime, routeId
       method: 'recent-average',
       daysUsed: [],
       broaderSegments: 0,
+      historySegments: 0,
+      standinSegments: 0,
       missingSegments: segments.filter((s) => s.source === 'none').length,
     };
   }
@@ -217,10 +245,13 @@ export async function predictWaypointTimesDetailed(waypoints, startTime, routeId
   const pauseMs = Math.max(0, Math.round(Number(waypointPauseMinutes) || 0)) * 60 * 1000;
 
   // The chain itself is pure logic in similarWaypointService
-  // (buildPredictionChain): a segment with no history gets NO
+  // (buildPredictionChain): a segment priced null gets NO
   // prediction and stops the chain until an actual completion
   // re-anchors it (Dana's rule, Dec 23/26, 2026 — better silent
-  // than wrong; there is no stand-in number).
+  // than wrong). Since build .70 the segment builder prices a
+  // segment from the route's full history first, with a labeled
+  // stand-in only on established routes, so a null reaches the
+  // chain only when there is genuinely nothing to price from.
   const predictions = buildPredictionChain({
     input, segments, actualMs, baseStartTime,
     paceFactor: pace.factor, pauseMs,

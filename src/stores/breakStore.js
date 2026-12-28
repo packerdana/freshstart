@@ -6,6 +6,7 @@ import useRouteStore from './routeStore';
 import { supabase } from '../lib/supabase';
 import { getLocalDateString } from '../utils/time';
 import { comfortStopCode, comfortStopIcon, comfortBreakEvent } from '../utils/fuelStop';
+import { mergeLoadSession } from '../utils/loadDay';
 
 // ADDED: Auto-save interval (save state every 30 seconds while timer is active)
 let autoSaveInterval = null;
@@ -212,6 +213,13 @@ const useBreakStore = create(
   loadTruckStartTime: null,
   loadTruckPackageCount: 0,
   loadTruckWarning: false,
+
+  // The day's merged Load Truck totals (build .69): null until the
+  // first load session ends today. Shape from utils/loadDay:
+  // { date, packageCount (latest entered total), totalSeconds,
+  // totalMinutes, sessions }. A second load the same day enters the
+  // new TOTAL count and its minutes add to the day's.
+  loadDay: null,
 
   todaysBreaks: [],
   todaysBreaksDate: getLocalDateString(),
@@ -904,17 +912,43 @@ const useBreakStore = create(
 
   endLoadTruck: async (userId = null, routeStore = null) => {
     stopAlarm(set);
-    const { loadTruckTime, loadTruckPackageCount, todaysBreaks } = get();
+    const { loadTruckTime, loadTruckPackageCount, todaysBreaks, loadDay } = get();
     const duration = Math.round(loadTruckTime / 60);
-    const loadingTimeMs = loadTruckTime * 1000;
+
+    // Two-hamper rule (build .69, Dana, Dec 28, 2026): a second load
+    // the same day enters the new TOTAL package count, and the load
+    // minutes from every session add up. The merged day totals live
+    // in loadDay (utils/loadDay) and drive both saves below.
+    const mergedLoadDay = mergeLoadSession(loadDay, {
+      dateStr: getLocalDateString(),
+      packageCount: loadTruckPackageCount,
+      seconds: loadTruckTime,
+    });
 
     if (userId) {
-      await smartLoadMonitor.saveLoadingEntry(userId, loadTruckPackageCount, loadingTimeMs);
+      // One honest learning row per day: on a repeat load, drop
+      // today's earlier loading_history rows first, then save the
+      // merged row (latest total count, combined time). Saving each
+      // session on its own paired the full day's count with only the
+      // last session's minutes and taught the load fit wrong numbers.
+      if (mergedLoadDay.sessions > 1) {
+        await smartLoadMonitor.deleteTodaysLoadingEntries(userId);
+      }
+      await smartLoadMonitor.saveLoadingEntry(
+        userId,
+        mergedLoadDay.packageCount,
+        mergedLoadDay.totalSeconds * 1000,
+      );
     }
 
-    // ADDED: Save loading time to routeStore so it can be included in 721 street time
+    // ADDED: Save loading time to routeStore so it can be included in 721 street time.
+    // Build .69: sessions accumulate. Each session's minutes are
+    // ADDED to the running pre-route total; before this, a second
+    // End Load overwrote the first session's minutes and they fell
+    // out of 721 into 722 office time.
     if (routeStore && duration > 0) {
-      routeStore.getState().setPreRouteLoadingMinutes(duration);
+      const routeState = routeStore.getState();
+      routeState.setPreRouteLoadingMinutes((routeState.preRouteLoadingMinutes || 0) + duration);
     }
 
     set({
@@ -923,6 +957,7 @@ const useBreakStore = create(
       loadTruckTime: 0,
       loadTruckPackageCount: 0,
       loadTruckWarning: false,
+      loadDay: mergedLoadDay,
       todaysBreaksDate: getLocalDateString(),
       todaysBreaks: [
         ...todaysBreaks,
@@ -1425,6 +1460,7 @@ const useBreakStore = create(
       loadTruckStartTime: null,
       loadTruckPackageCount: 0,
       loadTruckWarning: false,
+      loadDay: null,
 
       todaysBreaks: [],
       todaysBreaksDate: getLocalDateString(),
@@ -1478,6 +1514,7 @@ const useBreakStore = create(
     loadTruckTime: state.loadTruckTime,
     loadTruckStartTime: state.loadTruckStartTime,
     loadTruckPackageCount: state.loadTruckPackageCount,
+    loadDay: state.loadDay,
 
     waypointPausedSeconds: state.waypointPausedSeconds,
     waypointPauseDate: state.waypointPauseDate,

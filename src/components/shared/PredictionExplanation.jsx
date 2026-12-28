@@ -1,5 +1,6 @@
 import { getDayTypeLabel } from '../../utils/holidays';
 import { MIN_DAYS_FOR_MODEL } from '../../services/perRouteModelService';
+import { effectiveBoxholderCount } from '../../utils/boxholderCounts';
 
 /**
  * PredictionExplanation
@@ -29,6 +30,7 @@ export default function PredictionExplanation({ prediction, todayInputs }) {
   const badge         = p.badge        || '📊';
   const boxholderMatched = !!p.boxholderMatched;
   const isBoxholderDay   = !!(todayInputs?.hasBoxholder);
+  const todayBoxholderCount = effectiveBoxholderCount(todayInputs?.boxholderCount, todayInputs?.hasBoxholder);
   const isPostHoliday    = dayType === 'day-after-holiday';
   const isMonday         = dayType === 'monday';
   const isSaturday       = dayType === 'saturday';
@@ -408,7 +410,7 @@ export default function PredictionExplanation({ prediction, todayInputs }) {
         <div className="flex items-start gap-2 rounded-lg bg-yellow-50 border border-yellow-200 p-2">
           <span>📦</span>
           <div className="text-yellow-900">
-            <span className="font-medium">Boxholder route today.</span>{' '}
+            <span className="font-medium">{todayBoxholderCount > 1 ? `Boxholder x${todayBoxholderCount} route today.` : 'Boxholder route today.'}</span>{' '}
             {boxholderMatched
               ? 'Only past days with boxholder mail were used — boxholder routes take longer due to door-to-door delivery.'
               : 'Not enough past boxholder days yet; used all recent days as a fallback.'}

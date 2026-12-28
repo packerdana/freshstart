@@ -78,6 +78,17 @@
  *    input, or 3996 figure ever sees it. If the day is later
  *    excluded for another cause, the paid path honors that
  *    exclusion like any other day's.
+ *  - Hand-added days (Dec 27, 2026, checklist item 60): a day
+ *    the carrier typed in from the Paycheck section because the
+ *    app was never opened that day, stamped in its daily_log
+ *    (utils/manualDay.js). Pay counts it in full at the stamp's
+ *    own paid-hours figure (entered hours are paid hours; the
+ *    leave fill, the NS-day 8-hour guarantee, and the holiday
+ *    leave pay are all in the stamp's arithmetic), and
+ *    paidMinutesOfDay refuses it outright, so it reaches no
+ *    average, model input, or worked-minutes figure. If the row
+ *    later gains logged times the stamp gives way and the day
+ *    is an ordinary logged day.
  *
  * Nothing here ranks carriers or scores anyone against a standard.
  * It is one route's own days, counted plainly.
@@ -85,6 +96,7 @@
 
 import { lunchDeduction, isNoLunch, grossDayMinutes, shortDayReasonOf, markExcludesFromAverages } from './dayMarks.js';
 import { isRecoveredDay, isSalvagedDay, RECOVERED_EXCLUSION_REASON } from './recoveredDay.js';
+import { isManualDay, manualDayPaidMinutes } from './manualDay.js';
 import { isBeforeRouteChange } from './routeChange.js';
 
 // Default lunch length when a caller does not pass the route's own
@@ -137,7 +149,13 @@ function num(v) {
  * row cannot take lunch out a second time.
  */
 export function paidMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES, helpingMinutes = 0) {
-  if (!day || day.excludeFromAverages || day.exclude_from_averages) return null;
+  if (!day) return null;
+  // A day added by hand (utils/manualDay.js) has no worked
+  // minutes to learn from: it counts in pay only, through
+  // paidHoursMinutesOfDay below, and never here, so no average,
+  // usable-day pool, or 3996-style worked figure ever sees it.
+  if (isManualDay(day)) return null;
+  if (day.excludeFromAverages || day.exclude_from_averages) return null;
   const am722 = num(day.officeTime ?? day.office_time);
   // Raw street on purpose: streetTimeNormalized adjusts for
   // assistance, which is right for predictions and wrong for hours
@@ -244,6 +262,21 @@ export function paidHoursMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES, helping
     const net = own - lunchDeduction({ grossMinutes: gross, lunchMinutes, noLunch: isNoLunch(day) });
     if (net <= 0 || net > 16 * 60) return null;
     return net;
+  }
+  if (isManualDay(day)) {
+    // Added by hand (Dec 27, 2026, checklist item 60): the day
+    // exists only because the carrier typed it, so its paid
+    // figure is the stamp's own arithmetic (utils/manualDay.js):
+    // entered hours are PAID hours, no lunch ever comes out,
+    // leave kinds fill to 480 under the same rule a logged
+    // leave-marked day gets, an NS day floors at the Article
+    // 8.8.B guarantee of 8 paid hours, and the holiday kinds
+    // carry their leave pay. An exclusion flag set later by
+    // someone else keeps the day out, the way the salvaged
+    // branch above honors it. A stamp whose hours cannot count
+    // (none entered where hours are the day) counts nothing.
+    if (day?.excludeFromAverages || day?.exclude_from_averages) return null;
+    return manualDayPaidMinutes(day);
   }
   if (isRecoveredDay(day)) {
     if (day?.excludeFromAverages || day?.exclude_from_averages) {

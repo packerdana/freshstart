@@ -293,4 +293,120 @@ console.log('item 58 (records respect exclusions + packages record) ok');
 }
 console.log('item 58 follow-up (SPRs converted-shape fix) ok');
 
+// --- 7. The Paycheck section in Stats (item 57, .67) -------------
+// Dana went looking for a paycheck view in Stats and found none:
+// Stats carried Hours by Week in hours only, and pay dollars lived
+// on the EOD Estimated Pay card and the Settings pay export. The
+// Paycheck card sits next to Hours by Week (which is untouched
+// below: its heading and its own fine print still stand) and sums
+// the shared paid rule through payEstimate's paycheck totals.
+// Source pins here; the period math itself is pinned in
+// test-pay-estimate.mjs.
+{
+  assert.ok(statsScreen.includes('estimatePaycheckTotals'),
+    'StatsScreen sums the Paycheck card through estimatePaycheckTotals');
+  assert.ok(statsScreen.includes('>Paycheck</h3>'),
+    'the card is titled Paycheck, Dana\'s word');
+  assert.ok(statsScreen.includes('This pay period so far:'),
+    'the card shows the current pay period');
+  assert.ok(statsScreen.includes('Last pay period:'),
+    'the card shows the previous pay period');
+  assert.ok(statsScreen.includes('Year to date ('),
+    'the card shows the year to date');
+  assert.ok(statsScreen.includes('RouteWise pay figures are ESTIMATED.'),
+    'the estimate labeling matches the pay export\'s strength');
+  assert.ok(statsScreen.includes('before\n            taxes and deductions; these are not official Postal Service pay figures')
+    || statsScreen.includes('before taxes and deductions'),
+    'the card says before taxes and deductions');
+  assert.ok(statsScreen.includes('not official Postal Service pay figures'),
+    'the card says the figures are not official Postal Service pay figures');
+  assert.ok(statsScreen.includes('check them against your pay stub'),
+    'the card invites checking the printed period dates against a pay stub');
+  // Hours by Week stays as it was: heading and rows intact.
+  assert.ok(statsScreen.includes('Hours by week'),
+    'Hours by Week is still on Stats, untouched');
+  // The deep history fetch reaches January 1 for the year to
+  // date (at most one row per day), never fewer than 200 rows.
+  assert.ok(statsScreen.includes('daysSinceJan1'),
+    'the Stats history fetch sizes itself to reach January 1');
+
+  // What's New 2026.12.67 pinned, no em dashes.
+  assert.ok(RELEASES.some((r) => r.id === '2026.12.67'), 'What\'s New carries the 2026.12.67 release');
+  const whatsNewSrc67 = read('src/whatsNew.js');
+  const entry67 = whatsNewSrc67.slice(whatsNewSrc67.indexOf("id: '2026.12.67'"), whatsNewSrc67.indexOf("id: '2026.12.66'"));
+  assert.ok(!entry67.includes('—'), 'What\'s New 2026.12.67 has no em dashes');
+  assert.ok(entry67.includes('Paycheck'), 'What\'s New 2026.12.67 names the Paycheck section');
+}
+console.log('item 57 (Paycheck section in Stats) ok');
+
+// ------------------------------------------------------------------
+// Item 60 (.68): Add a missed day. A day the app was never
+// opened on can be added by hand from the Paycheck section: a
+// real history row, stamped in its daily_log, priced by kind
+// through the one pay path (the per-kind figures are pinned in
+// test-pay-estimate.mjs), labeled Added by hand in the Timeline,
+// editable and deletable through Fix This Day, and pay-only: it
+// reaches no model pool, no average, and no record.
+import { calculateRecordDays } from '../src/services/recordStatsService.js';
+import { calculateRouteAverages } from '../src/services/routeAveragesService.js';
+import { cleanHistoryForModel } from '../src/services/perRouteModelService.js';
+{
+  const statsScreen = read('src/components/screens/StatsScreen.jsx');
+  assert.ok(statsScreen.includes('Add a missed day'),
+    'the Paycheck card carries the Add a missed day entry point');
+  assert.ok(statsScreen.includes("from '../shared/AddMissedDay'"),
+    'Stats renders the shared AddMissedDay form');
+  assert.ok(statsScreen.includes('A day you add by hand with the button above is counted'),
+    'the Paycheck fine print discloses that hand-added days are counted');
+
+  const addForm = read('src/components/shared/AddMissedDay.jsx');
+  assert.ok(addForm.includes('No lunch comes out of a day added by hand'),
+    'the entry copy says entered hours are paid hours, no lunch out');
+  assert.ok(addForm.includes('Day-off guarantee'),
+    'the entry form shows the NS guarantee before saving');
+
+  const timeline = read('src/components/screens/StreetTimeHistoryScreen.jsx');
+  assert.ok(timeline.includes("'Added by hand'"),
+    'the Timeline labels a hand day Added by hand');
+
+  const editor = read('src/components/shared/FixDayEditor.jsx');
+  assert.ok(editor.includes('saveManualDay') && editor.includes('deleteManualDay'),
+    'Fix This Day edits and deletes a hand entry through the same service');
+  assert.ok(editor.includes('Added by hand'),
+    'Fix This Day opens a hand day in its own panel');
+
+  // Pay only, no learning: the three learning pools gate on the
+  // stamp, pinned by behavior, not just by source.
+  const handWithVolumes = {
+    date: '2026-10-15', dps: 99999, letters: 999, flats: 99, parcels: 999, sprs: 999,
+    dailyLog: { manualDay: { kind: 'worked', hours: 8 } },
+  };
+  assert.equal(calculateRecordDays([handWithVolumes]), null,
+    'a hand day alone sets no records at all (the function returns null)');
+  const mixedRecords = calculateRecordDays([
+    handWithVolumes,
+    { date: '2026-10-14', dps: 100, letters: 10, flats: 1, parcels: 5, sprs: 5 },
+  ]);
+  assert.equal(mixedRecords.dps.value, 100,
+    'next to a real day, the records are the real day\'s, not the hand day\'s typed volumes');
+  assert.deepEqual(calculateRouteAverages([handWithVolumes]), {},
+    'a hand day moves no route average');
+  const normalDay = {
+    date: '2026-10-14', streetTime: 400, officeTime: 60, dps: 1000, parcels: 50, sprs: 20,
+  };
+  assert.deepEqual(
+    cleanHistoryForModel([handWithVolumes, normalDay]).map((d) => d.date),
+    ['2026-10-14'],
+    'a hand day never reaches the model pool',
+  );
+
+  // What's New 2026.12.68 pinned, no em dashes.
+  assert.ok(RELEASES.some((r) => r.id === '2026.12.68'), 'What\'s New carries the 2026.12.68 release');
+  const whatsNewSrc68 = read('src/whatsNew.js');
+  const entry68 = whatsNewSrc68.slice(whatsNewSrc68.indexOf("id: '2026.12.68'"), whatsNewSrc68.indexOf("id: '2026.12.67'"));
+  assert.ok(!entry68.includes('—'), 'What\'s New 2026.12.68 has no em dashes');
+  assert.ok(entry68.includes('Add a missed day'), 'What\'s New 2026.12.68 names Add a missed day');
+}
+console.log('item 60 (Add a missed day) ok');
+
 console.log('test-stats-followups: all assertions passed');

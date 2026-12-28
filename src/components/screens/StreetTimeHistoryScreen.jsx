@@ -756,11 +756,16 @@ export default function StreetTimeHistoryScreen() {
                   ) : (
                     <p className="text-xs text-gray-400 mb-1">Volumes not recorded</p>
                   )}
-                  {(item.has_boxholder || item.cased_boxholder || item.day_type ||
+                  {(item.manual_day || item.has_boxholder || item.cased_boxholder || item.day_type ||
                     (item.curtailed_letters || 0) > 0 || (item.curtailed_flats || 0) > 0) && (
                     <p className="text-xs text-gray-500">
                       {[
-                        item.cased_boxholder ? 'Cased boxholder' : item.has_boxholder ? 'Boxholder' : null,
+                        item.manual_day ? 'Added by hand' : null,
+                        item.cased_boxholder
+                          ? `Cased boxholder${(item.cased_boxholder_count || 0) > 1 ? ` x${item.cased_boxholder_count}` : ''}`
+                          : item.has_boxholder
+                            ? `Boxholder${(item.boxholder_count || 0) > 1 ? ` x${item.boxholder_count}` : ''}`
+                            : null,
                         item.day_type ? String(item.day_type).replace(/_/g, ' ') : null,
                         (item.curtailed_letters || 0) > 0 ? `Curtailed letters ${formatVolume(item.curtailed_letters, ' ft')}` : null,
                         (item.curtailed_flats || 0) > 0 ? `Curtailed flats ${formatVolume(item.curtailed_flats, ' ft')}` : null,

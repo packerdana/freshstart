@@ -2,6 +2,13 @@ import { supabase } from '../lib/supabase';
 import { getLocalDateString } from '../utils/time';
 import { fetchRestJSON, getAccessTokenFromStorage, restWrite, withTimeout } from './supabaseRestFallback';
 
+// Stop names are saved trimmed (build .70, Dec 28, 2026): a stray
+// trailing space in a saved name once hid a stop's whole timed
+// history from the segment matcher. Matching is trimmed too, so old
+// rows still bridge; this just stops new rows reintroducing it.
+const trimAddress = (row) =>
+  row && typeof row.address === 'string' ? { ...row, address: row.address.trim() } : row;
+
 export const getWaypointsForRoute = async (routeId, date = null) => {
   const targetDate = date || getLocalDateString();
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
@@ -45,7 +52,8 @@ export const getWaypointsForRoute = async (routeId, date = null) => {
   }
 };
 
-export const createWaypoint = async (waypointData) => {
+export const createWaypoint = async (waypointDataRaw) => {
+  const waypointData = trimAddress(waypointDataRaw);
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
   const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
@@ -82,7 +90,7 @@ export const createWaypoint = async (waypointData) => {
 export const updateWaypoint = async (waypointId, updates) => {
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
   const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-  const payload = { ...updates, updated_at: new Date().toISOString() };
+  const payload = { ...trimAddress(updates), updated_at: new Date().toISOString() };
 
   try {
     const { data, error } = await withTimeout(
@@ -263,7 +271,8 @@ export const removeDuplicateWaypoints = async (routeId, date = null) => {
   }
 };
 
-export const bulkCreateWaypoints = async (waypoints) => {
+export const bulkCreateWaypoints = async (waypointsRaw) => {
+  const waypoints = (waypointsRaw || []).map(trimAddress);
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
   const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 

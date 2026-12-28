@@ -68,6 +68,7 @@
 
 import { getWorkweekStart } from './uspsConstants.js';
 import { paidHoursMinutesOfDay, LUNCH_MINUTES } from './routeStats.js';
+import { isManualDay, manualDayOf, manualDayPaidMinutesFor } from './manualDay.js';
 
 // Date keys: history rows carry their date as a YYYY-MM-DD string
 // already, so week membership is string comparison on local keys.
@@ -250,6 +251,128 @@ export function splitDayHours(hours, dateKey) {
   return { straight, overtime, penalty, excess };
 }
 
+/* ---------- Missed days added by hand ----------
+   A hand entry (checklist item 60, Dec 27, 2026; the stamp and
+   its paid-hours figure live in utils/manualDay.js) prices by
+   KIND, off the carrier pay research (ELM 434, Articles 8 and
+   11; routewise-team/carrier-pay-rules-2026-12-27.md):
+   - worked / training: the ordinary daily split below, on the
+     entered paid hours (training time is work time, ELM 434.12).
+   - annual / sick: the ordinary split on the filled paid hours
+     (the stamp's figure already carries the fill to 480).
+   - NS day worked: EVERY hour is an overtime hour (ELM
+     434.131: postal overtime applies on a nonscheduled day with
+     no straight-time block). First 8 at 1.5x, hours 8 to 12 at
+     2x penalty (Article 8.5.F via 8.4.D), past 12 at 2.5x
+     (Article 8.4.G). Inside the December exclusion the 8-to-12
+     hours pay 1.5x instead of 2x; the 2.5x tier still applies.
+     The paid hours already carry the Article 8.8.B floor of 8.
+   - holiday (day off): 8 hours of holiday leave pay at 1x
+     (ELM 434.43(1)), which is the ordinary split on 8.
+   - holiday (worked): the 8 hours of holiday leave pay PLUS
+     the worked hours at 1x for the first 8 and the normal
+     daily bands past 8 (ELM 434.53a, 434.43(3); Article
+     11.4.A): an 8-hour worked holiday pays double, assembled
+     as two straight-time payments, NOT time and a half. On
+     December 25 the worked hours pay 1.5x total instead (the
+     1x holiday-worked payment plus the 50% Christmas-worked
+     premium, ELM 434.53b; Article 11.4.B), and the premium is
+     not paid on overtime hours, so past 8 the bands are the
+     ordinary past-8 bands. */
+
+// The NS-day split: rate bands for one NS day's PAID hours (the
+// stamp's figure, guarantee floor already in). Same band shape
+// as splitDayHours: straight (1x), overtime (1.5x), penalty
+// (2x), excess (2.5x). An NS day has no straight-time hours at
+// all; in the December exclusion the 8-to-12 block pays the
+// overtime rate instead of penalty.
+export function splitNsDayHours(hours, dateKey) {
+  const h = typeof hours === 'number' && isFinite(hours) && hours > 0 ? hours : 0;
+  const dec = isDecemberExclusionDay(dateKey);
+  const firstEight = Math.min(h, 8);
+  const pastEight = Math.min(Math.max(h - 8, 0), 4);
+  const excess = Math.max(h - 12, 0);
+  return {
+    straight: 0,
+    overtime: firstEight + (dec ? pastEight : 0),
+    penalty: dec ? 0 : pastEight,
+    excess,
+  };
+}
+
+// The worked-holiday split: rate bands for the WHOLE day, the
+// 8 hours of holiday leave pay included in straight. Worked
+// hours are the carrier's entered hours; on December 25 they
+// price at 1.5x total for the first 8 (see the section header),
+// with the ordinary past-8 bands beyond.
+export function splitHolidayWorkedHours(workedHours, dateKey) {
+  const w = typeof workedHours === 'number' && isFinite(workedHours) && workedHours > 0 ? workedHours : 0;
+  const christmas = typeof dateKey === 'string' && dateKey.slice(5, 10) === '12-25';
+  if (!christmas) {
+    const worked = splitDayHours(w, dateKey);
+    return {
+      straight: 8 + worked.straight,
+      overtime: worked.overtime,
+      penalty: worked.penalty,
+      excess: worked.excess,
+    };
+  }
+  const dec = isDecemberExclusionDay(dateKey);
+  const firstEight = Math.min(w, 8);
+  const nineTen = Math.min(Math.max(w - 8, 0), 2);
+  const elevenTwelve = Math.min(Math.max(w - 10, 0), 2);
+  const excess = Math.max(w - 12, 0);
+  return {
+    straight: 8,
+    overtime: firstEight + nineTen + (dec ? elevenTwelve : 0),
+    penalty: dec ? 0 : elevenTwelve,
+    excess,
+  };
+}
+
+// One hand entry's estimated gross pay, in the estimateDayPay
+// shape ({ hours, straight, overtime, penalty, excess, rate,
+// gross }), where hours is the day's PAID hours from the stamp.
+// Null when there is no rate or the stamp's hours cannot count.
+export function estimateManualDayPay(kind, enteredHours, rate, dateKey) {
+  if (typeof rate !== 'number' || !isFinite(rate) || rate <= 0) return null;
+  const paidMinutes = manualDayPaidMinutesFor(kind, enteredHours);
+  if (paidMinutes == null) return null;
+  const paidHours = paidMinutes / 60;
+  const bands = kind === 'ns'
+    ? splitNsDayHours(paidHours, dateKey)
+    : kind === 'holiday_worked'
+      ? splitHolidayWorkedHours(enteredHours, dateKey)
+      : splitDayHours(paidHours, dateKey);
+  const gross = roundCents(
+    bands.straight * rate + bands.overtime * rate * 1.5 + bands.penalty * rate * 2 + bands.excess * rate * 2.5,
+  );
+  return { hours: paidHours, ...bands, rate, gross };
+}
+
+// THE pricing point for one history entry, shared by the
+// Paycheck totals, the week-so-far figure, and the pay export,
+// so a day can never price two ways on two surfaces: paid
+// minutes from the one shared rule (dayPaidMinutes), gross from
+// estimateDayPay for a logged day and from the kind pricing
+// above for a day added by hand. Returns { minutes, gross, est }
+// or null when the day does not count.
+export function estimateEntryDayPay(entry, rate, lunchMinutes = LUNCH_MINUTES) {
+  if (!entry) return null;
+  const minutes = dayPaidMinutes(entry, lunchMinutes);
+  if (!(minutes > 0)) return null;
+  const key = entryDateKey(entry);
+  if (isManualDay(entry)) {
+    const stamp = manualDayOf(entry);
+    const est = stamp ? estimateManualDayPay(stamp.kind, stamp.hours, rate, key) : null;
+    if (!est) return null;
+    return { minutes, gross: est.gross, est };
+  }
+  const est = estimateDayPay(minutes / 60, rate, key);
+  if (!est) return null;
+  return { minutes, gross: est.gross, est };
+}
+
 // One day's estimated gross pay at an hourly rate, split by the
 // day's own date when one is given. Gross, before taxes and
 // before any deductions. Null when there is no rate.
@@ -355,13 +478,122 @@ export function estimateWeekSoFar(profile, todayKey, todayMinutes, weekEntries, 
   const endKey = localDateKey(endDate);
   // Every day is split by its own date: a week can straddle the
   // December exclusion boundary, and each side pays differently.
-  const dayHours = [{ hours: today.hours, dateKey: todayKey }];
+  // History days price through the one dispatcher
+  // (estimateEntryDayPay), so a day added by hand in this week
+  // prices by its kind here exactly as it does in the Paycheck
+  // totals and the pay export.
+  let weekGross = today.gross;
   let daysCounted = today.hours > 0 ? 1 : 0;
   for (const entry of Array.isArray(weekEntries) ? weekEntries : []) {
     const key = entryDateKey(entry);
     if (!key || key === todayKey || key < startKey || key > endKey) continue;
-    const minutes = dayPaidMinutes(entry, lunchMinutes);
-    if (minutes > 0) { dayHours.push({ hours: minutes / 60, dateKey: key }); daysCounted += 1; }
+    const priced = estimateEntryDayPay(entry, rate, lunchMinutes);
+    if (priced) { weekGross = roundCents(weekGross + priced.gross); daysCounted += 1; }
   }
-  return { today, weekGross: estimateWeekPay(dayHours, rate), daysCounted };
+  return { today, weekGross, daysCounted };
+}
+
+/* ---------- Pay periods (Stats Paycheck card, .67) ----------
+   Carriers are paid biweekly, and until now the app had no
+   pay-period view anywhere: the EOD card speaks in today and
+   this week, the export only borrows the workweek to name a
+   preset range. A period total needs one known period start
+   date to anchor to, and guessing one would put wrong money on
+   screen (the Stats workweek card's fine print said exactly
+   that). The anchor below is derived, not guessed:
+
+   Dana's payday for the check covering this period fell on
+   Thursday Dec 31, 2026, because the regular Friday payday,
+   January 1, 2027, is a federal holiday and the check moved
+   a day early. A Friday payday pays the period that ended
+   the Friday before, so that check covers the period that
+   ran Saturday Dec 12 through Friday Dec 25, 2026, which is
+   USPS pay period 01-2027. Every period is 14 days, Saturday
+   through the second Friday, counted forward and backward
+   from that one Saturday. The Paycheck card prints each
+   period's date range, so a carrier can check the anchor
+   against a real pay stub; if it is ever off, this constant
+   is the only thing to fix. */
+export const PAY_PERIOD_ANCHOR = '2026-12-12';
+
+function dateFromKey(key) {
+  if (typeof key !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(key)) return null;
+  const d = new Date(key.slice(0, 10) + 'T00:00:00');
+  return isNaN(d) ? null : d;
+}
+
+function addDaysToKey(key, days) {
+  const d = dateFromKey(key);
+  if (!d) return '';
+  d.setDate(d.getDate() + days);
+  return localDateKey(d);
+}
+
+// The pay period containing a YYYY-MM-DD day: { index,
+// startKey, endKey }, where index counts periods from the
+// anchor period (the anchor period itself is 0, the one
+// before it is -1). Null for a day with no usable date.
+export function payPeriodFor(dateKey) {
+  const d = dateFromKey(dateKey);
+  const anchor = dateFromKey(PAY_PERIOD_ANCHOR);
+  if (!d || !anchor) return null;
+  const diffDays = Math.round((d - anchor) / 86400000);
+  const index = Math.floor(diffDays / 14);
+  const startKey = addDaysToKey(PAY_PERIOD_ANCHOR, index * 14);
+  return { index, startKey, endKey: addDaysToKey(startKey, 13) };
+}
+
+// The Stats Paycheck card's three totals (Dana, Dec 27, 2026:
+// the pay period is the missing unit, year-to-date second):
+// the current pay period so far, the previous pay period, and
+// the calendar year to date, each as estimated gross dollars,
+// paid minutes, and days counted. Every day runs the SAME path
+// as the EOD card and the pay export: estimateEntryDayPay, the
+// one pricing point (dayPaidMinutes, the shared paid rule,
+// priced at the carrier's chart rate and split by the day's own
+// date; a day added by hand prices by its kind there), so a
+// figure here can never disagree with the same day on those
+// surfaces. Days
+// after todayKey never count (a period total is a so-far
+// total, and a future-dated row is a data error, not earnings),
+// and days the shared rule cannot price count 0 and are
+// skipped, the same gap the export discloses. Like the weekly
+// figure above, the period and year totals inherit the daily
+// split only: the weekly 40/56 guarantee and the beyond-60
+// tier are not layered on, the documented future refinement.
+// Returns null when pay is not configured (Dana's ruling: no
+// anniversary date, no estimate, and the card does not render
+// at all, exactly as the EOD card behaves).
+export function estimatePaycheckTotals(profile, entries, todayKey, lunchMinutes = LUNCH_MINUTES) {
+  if (!isPayConfigured(profile)) return null;
+  const rate = hourlyRateFor(profile);
+  if (!rate) return null;
+  const current = payPeriodFor(todayKey);
+  if (!current) return null;
+  const blank = () => ({ gross: 0, paidMinutes: 0, daysCounted: 0 });
+  const cur = { ...blank(), startKey: current.startKey, endKey: current.endKey };
+  const prev = {
+    ...blank(),
+    startKey: addDaysToKey(current.startKey, -14),
+    endKey: addDaysToKey(current.startKey, -1),
+  };
+  const year = Number(String(todayKey).slice(0, 4));
+  const ytd = { ...blank(), year };
+  const yearStartKey = String(todayKey).slice(0, 4) + '-01-01';
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const key = entryDateKey(entry);
+    if (!key || key > todayKey) continue;
+    const priced = estimateEntryDayPay(entry, rate, lunchMinutes);
+    if (!priced) continue;
+    const { minutes, gross } = priced;
+    const add = (bucket) => {
+      bucket.gross = roundCents(bucket.gross + gross);
+      bucket.paidMinutes += minutes;
+      bucket.daysCounted += 1;
+    };
+    if (key >= cur.startKey && key <= cur.endKey) add(cur);
+    else if (key >= prev.startKey && key <= prev.endKey) add(prev);
+    if (key >= yearStartKey) add(ytd);
+  }
+  return { rate, summaryLabel: paySummaryLabel(profile), current: cur, previous: prev, yearToDate: ytd };
 }

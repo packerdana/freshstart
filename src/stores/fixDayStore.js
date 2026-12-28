@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import useRouteStore from './routeStore';
 import { ensureRouteHistoryDay } from '../services/routeHistoryService';
+import { effectiveBoxholderCount } from '../utils/boxholderCounts';
+import { manualDayOf } from '../utils/manualDay';
 
 // Fix Day editor state (checklist item 56, Dec 27, 2026).
 //
@@ -16,7 +18,15 @@ import { ensureRouteHistoryDay } from '../services/routeHistoryService';
 // they run exactly as they ran inside StatsScreen.
 
 export function formFromRecord(record) {
+  const manualStamp = manualDayOf(record);
   return {
+    // A day added by hand (checklist item 60) opens in the
+    // editor's hand panel instead of the volume grid: its kind
+    // and entered hours ride the form, and the stamp itself is
+    // kept so the editor can tell a hand day from a logged one.
+    manualDay: manualStamp,
+    manualKind: manualStamp?.kind || 'worked',
+    manualHours: manualStamp ? String(manualStamp.hours) : '',
     dps: record.dps ?? '',
     flats: record.flats ?? '',
     letters: record.letters ?? '',
@@ -27,6 +37,13 @@ export function formFromRecord(record) {
     streetTime: record.streetTimeNormalized ?? record.street_time_normalized ?? record.streetTime ?? record.street_time ?? '',
     pmOfficeTime: record.pmOfficeTime ?? record.pm_office_time ?? '',
     hasBoxholder: !!record.hasBoxholder,
+    // Boxholder counts (Dec 27, 2026, item 59): the form holds
+    // the day's EFFECTIVE counts, so a day saved before the count
+    // columns existed opens at one, exactly what it always meant.
+    boxholderCount: effectiveBoxholderCount(record.boxholderCount, record.hasBoxholder),
+    casedBoxholder: !!record.casedBoxholder,
+    casedBoxholderType: record.casedBoxholderType || 'flats',
+    casedBoxholderCount: effectiveBoxholderCount(record.casedBoxholderCount, record.casedBoxholder),
     excludeFromAverages: !!record.excludeFromAverages,
     assistance: !!record.auxiliaryAssistance,
     assistanceMinutes: record.assistanceMinutes ?? '',

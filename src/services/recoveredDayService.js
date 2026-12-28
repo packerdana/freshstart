@@ -287,8 +287,10 @@ export async function closeOrphanedDay({ orphan, endMs, evidence }) {
     mailNotDelivered: existing?.mailNotDelivered || false,
     notes: existing?.notes ?? null,
     hasBoxholder: existing?.hasBoxholder || false,
+    boxholderCount: existing?.boxholderCount ?? null,
     casedBoxholder: existing?.casedBoxholder || false,
     casedBoxholderType: existing?.casedBoxholderType || null,
+    casedBoxholderCount: existing?.casedBoxholderCount ?? null,
     dayFlags: existing?.dayFlags || [],
     dailyLog,
   };
@@ -442,8 +444,10 @@ export async function salvageOrphanedDay(orphan) {
     mailNotDelivered: existing?.mailNotDelivered || false,
     notes: existing?.notes ?? null,
     hasBoxholder: existing?.hasBoxholder || false,
+    boxholderCount: existing?.boxholderCount ?? null,
     casedBoxholder: existing?.casedBoxholder || false,
     casedBoxholderType: existing?.casedBoxholderType || null,
+    casedBoxholderCount: existing?.casedBoxholderCount ?? null,
     dayFlags: existing?.dayFlags || [],
     dailyLog,
   };

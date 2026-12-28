@@ -48,7 +48,7 @@ export async function getStreetTimeSummaryByDate(currentRouteId) {
   // Optional columns (boxholder etc.) were added later, so if the full
   // select fails, retry core -- volumes must never blank History again.
   const RH_CORE = 'date,street_time,office_time,actual_office_time,office_722_time,pm_office_time,exclude_from_averages,exclusion_reason,auxiliary_assistance,assistance_minutes,dps,flats,letters,parcels,spurs,day_type';
-  const RH = RH_CORE + ',has_boxholder,cased_boxholder,curtailed_letters,curtailed_flats,daily_log';
+  const RH = RH_CORE + ',has_boxholder,cased_boxholder,curtailed_letters,curtailed_flats,daily_log,boxholder_count,cased_boxholder_count';
   const queryRH = async (cols) => {
     const { data, error } = await withTimeout(
       supabase.from('route_history').select(cols).eq('route_id', currentRouteId)

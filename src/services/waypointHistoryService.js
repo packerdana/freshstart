@@ -3,6 +3,7 @@ import { fetchRestJSON, getAccessTokenFromStorage, withTimeout } from './supabas
 import { toLocalDateKey } from '../utils/dateKey';
 import { getDayType, getDayTypeLabel, isSameDecemberPool } from '../utils/holidays';
 import { offRouteByDate, offRouteOverlapMinutes, OFF_ROUTE_CODES } from '../utils/offRoute';
+import { trimStopName } from './similarWaypointService';
 import { isNoEstimateForgot } from '../utils/forgotLearning';
 import { isTossedSegment, segmentSampleExcluded } from '../utils/segmentToss';
 import { isSidewaysDay } from '../utils/sideways';
@@ -279,7 +280,7 @@ export function calculateWaypointAveragesFromDeliveries(history, waypointName = 
     const waypointData = [];
 
     history.forEach(day => {
-      const waypoint = day.waypoint_timings?.find(w => w.name === waypointName);
+      const waypoint = day.waypoint_timings?.find(w => trimStopName(w.name) === trimStopName(waypointName));
       if (waypoint && typeof waypoint.durationFromPrevious === 'number') {
         waypointData.push(waypoint.durationFromPrevious);
       }
@@ -306,11 +307,14 @@ export function calculateWaypointAveragesFromDeliveries(history, waypointName = 
     if (!day.waypoint_timings) return;
 
     day.waypoint_timings.forEach(waypoint => {
-      if (!waypointMap.has(waypoint.name)) {
-        waypointMap.set(waypoint.name, []);
+      // Group on the trimmed name (build .70): rows saved with a
+      // stray trailing space and rows saved trimmed are one stop.
+      const key = trimStopName(waypoint.name);
+      if (!waypointMap.has(key)) {
+        waypointMap.set(key, []);
       }
       if (typeof waypoint.durationFromPrevious === 'number') {
-        waypointMap.get(waypoint.name).push(waypoint.durationFromPrevious);
+        waypointMap.get(key).push(waypoint.durationFromPrevious);
       }
     });
   });

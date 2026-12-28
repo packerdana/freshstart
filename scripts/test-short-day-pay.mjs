@@ -235,4 +235,28 @@ const lwop = shortDay({
     null, 'office over 240 still stays out even when marked and office was logged');
 }
 
+// --- Days added by hand (checklist item 60, .68) ---
+// A hand entry counts in the paid path at the stamp's own
+// figure and in nothing else: paidMinutesOfDay refuses it, so
+// usableDays (every average's pool) never sees it, while
+// usablePaidDays counts it like any paid day.
+{
+  const handNs = { date: '2026-10-17', dailyLog: { manualDay: { kind: 'ns', hours: 6 } } };
+  assert.equal(paidHoursMinutesOfDay(handNs), 480, 'hand NS day: 6 entered pays the guaranteed 480');
+  assert.equal(paidMinutesOfDay(handNs), null, 'hand day: no worked minutes, ever');
+  assert.equal(usableDays([handNs]).length, 0, 'hand day stays out of the averages pool');
+  assert.equal(usablePaidDays([handNs], today).length, 1, 'hand day counts in the paid-days pool');
+  assert.equal(usablePaidDays([handNs], today)[0].paidMinutes, 480);
+
+  const handAnnual = { date: '2026-10-15', dailyLog: { manualDay: { kind: 'annual', hours: 0 } } };
+  assert.equal(paidHoursMinutesOfDay(handAnnual), 480, 'hand annual day at 0 worked: the fill to 480');
+  const handHolidayWorked = { date: '2026-11-26', dailyLog: { manualDay: { kind: 'holiday_worked', hours: 8 } } };
+  assert.equal(paidHoursMinutesOfDay(handHolidayWorked), 960, 'hand holiday worked: 480 leave plus 480 worked');
+  const handExcluded = { ...handNs, excludeFromAverages: true };
+  assert.equal(paidHoursMinutesOfDay(handExcluded), null, 'a later exclusion still keeps a hand day out of pay');
+  const handGaveWay = { ...handNs, streetTime: 300 };
+  assert.equal(paidHoursMinutesOfDay(handGaveWay), paidMinutesOfDay(handGaveWay),
+    'once the row carries logged times the stamp gives way to the ordinary path');
+}
+
 console.log('test-short-day-pay: all assertions passed');

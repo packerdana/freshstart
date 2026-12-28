@@ -16,7 +16,7 @@
 //    different thing to hand over.
 
 import { getWorkweekStart } from './uspsConstants.js';
-import { dayPaidMinutes, estimateDayPay, hourlyRateFor, isPayConfigured } from './payEstimate.js';
+import { estimateEntryDayPay, hourlyRateFor, isPayConfigured } from './payEstimate.js';
 
 const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 const toCsv = (rows) => rows.map((r) => r.map(csvCell).join(',')).join('\n') + '\n';
@@ -107,7 +107,10 @@ export function historyToCsv(rows, routeLabels = {}) {
  * Paid minutes run on the one shared paid rule (dayPaidMinutes,
  * Dec 27, 2026 pay alignment): lunch out and annual or sick days
  * filled to a full paid day, exactly as Hours by Week counts
- * them. The .49 build deliberately left this file on the
+ * them. Pricing runs through the one dispatcher
+ * (estimateEntryDayPay), so a day added by hand (checklist item
+ * 60) exports at its kind's price, the same figure the Paycheck
+ * card shows. The .49 build deliberately left this file on the
  * estimator's own plainer count, without the leave fill; Dana's
  * Dec 27, 2026 ruling ("every one should agree") supersedes
  * that. lunchMinutesByRouteId carries each route's own lunch
@@ -126,11 +129,9 @@ export function payEstimatesToCsv(rows, profile, routeLabels = {}, lunchMinutesB
   ];
   const sorted = [...(rows || [])].sort((a, b) => String(a.date).localeCompare(String(b.date)));
   for (const r of sorted) {
-    const paid = dayPaidMinutes(r, lunchMinutesByRouteId?.[r.routeId]);
-    if (!(paid > 0)) continue;
-    const est = estimateDayPay(paid / 60, rate, r.date);
-    if (!est) continue;
-    out.push([r.date || '', routeLabels[r.routeId] || '', (paid / 60).toFixed(2), est.gross.toFixed(2)]);
+    const priced = estimateEntryDayPay(r, rate, lunchMinutesByRouteId?.[r.routeId]);
+    if (!priced) continue;
+    out.push([r.date || '', routeLabels[r.routeId] || '', (priced.minutes / 60).toFixed(2), priced.gross.toFixed(2)]);
   }
   return toCsv(out);
 }

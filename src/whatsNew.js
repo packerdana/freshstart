@@ -10,6 +10,51 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.70',
+    date: 'December 28, 2026',
+    bullets: [
+      'Fixed: a stop could lose its expected time, and take your return-to-office estimate with it, over a stray space in its saved name. Stop names are matched the same with or without stray spaces now, and new stops are saved clean.',
+      'If a stretch between stops has no time on your recent days but your route ran it before, that stretch is now figured from its own average across your route\'s whole history, so your times run all the way to Return to Post Office again. The Street screen says when a stop was priced that way.',
+      'A stop your route has never timed gets your route\'s typical stretch time on a route with real history behind it, marked as the stand-in it is. On a brand-new route the app still says it does not know yet, the way it always has.',
+    ],
+  },
+  {
+    id: '2026.12.69',
+    date: 'December 28, 2026',
+    bullets: [
+      'A second hamper of parcels after you already loaded? Start the Load Truck timer again and enter the new TOTAL package count for the day.',
+      'Load time from both loads counts toward your street time now, all of it, not just the last load.',
+      'Your load history learns the day once, at the full count and the combined time, so your expected load times stay honest.',
+    ],
+  },
+  {
+    id: '2026.12.68',
+    date: 'December 27, 2026',
+    bullets: [
+      'Missed a day in the app? The Paycheck section in Stats now has Add a missed day: pick the date, pick what kind of day it was, and enter its hours.',
+      'The day counts in your pay totals at the hours you enter, priced the way payroll prices it: a day off worked pays overtime rates, and a called-in day off pays at least 8 hours.',
+      'A day added by hand is marked Added by hand in your History, and you can edit it or delete it there. It counts toward pay only; it never touches your averages, records, or predictions.',
+    ],
+  },
+  {
+    id: '2026.12.67',
+    date: 'December 27, 2026',
+    bullets: [
+      'Stats has a Paycheck section now: your estimated gross pay for the pay period you are in, the period before it, and your year to date, all on one card.',
+      'Pay periods run Saturday through the second Friday, and the card prints the dates it is counting, so you can check them against your pay stub.',
+      'Every figure is an estimate from your logged hours, before taxes and deductions, figured the same way as the Estimated Pay card and the pay export. Your real check still comes from the Postal Service.',
+    ],
+  },
+  {
+    id: '2026.12.66',
+    date: 'December 27, 2026',
+    bullets: [
+      'Some days bring two boxholders, once in a while three. RouteWise can record that now: check Boxholder in the morning and pick how many, and do the same on Cased boxholder.',
+      'Your estimate credits each one. Two street boxholders add two of your route\'s learned boxholder time, and two cased boxholders credit two pieces per stop.',
+      'A mixed day works the way you run it: case one and carry one out, and the day records one of each. Fix This Day and your History day cards show the counts too.',
+    ],
+  },
+  {
     id: '2026.12.65',
     date: 'December 27, 2026',
     bullets: [

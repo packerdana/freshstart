@@ -78,6 +78,20 @@ function num(v) {
   return Number.isFinite(n) ? n : 0;
 }
 
+/**
+ * Stop-name identity (build .70, Dec 28, 2026). Names are matched
+ * TRIMMED everywhere segments are keyed: a stop saved for most of a
+ * year as "1254 Heritage Ct " (trailing space) and re-saved trimmed
+ * on Dec 27 is the same stop, and its 47 timed samples belong to it.
+ * Before this, exact-string matching found zero of them, the
+ * segment nulled, the chain broke, and the End of Tour card
+ * vanished. Historical rows are never rewritten; matching bridges
+ * the spellings on its own.
+ */
+export function trimStopName(v) {
+  return String(v ?? '').trim();
+}
+
 function clamp(v, lo, hi) {
   return Math.min(hi, Math.max(lo, v));
 }
@@ -261,18 +275,37 @@ export function distanceWeight(distance) {
  */
 function strictSegment(day, names, index) {
   const timings = day.waypoint_timings || [];
-  const at = timings.findIndex((t) => t.name === names[index]);
+  const at = timings.findIndex((t) => trimStopName(t.name) === trimStopName(names[index]));
   if (at < 0) return null;
   if (index === 0) return 0;
-  if (at === 0 || timings[at - 1].name !== names[index - 1]) return null;
+  if (at === 0 || trimStopName(timings[at - 1].name) !== trimStopName(names[index - 1])) return null;
   const v = timings[at].durationFromPrevious;
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
 function nameOnlySegment(day, name) {
-  const t = (day.waypoint_timings || []).find((x) => x.name === name);
+  const t = (day.waypoint_timings || []).find((x) => trimStopName(x.name) === trimStopName(name));
   const v = t?.durationFromPrevious;
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+function medianOf(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+/** Every timed segment duration in a set of history days (stand-in pool). */
+function allSegmentDurations(days) {
+  const out = [];
+  for (const day of days || []) {
+    for (const t of day?.waypoint_timings || []) {
+      const v = t?.durationFromPrevious;
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) out.push(v);
+    }
+  }
+  return out;
 }
 
 /**
@@ -283,13 +316,35 @@ function nameOnlySegment(day, name) {
  *                             each carrying `distance`.
  * @param {Array} broader      More fetched days with timings, for
  *                             segments the close days cannot cover.
+ * @param {Array} options.fullHistory  The route's FULL waypoint
+ *          history (every fetched day, not just the ~30 candidate
+ *          days), for the history-average fallback tier.
+ * @param {number} options.routeHistoryDays  How many days of route
+ *          history exist at all (the .39 cold-start bar, 10 days):
+ *          below it the fallback tiers stay off and an unseen
+ *          segment still breaks the chain, honestly.
  * @returns array aligned with names: { name, minutes, source,
- *          sampleSize } — minutes null only when no fetched day has
- *          the stop at all (caller keeps its old default, labeled).
- *          source: 'similar-days' | 'broader-average' | 'none'.
+ *          sampleSize } — minutes null only when no tier can price
+ *          the segment. source: 'similar-days' | 'broader-average' |
+ *          'history-average' | 'route-median' | 'none'.
+ *
+ * The fallback tiers (build .70, Dec 28, 2026; Dana's rule, the
+ * team's design): one unpriced stretch must not silently take the
+ * whole return estimate down with it. A segment no fetched day
+ * timed is priced from ITS OWN average across the route's full
+ * history, and a stop never timed anywhere on an established route
+ * is priced at the route's median segment, labeled as the stand-in
+ * it is. Both tiers use trimmed matching, feed the same confidence
+ * ladder, and are pace-multiplied in the chain like every other
+ * segment. This revises the Dec 23/26 "no stand-in" rule at Dana's
+ * direction, narrowly: it fires only where the alternative was no
+ * number at all, and a cold route keeps the old honest silence.
  */
-export function buildSegmentDurations(names, selected, broader = []) {
+export function buildSegmentDurations(names, selected, broader = [], options = {}) {
   const all = [...(selected || []), ...(broader || [])];
+  const fullHistory = options?.fullHistory || [];
+  const established = (Number(options?.routeHistoryDays) || 0) >= 10;
+  const routeMedian = established ? medianOf(allSegmentDurations(fullHistory)) : null;
   return (names || []).map((name, index) => {
     if (index === 0) {
       return { name, minutes: 0, source: 'similar-days', sampleSize: selected?.length || 0 };
@@ -313,13 +368,40 @@ export function buildSegmentDurations(names, selected, broader = []) {
     const values = strict.length
       ? strict
       : all.map((day) => nameOnlySegment(day, name)).filter((v) => v != null);
-    if (!values.length) return { name, minutes: null, source: 'none', sampleSize: 0 };
-    return {
-      name,
-      minutes: values.reduce((s, v) => s + v, 0) / values.length,
-      source: 'broader-average',
-      sampleSize: values.length,
-    };
+    if (values.length) {
+      return {
+        name,
+        minutes: values.reduce((s, v) => s + v, 0) / values.length,
+        source: 'broader-average',
+        sampleSize: values.length,
+      };
+    }
+    // History-average tier: the segment's own average across the
+    // route's FULL history, strict previous stop first, then by
+    // name — the window the fetched pools never see (build .70).
+    if (fullHistory.length) {
+      const hStrict = fullHistory
+        .map((day) => strictSegment(day, names, index))
+        .filter((v) => v != null);
+      const hValues = hStrict.length
+        ? hStrict
+        : fullHistory.map((day) => nameOnlySegment(day, name)).filter((v) => v != null);
+      if (hValues.length) {
+        return {
+          name,
+          minutes: hValues.reduce((s, v) => s + v, 0) / hValues.length,
+          source: 'history-average',
+          sampleSize: hValues.length,
+        };
+      }
+    }
+    // Never timed anywhere: on an established route, the route's
+    // median segment stands in, labeled, confidence low (sample 0).
+    // On a cold route there is nothing honest to stand in with.
+    if (routeMedian != null) {
+      return { name, minutes: routeMedian, source: 'route-median', sampleSize: 0 };
+    }
+    return { name, minutes: null, source: 'none', sampleSize: 0 };
   });
 }
 
@@ -350,6 +432,12 @@ export function notEnoughInfoLine(sampleSize) {
  * chain: later pending stops get no predicted time either, until an
  * actual completion re-anchors the chain at a real delivery time
  * (actuals always reset the chain, exactly as they did before).
+ * Build .70 (Dec 28, 2026) narrows where this rule can bite:
+ * buildSegmentDurations now prices almost every segment before the
+ * chain ever sees it (full-history average, then the labeled
+ * route-median stand-in on established routes), so a null segment
+ * reaches the chain only on a cold route or with no history at
+ * all — the cases where silence is still the honest answer.
  * A stop past a gap keeps its own segment's source and sample size,
  * so the screen can tell "this segment has no history" (source
  * 'none', the stop that carries the explanation) from "this stop is
@@ -405,11 +493,13 @@ export function buildPredictionChain({ input, segments, actualMs, baseStartTime,
       durationFromPrevious,
       segmentSource: segment?.source || 'none',
       confidence:
-        segment?.source === 'similar-days' && segment.sampleSize >= 5
-          ? 'high'
-          : segment.sampleSize >= ESTIMATE_MIN_SAMPLES
-            ? 'medium'
-            : 'low',
+        segment?.source === 'route-median'
+          ? 'low'
+          : segment?.source === 'similar-days' && segment.sampleSize >= 5
+            ? 'high'
+            : segment.sampleSize >= ESTIMATE_MIN_SAMPLES
+              ? 'medium'
+              : 'low',
       sampleSize: segment?.sampleSize || 0,
     };
   });
@@ -534,7 +624,10 @@ export function computeLivePace(completedSegments, breakEvents = [], pauseMinute
 export function describeSimilarWaypointInfo(info) {
   if (!info) return [];
   const lines = [];
-  const { poolInfo, daysUsed = [], broaderSegments = 0, missingSegments = 0, pace } = info;
+  const {
+    poolInfo, daysUsed = [], broaderSegments = 0, missingSegments = 0, pace,
+    historySegments = 0, standinSegments = 0,
+  } = info;
 
   if (info.method === 'similar-days' && daysUsed.length) {
     const poolWord = poolInfo?.widened
@@ -566,6 +659,16 @@ export function describeSimilarWaypointInfo(info) {
     if (broaderSegments > 0) {
       lines.push(
         `${broaderSegments} stop${broaderSegments === 1 ? '' : 's'} had no time on the close days, so ${broaderSegments === 1 ? 'that one uses' : 'those use'} this route's wider average.`
+      );
+    }
+    if (historySegments > 0) {
+      lines.push(
+        `${historySegments} stop${historySegments === 1 ? '' : 's'} priced from this route's full-history average.`
+      );
+    }
+    if (standinSegments > 0) {
+      lines.push(
+        `${standinSegments} stop${standinSegments === 1 ? '' : 's'} on this route ${standinSegments === 1 ? 'has' : 'have'} never been timed, so ${standinSegments === 1 ? 'it uses' : 'they use'} this route's typical stretch between stops.`
       );
     }
     if (missingSegments > 0) {

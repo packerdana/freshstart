@@ -1,6 +1,24 @@
 import { getDayType, isDecemberDate } from '../utils/holidays.js';
 import { helpAdjustedStreetMinutes, isAssistanceDay } from '../utils/assistance.js';
 import { daysOnOrAfterRouteChange } from '../utils/routeChange.js';
+import { effectiveBoxholderCount } from '../utils/boxholderCounts.js';
+import { isManualDay } from '../utils/manualDay.js';
+
+/**
+ * How many street boxholders a day carried, from either spelling
+ * a day can arrive in: the converted history shape
+ * (boxholderCount / hasBoxholder) or a raw row (boxholder_count /
+ * has_boxholder). Days saved before the count columns existed
+ * carry no count and resolve from the boolean, so a legacy
+ * boxholder day counts as exactly one (Dec 27, 2026, item 59).
+ */
+function boxholderCountOf(day) {
+  if (!day) return 0;
+  return effectiveBoxholderCount(
+    day.boxholderCount ?? day.boxholder_count,
+    day.hasBoxholder ?? day.has_boxholder
+  );
+}
 
 /**
  * perRouteModelService — TEST BUILD (branch: per-route-model-test)
@@ -68,7 +86,7 @@ export const POOLED_WEIGHTS = {
   piecesPerPiece: 0.17, // minutes per parcel-or-SPR piece (combined term)
   parcelsPer: 0.115, // split view (unstable — display only)
   sprsPer: 0.24, // split view (unstable — display only)
-  boxholderMin: 31.5, // minutes added on a boxholder day
+  boxholderMin: 31.5, // minutes added per boxholder on the day
   mondayMin: 24.9,
   saturdayMin: -2.0,
   dayAfterHolidayMin: 42.9,
@@ -281,7 +299,10 @@ export function effectiveWeather(dayWeather, priorDayWeather) {
 export function cleanHistoryForModel(history, opts = {}) {
   // includeAssistance: false is for waypoint segments only — stops were
   // skipped on a help day, so its segment times are not the route's.
-  const list = (history || []).filter((day) => day && day.date);
+  // A day added by hand (checklist item 60) never reaches the
+  // model at all: it carries no measured times, only typed
+  // hours, and it is pay-only by design (utils/manualDay.js).
+  const list = (history || []).filter((day) => day && day.date && !isManualDay(day));
   const adjusted = helpAdjustedStreetMinutes(list, {
     includeAssistance: opts.includeAssistance !== false,
     // Non-help days keep the model's usual street reading; help days
@@ -310,6 +331,7 @@ export function cleanHistoryForModel(history, opts = {}) {
         sprs,
         pieces: parcels + sprs,
         hasBoxholder: !!day.hasBoxholder,
+        boxholderCount: boxholderCountOf(day),
         dayFlags: Array.isArray(day.dayFlags)
           ? day.dayFlags.filter((id) => typeof id === 'string' && id)
           : [],
@@ -477,7 +499,11 @@ export function fitRouteModel(days, flagDefs = [], targetDateStr = null) {
     pieces: weightedMean(days.map((d) => d.pieces), dayWeights),
     parcels: weightedMean(days.map((d) => d.parcels), dayWeights),
     sprs: weightedMean(days.map((d) => d.sprs), dayWeights),
-    boxholderShare: weightedMean(days.map((d) => (d.hasBoxholder ? 1 : 0)), dayWeights),
+    // The pool's average boxholder COUNT (Dec 27, 2026, item 59):
+    // the boxholder term is priced per boxholder, so its center
+    // is the mean count, not the share of days with one. Legacy
+    // days are all 0/1, where the two are the same number.
+    boxholderShare: weightedMean(days.map((d) => boxholderCountOf(d)), dayWeights),
     dayTypeShare: Object.fromEntries(
       DAY_TYPES.map((t) => [t, weightedMean(days.map((d) => (d.dayType === t ? 1 : 0)), dayWeights)])
     ),
@@ -519,7 +545,7 @@ export function fitRouteModel(days, flagDefs = [], targetDateStr = null) {
   const baseTerms = [
     { key: 'dpsPer100', f: (d) => d.dps / 100 },
     { key: 'piecesPerPiece', f: (d) => d.pieces },
-    { key: 'boxholderMin', f: (d) => (d.hasBoxholder ? 1 : 0) },
+    { key: 'boxholderMin', f: (d) => boxholderCountOf(d) },
     { key: 'mondayMin', f: (d) => (d.dayType === 'monday' ? 1 : 0) },
     { key: 'saturdayMin', f: (d) => (d.dayType === 'saturday' ? 1 : 0) },
     { key: 'dayAfterHolidayMin', f: (d) => (d.dayType === 'day-after-holiday' ? 1 : 0) },
@@ -630,8 +656,12 @@ function predictFromFit(fit, todayMail, dayType) {
   const todayPieces = todayParcels + todaySprs;
   const piecesAdjustment = weights.piecesPerPiece * (todayPieces - averages.pieces);
 
+  // Priced per boxholder (Dec 27, 2026, item 59): a day carrying
+  // two is credited two of the learned per-boxholder minutes,
+  // against the pool's average count.
+  const todayBoxholderCount = boxholderCountOf(todayMail);
   const boxholderAdjustment = weights.boxholderMin *
-    ((todayMail.hasBoxholder ? 1 : 0) - averages.boxholderShare);
+    (todayBoxholderCount - averages.boxholderShare);
 
   // Day flags, expressed against the pool exactly like the boxholder:
   // a learned flag moves today's number by its fitted cost relative to
@@ -682,7 +712,9 @@ function predictFromFit(fit, todayMail, dayType) {
     },
     {
       key: 'boxholder',
-      label: todayMail.hasBoxholder ? 'Boxholder day' : 'Boxholder (none today)',
+      label: todayBoxholderCount > 1
+        ? `Boxholder x${todayBoxholderCount}`
+        : todayBoxholderCount === 1 ? 'Boxholder day' : 'Boxholder (none today)',
       minutes: boxholderAdjustment,
     },
     ...flagLines,
@@ -791,7 +823,7 @@ export function getRouteImpactSummary(history, flagDefs = [], opts = {}) {
   const swings = [
     { key: 'dps', label: 'DPS', minutes: Math.abs(weights.dpsPer100 / 100) * stdDev(clean.map((d) => d.dps), averages.dps) },
     { key: 'pieces', label: 'Parcels & SPRs', minutes: Math.abs(weights.piecesPerPiece) * stdDev(clean.map((d) => d.pieces), averages.pieces) },
-    { key: 'boxholder', label: 'Boxholder days', minutes: Math.abs(weights.boxholderMin) * stdDev(clean.map((d) => (d.hasBoxholder ? 1 : 0)), averages.boxholderShare) },
+    { key: 'boxholder', label: 'Boxholder days', minutes: Math.abs(weights.boxholderMin) * stdDev(clean.map((d) => boxholderCountOf(d)), averages.boxholderShare) },
     { key: 'monday', label: 'Mondays', minutes: Math.abs(weights.mondayMin) * stdDev(clean.map((d) => (d.dayType === 'monday' ? 1 : 0)), averages.dayTypeShare.monday) },
   ].sort((a, b) => b.minutes - a.minutes);
 
@@ -835,6 +867,7 @@ function mailOfDay(day) {
     parcels: day.parcels,
     sprs: day.sprs,
     hasBoxholder: day.hasBoxholder,
+    boxholderCount: day.boxholderCount,
     dayFlags: day.dayFlags || [],
   };
 }

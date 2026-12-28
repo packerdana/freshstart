@@ -10,6 +10,7 @@ import { withHelpAdjustedStreet } from '../utils/assistance';
 import { isSidewaysDay } from '../utils/sideways';
 import { isSplitDay } from '../utils/splitDay';
 import { casedBoxholderPieces } from '../utils/casedBoxholder';
+import { effectiveBoxholderCount } from '../utils/boxholderCounts';
 import { daysOnOrAfterRouteChange } from '../utils/routeChange';
 import { sprsForOffice } from '../utils/sprSplit';
 
@@ -240,7 +241,11 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
   // Office Time Breakdown reflects it. The piece count comes from
   // casedBoxholderPieces (utils/casedBoxholder.js): one piece per stop
   // when the route has total stops on file, or an estimate from the
-  // carrier's footage count when it does not.
+  // carrier's footage count when it does not. The day's cased count
+  // (Dec 27, 2026, item 59) rides along: the stops path credits one
+  // piece per stop per boxholder cased; the footage the carrier
+  // enters is already the total for all of them, so that path does
+  // not multiply.
   const stops = Math.max(0, Math.round(Number(todayMail.routeStops || 0) || 0));
   const boxholderCredit = casedBoxholderPieces({
     casedBoxholder: todayMail.casedBoxholder,
@@ -249,6 +254,7 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
     casedBoxholderFeet: todayMail.casedBoxholderFeet,
     flatsPerFoot: TIME_CONSTANTS.FLATS_PER_FOOT,
     lettersPerFoot: TIME_CONSTANTS.LETTERS_PER_FOOT,
+    casedBoxholderCount: effectiveBoxholderCount(todayMail.casedBoxholderCount, todayMail.casedBoxholder),
   });
   flatsInPieces += boxholderCredit.flatsPieces;
   lettersInPieces += boxholderCredit.lettersPieces;

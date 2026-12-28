@@ -5,6 +5,7 @@ import { calculatePenaltyOT, getWorkweekStart, getWorkweekEnd } from '../utils/u
 import { toLocalDateKey } from '../utils/dateKey';
 import { getDayType } from '../utils/holidays';
 import { splitSourceFor, normalizeSprHandling } from '../utils/sprSplit';
+import { effectiveBoxholderCount } from '../utils/boxholderCounts';
 
 /**
  * Convert snake_case database fields to camelCase for prediction service
@@ -57,6 +58,14 @@ function convertHistoryFieldNames(dbRecord) {
     dayFlags: Array.isArray(dbRecord.day_flags) ? dbRecord.day_flags.filter((id) => typeof id === 'string') : [],
     casedBoxholder: dbRecord.cased_boxholder,
     casedBoxholderType: dbRecord.cased_boxholder_type,
+    // Boxholder counts (Dec 27, 2026, migration 20261227060000):
+    // how many of each kind the day carried. Rows saved before
+    // the migration (or on a DB without the columns) read null,
+    // and consumers resolve the effective count from the boolean
+    // (utils/boxholderCounts), so an old boxholder day reads as
+    // exactly one, as it always has.
+    boxholderCount: dbRecord.boxholder_count ?? null,
+    casedBoxholderCount: dbRecord.cased_boxholder_count ?? null,
     predictedReturnTime: dbRecord.predicted_return_time,
     predictedClockOut: dbRecord.predicted_clock_out,
     actualClockOut: dbRecord.actual_clock_out,
@@ -199,6 +208,14 @@ export async function saveRouteHistory(routeId, historyData, waypoints = null) {
     scanner_total: historyData.scannerTotal != null && Number(historyData.scannerTotal) > 0
       ? Math.round(Number(historyData.scannerTotal))
       : null,
+    // Boxholder counts (Dec 27, 2026, migration 20261227060000):
+    // written synced with their booleans through the one resolver,
+    // so a row this save writes can never carry a count that
+    // disagrees with its boolean. Extended-payload only, so a DB
+    // without the columns strips them through the same retry
+    // path as scanner_total.
+    boxholder_count: effectiveBoxholderCount(historyData.boxholderCount, historyData.hasBoxholder),
+    cased_boxholder_count: effectiveBoxholderCount(historyData.casedBoxholderCount, historyData.casedBoxholder),
     split_source: splitSourceFor({
       scannerTotal: historyData.scannerTotal,
       parcels: historyData.parcels,
@@ -244,6 +261,10 @@ export async function saveRouteHistory(routeId, historyData, waypoints = null) {
     const missingDayFlagsCol = msg.includes('day_flags') && (msg.includes('does not exist') || msg.includes('schema cache'));
     const missingScannerTotalCol = msg.includes('scanner_total') && (msg.includes('does not exist') || msg.includes('schema cache'));
     const missingSplitSourceCol = msg.includes('split_source') && (msg.includes('does not exist') || msg.includes('schema cache'));
+    // boxholder_count and cased_boxholder_count arrive in the
+    // same migration (20261227060000); an error naming either
+    // strips both, same as the scanner pair.
+    const missingBoxholderCounts = (msg.includes('boxholder_count') || msg.includes('cased_boxholder_count')) && (msg.includes('does not exist') || msg.includes('schema cache'));
 
     // Boxholder columns were added later; tolerate older DBs.
     const missingHasBoxholder = msg.includes('has_boxholder') && msg.includes('schema cache');
@@ -257,6 +278,7 @@ export async function saveRouteHistory(routeId, historyData, waypoints = null) {
     // scanner_total and split_source arrive in the same migration;
     // PostgREST names only the first missing column, so strip both.
     if (missingScannerTotalCol || missingSplitSourceCol) colsToStrip.push('scanner_total', 'split_source');
+    if (missingBoxholderCounts) colsToStrip.push('boxholder_count', 'cased_boxholder_count');
     if (missingHasBoxholder) colsToStrip.push('has_boxholder');
     if (missingCasedBoxholder) colsToStrip.push('cased_boxholder');
     if (missingCasedBoxholderType) colsToStrip.push('cased_boxholder_type');
@@ -333,6 +355,7 @@ export async function saveRouteHistory(routeId, historyData, waypoints = null) {
       const missingDayFlagsCol = msg.includes('day_flags') && msg.includes('schema cache');
       const missingScannerTotalCol = msg.includes('scanner_total') && msg.includes('schema cache');
       const missingSplitSourceCol = msg.includes('split_source') && msg.includes('schema cache');
+      const missingBoxholderCounts = (msg.includes('boxholder_count') || msg.includes('cased_boxholder_count')) && msg.includes('schema cache');
       const missingHasBoxholder = msg.includes('has_boxholder') && msg.includes('schema cache');
       const missingCasedBoxholder = msg.includes('cased_boxholder') && msg.includes('schema cache');
       const missingCasedBoxholderType = msg.includes('cased_boxholder_type') && msg.includes('schema cache');
@@ -342,6 +365,7 @@ export async function saveRouteHistory(routeId, historyData, waypoints = null) {
       if (missingDailyLogCol) colsToStrip.push('daily_log');
       if (missingDayFlagsCol) colsToStrip.push('day_flags');
       if (missingScannerTotalCol || missingSplitSourceCol) colsToStrip.push('scanner_total', 'split_source');
+      if (missingBoxholderCounts) colsToStrip.push('boxholder_count', 'cased_boxholder_count');
       if (missingHasBoxholder) colsToStrip.push('has_boxholder');
       if (missingCasedBoxholder) colsToStrip.push('cased_boxholder');
       if (missingCasedBoxholderType) colsToStrip.push('cased_boxholder_type');
