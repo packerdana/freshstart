@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.68',
+    date: 'December 27, 2026',
+    bullets: [
+      'Missed a day in the app? The Paycheck section in Stats now has Add a missed day: pick the date, pick what kind of day it was, and enter its hours.',
+      'The day counts in your pay totals at the hours you enter, priced the way payroll prices it: a day off worked pays overtime rates, and a called-in day off pays at least 8 hours.',
+      'A day added by hand is marked Added by hand in your History, and you can edit it or delete it there. It counts toward pay only; it never touches your averages, records, or predictions.',
+    ],
+  },
+  {
     id: '2026.12.67',
     date: 'December 27, 2026',
     bullets: [

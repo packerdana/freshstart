@@ -2,6 +2,7 @@ import { getDayType, isDecemberDate } from '../utils/holidays.js';
 import { helpAdjustedStreetMinutes, isAssistanceDay } from '../utils/assistance.js';
 import { daysOnOrAfterRouteChange } from '../utils/routeChange.js';
 import { effectiveBoxholderCount } from '../utils/boxholderCounts.js';
+import { isManualDay } from '../utils/manualDay.js';
 
 /**
  * How many street boxholders a day carried, from either spelling
@@ -298,7 +299,10 @@ export function effectiveWeather(dayWeather, priorDayWeather) {
 export function cleanHistoryForModel(history, opts = {}) {
   // includeAssistance: false is for waypoint segments only — stops were
   // skipped on a help day, so its segment times are not the route's.
-  const list = (history || []).filter((day) => day && day.date);
+  // A day added by hand (checklist item 60) never reaches the
+  // model at all: it carries no measured times, only typed
+  // hours, and it is pay-only by design (utils/manualDay.js).
+  const list = (history || []).filter((day) => day && day.date && !isManualDay(day));
   const adjusted = helpAdjustedStreetMinutes(list, {
     includeAssistance: opts.includeAssistance !== false,
     // Non-help days keep the model's usual street reading; help days

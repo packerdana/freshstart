@@ -34,6 +34,7 @@ import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate } from '../../utils/offRoute';
 import { Clock, TrendingUp, Package, Timer, Target, Activity, Award, AlertTriangle, Shield, Trophy, DollarSign } from 'lucide-react';
 import { estimatePaycheckTotals, formatMoney } from '../../utils/payEstimate';
+import AddMissedDay from '../shared/AddMissedDay';
 
 function formatDurationMinutes(totalMinutes) {
   if (!Number.isFinite(totalMinutes)) return '--';
@@ -61,6 +62,13 @@ export default function StatsScreen() {
   // so the same fetch asks for enough rows to reach January 1
   // (at most one row per day), never fewer than the 200.
   const [hoursHistory, setHoursHistory] = useState(null);
+  // Add a missed day (checklist item 60): the Paycheck card's
+  // entry point. Saving bumps hoursRefreshTick so this screen's
+  // own hours fetch reruns and every pay surface on it (Hours by
+  // Week, the workweek card, the Paycheck totals) picks the new
+  // day up at once.
+  const [showAddMissedDay, setShowAddMissedDay] = useState(false);
+  const [hoursRefreshTick, setHoursRefreshTick] = useState(0);
   useEffect(() => {
     let cancelled = false;
     const nowForLimit = new Date();
@@ -73,7 +81,7 @@ export default function StatsScreen() {
       .then((rows) => { if (!cancelled && Array.isArray(rows)) setHoursHistory(rows); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [currentRouteId]);
+  }, [currentRouteId, hoursRefreshTick]);
   useEffect(() => {
     let cancelled = false;
     if (currentRouteId) offRouteService.fetchOffRouteRows(currentRouteId)
@@ -984,6 +992,16 @@ export default function StatsScreen() {
               )}
             </div>
           </div>
+          <div className="mt-3">
+            <Button variant="secondary" onClick={() => setShowAddMissedDay(true)}>
+              Add a missed day
+            </Button>
+            <p className="text-xs text-gray-500 mt-2">
+              Worked, or were paid for, a day you never opened the app? Add it by hand and it
+              counts in these totals, marked Added by hand in your History. It counts toward
+              pay only; it never touches your averages, records, or predictions.
+            </p>
+          </div>
           <p className="text-xs text-gray-500 mt-3">
             RouteWise pay figures are ESTIMATED. They are figured from your logged minutes and the
             pay table and step in your RouteWise settings, the same way as the Estimated Pay card
@@ -991,9 +1009,22 @@ export default function StatsScreen() {
             taxes and deductions; these are not official Postal Service pay figures, and your real
             check comes from the Postal Service. Days that are not in this log (NS-day work, leave
             or training not recorded here, and days with no usable times) are not counted, so
-            payroll can differ.
+            payroll can differ. A day you add by hand with the button above is counted, at the
+            hours you enter.
           </p>
         </Card>
+      )}
+
+      {showAddMissedDay && (
+        <AddMissedDay
+          routeId={currentRouteId}
+          onClose={() => setShowAddMissedDay(false)}
+          onSaved={async () => {
+            setHoursRefreshTick((t) => t + 1);
+            if (currentRouteId) await loadRouteHistory(currentRouteId);
+            useFixDayStore.getState().markSaved();
+          }}
+        />
       )}
 
       <Card className="mb-4 bg-gradient-to-br from-slate-50 to-blue-50 border-2 border-slate-200">

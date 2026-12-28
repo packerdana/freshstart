@@ -63,8 +63,21 @@ import {
   PAY_PERIOD_ANCHOR,
   payPeriodFor,
   estimatePaycheckTotals,
+  splitNsDayHours,
+  splitHolidayWorkedHours,
+  estimateManualDayPay,
+  estimateEntryDayPay,
 } from '../src/utils/payEstimate.js';
-import { paidHoursMinutesOfDay } from '../src/utils/routeStats.js';
+import { paidHoursMinutesOfDay, paidMinutesOfDay } from '../src/utils/routeStats.js';
+import {
+  manualDayOf,
+  isManualDay,
+  dayHasRealData,
+  dayHasLoggedTimes,
+  manualDayPaidMinutesFor,
+  nsGuaranteeApplies,
+} from '../src/utils/manualDay.js';
+import { payEstimatesToCsv } from '../src/utils/dataExport.js';
 
 assert.equal(PAY_CHART_EFFECTIVE, 'March 7, 2026');
 
@@ -399,6 +412,132 @@ const emptyTotals = estimatePaycheckTotals(full, [], '2026-12-27');
 assert.equal(emptyTotals.current.gross, 0, 'empty history: zero current period');
 assert.equal(emptyTotals.current.startKey, '2026-12-26', 'empty history still names the period');
 assert.equal(emptyTotals.yearToDate.daysCounted, 0, 'empty history: zero year to date');
+
+// --- Missed days added by hand (checklist item 60, .68) ---
+// Fixtures mirror the CONVERTED history shape: camelCase fields
+// and the stamp riding dailyLog.manualDay, the way
+// getRouteHistory hands rows to Stats. Rate is Step P, $40.01.
+// The pricing rules are the carrier pay research (ELM 434,
+// Articles 8 and 11): NS days are all overtime with the Article
+// 8.8.B floor of 8 paid hours (Dana's ruling), a worked holiday
+// assembles as 8 leave hours plus worked hours at 1x (double at
+// 8 worked, not time and a half), and Christmas worked hours pay
+// 1.5x total.
+const handDay = (date, kind, hours) => ({
+  date,
+  dailyLog: { manualDay: { kind, hours, addedAt: '2026-12-27T18:00:00.000Z' } },
+});
+
+// The stamp reader and the guards.
+assert.deepEqual(manualDayOf(handDay('2026-10-15', 'worked', 8)).kind, 'worked');
+assert.equal(manualDayOf({ dailyLog: {} }), null, 'no stamp, no hand day');
+assert.equal(manualDayOf({ daily_log: { manualDay: { kind: 'ns', hours: 6 } } }).hours, 6,
+  'the raw row spelling reads too');
+assert.equal(manualDayOf(handDay('2026-10-15', 'bogus', 8)), null, 'an unknown kind is no stamp');
+assert.equal(isManualDay(handDay('2026-10-15', 'worked', 8)), true);
+assert.equal(isManualDay({ ...handDay('2026-10-15', 'worked', 8), streetTime: 300 }), false,
+  'the stamp gives way the moment the row carries logged times');
+assert.equal(dayHasLoggedTimes({ officeTime: 0, streetTime: 0, pmOfficeTime: 0 }), false);
+assert.equal(dayHasRealData(handDay('2026-10-15', 'worked', 8)), false,
+  'a bare hand entry carries no real app data');
+assert.equal(dayHasRealData({ streetTime: 100 }), true, 'logged times are real data');
+assert.equal(dayHasRealData({ dps: 500 }), true, 'entered volumes are real data');
+assert.equal(dayHasRealData(null), false);
+
+// Paid minutes by kind (the stamp's own figure).
+assert.equal(manualDayPaidMinutesFor('worked', 8), 480);
+assert.equal(manualDayPaidMinutesFor('worked', 0), null, 'a worked day with no hours cannot count');
+assert.equal(manualDayPaidMinutesFor('annual', 0), 480, 'leave fill from zero');
+assert.equal(manualDayPaidMinutesFor('annual', 5), 480, 'leave fill from partial hours');
+assert.equal(manualDayPaidMinutesFor('sick', 0), 480);
+assert.equal(manualDayPaidMinutesFor('ns', 6), 480, 'the NS floor: 6 entered counts 8 paid');
+assert.equal(manualDayPaidMinutesFor('ns', 10), 600);
+assert.equal(manualDayPaidMinutesFor('holiday_off', 0), 480);
+assert.equal(manualDayPaidMinutesFor('holiday_worked', 8), 960, '8 leave hours plus 8 worked');
+assert.equal(nsGuaranteeApplies('ns', 6), true);
+assert.equal(nsGuaranteeApplies('ns', 8), false);
+assert.equal(nsGuaranteeApplies('worked', 6), false);
+
+// Worked and training: the ordinary daily split on entered hours.
+assert.deepEqual(
+  (() => { const p = estimateEntryDayPay(handDay('2026-10-15', 'worked', 8), 40.01); return { minutes: p.minutes, gross: p.gross }; })(),
+  { minutes: 480, gross: 320.08 },
+  'worked 8 hours: 480 paid at straight time',
+);
+assert.deepEqual(
+  (() => { const p = estimateEntryDayPay(handDay('2026-10-15', 'worked', 10), 40.01); return { minutes: p.minutes, gross: p.gross }; })(),
+  { minutes: 600, gross: 440.11 },
+  'worked 10 hours: 8 at 1x plus 2 at 1.5x',
+);
+assert.equal(estimateEntryDayPay(handDay('2026-10-15', 'training', 8), 40.01).gross, 320.08,
+  'training prices at the ordinary split');
+
+// Leave kinds: the fill to a full paid day, from 0 and from
+// partial hours, priced at the ordinary split on the filled 480.
+assert.equal(estimateEntryDayPay(handDay('2026-10-15', 'annual', 0), 40.01).gross, 320.08,
+  'annual leave, whole day: a full paid 480');
+assert.equal(estimateEntryDayPay(handDay('2026-10-15', 'annual', 5), 40.01).minutes, 480,
+  'annual leave, 5 worked: filled to 480');
+assert.equal(estimateEntryDayPay(handDay('2026-10-15', 'sick', 0), 40.01).gross, 320.08,
+  'sick leave, whole day: a full paid 480');
+
+// NS days: every hour is overtime; the floor pays 8 at 1.5x.
+assert.deepEqual(splitNsDayHours(13, '2026-10-17'),
+  { straight: 0, overtime: 8, penalty: 4, excess: 1 },
+  'NS split: first 8 at 1.5x, 8 to 12 at 2x, past 12 at 2.5x');
+assert.deepEqual(splitNsDayHours(10, '2026-12-05'),
+  { straight: 0, overtime: 10, penalty: 0, excess: 0 },
+  'NS split inside the December exclusion: past 8 stays at 1.5x');
+const ns6 = estimateEntryDayPay(handDay('2026-10-17', 'ns', 6), 40.01);
+assert.equal(ns6.minutes, 480, 'NS 6 entered: 8 paid (the guarantee)');
+assert.equal(ns6.gross, 480.12, 'NS 6 entered: 8 hours at 1.5x');
+const ns10 = estimateEntryDayPay(handDay('2026-10-17', 'ns', 10), 40.01);
+assert.equal(ns10.minutes, 600);
+assert.equal(ns10.gross, 640.16, 'NS 10 outside December: 8 at 1.5x plus 2 at 2x');
+const ns10Dec = estimateEntryDayPay(handDay('2026-12-05', 'ns', 10), 40.01);
+assert.equal(ns10Dec.gross, 600.15, 'NS 10 inside the December exclusion: past 8 at 1.5x');
+assert.equal(estimateManualDayPay('ns', 13, 40.01, '2026-10-17').gross, 900.23,
+  'NS 13: 8 at 1.5x, 4 at 2x, 1 at 2.5x');
+
+// Holidays: off pays 8 at 1x; worked assembles leave plus worked.
+assert.equal(estimateEntryDayPay(handDay('2026-11-26', 'holiday_off', 0), 40.01).gross, 320.08,
+  'holiday off: 8 hours of holiday leave pay at 1x');
+assert.deepEqual(splitHolidayWorkedHours(8, '2026-11-26'),
+  { straight: 16, overtime: 0, penalty: 0, excess: 0 },
+  'a worked holiday at 8 hours is 16 straight hours assembled, not time and a half');
+const hw8 = estimateEntryDayPay(handDay('2026-11-26', 'holiday_worked', 8), 40.01);
+assert.equal(hw8.minutes, 960, 'holiday worked 8: 16 paid hours');
+assert.equal(hw8.gross, 640.16, 'holiday worked 8: double pay at straight rates');
+const hw10 = estimateEntryDayPay(handDay('2026-11-26', 'holiday_worked', 10), 40.01);
+assert.equal(hw10.minutes, 1080);
+assert.equal(hw10.gross, 760.19, 'holiday worked 10: leave 8 plus 8 at 1x plus 2 at 1.5x');
+const xmas = estimateEntryDayPay(handDay('2026-12-25', 'holiday_worked', 8), 40.01);
+assert.equal(xmas.minutes, 960);
+assert.equal(xmas.gross, 800.20, 'Christmas worked 8: leave 8 at 1x plus worked 8 at 1.5x total');
+
+// The shared paid path reads the stamp; the worked path refuses
+// it (pay only, no learning).
+const nsFixture = handDay('2026-10-17', 'ns', 6);
+assert.equal(dayPaidMinutes(nsFixture), 480, 'dayPaidMinutes counts the hand day at its paid figure');
+assert.equal(paidHoursMinutesOfDay(nsFixture), 480, 'the Stats paid rule agrees');
+assert.equal(paidMinutesOfDay(nsFixture), null, 'paidMinutesOfDay refuses a hand day: no worked minutes to learn from');
+assert.equal(estimateEntryDayPay({ date: '2026-10-15', officeTime: 60, streetTime: 420, pmOfficeTime: 30, dailyLog: {} }, 40.01).gross, 320.08,
+  'a logged day still prices through estimateDayPay, unchanged');
+
+// One price everywhere: the Paycheck totals, the week figure,
+// and the pay export all price the same hand day the same way.
+const nsTotals = estimatePaycheckTotals(full, [handDay('2026-12-26', 'ns', 6)], '2026-12-27');
+assert.equal(nsTotals.current.gross, 480.12, 'Paycheck totals: the NS hand day at the guarantee price');
+assert.equal(nsTotals.current.paidMinutes, 480);
+assert.equal(nsTotals.current.daysCounted, 1);
+const nsWeek = estimateWeekSoFar(full, '2026-10-21', 0, [handDay('2026-10-17', 'ns', 6)]);
+assert.equal(nsWeek.weekGross, 480.12, 'the week figure prices the hand day identically');
+assert.equal(nsWeek.daysCounted, 1);
+const nsCsv = payEstimatesToCsv([handDay('2026-12-26', 'ns', 6)], full, {}, {});
+const nsRow = String(nsCsv).split('\n').find((l) => l.includes('2026-12-26'));
+assert.ok(nsRow, 'the pay export carries the hand day');
+assert.ok(nsRow.includes('8.00') && nsRow.includes('480.12'),
+  'the pay export agrees with the Paycheck totals on the same hand day');
 
 // --- Money formatting ---
 assert.equal(formatMoney(320.08), '$320.08');

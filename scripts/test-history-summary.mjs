@@ -50,3 +50,14 @@ r = mergeHistoryDays({
   operationCodes: [{ date:'2026-12-17', code:'722', duration_minutes:60 }]});
 assert.equal(r[0].codes['722'], 60); assert.equal(r[0].total_minutes, 60+520+10);
 console.log('history 722 ok');
+// A day added by hand (checklist item 60, .68): no measured time
+// and no codes, but it still shows in the Timeline, flagged, so
+// the carrier can see it and reach it to edit or delete it. An
+// unstamped zero-time day still stays hidden.
+r = mergeHistoryDays({ operationCodes: [], routeHistory: [
+  { date:'2026-12-20', street_time:0, office_time:0, pm_office_time:0, daily_log: { manualDay: { kind:'ns', hours:6 } } },
+  { date:'2026-12-19', street_time:0, office_time:0, pm_office_time:0 },
+]});
+assert.equal(r.length, 1); assert.equal(r[0].date, '2026-12-20');
+assert.equal(r[0].manual_day, true); assert.equal(r[0].total_minutes, 0);
+console.log('history manual day ok');

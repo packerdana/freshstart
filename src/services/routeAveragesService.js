@@ -1,5 +1,6 @@
 import { getDayType } from '../utils/holidays.js';
 import { helpAdjustedStreetMinutes } from '../utils/assistance.js';
+import { isManualDay } from '../utils/manualDay.js';
 
 export function calculateRouteAverages(history) {
   if (!history || history.length === 0) {
@@ -10,8 +11,12 @@ export function calculateRouteAverages(history) {
   // fixed pooled 1.15x, excluded / blank-minutes help / sanity-gate
   // days out. Same cleaning as the prediction model, so the averages
   // on screen stop disagreeing with the morning number.
-  const adjusted = helpAdjustedStreetMinutes(history);
-  const validHistory = history
+  // Days added by hand (checklist item 60) are pay-only and
+  // never enter an average: drop them BEFORE the help adjustment
+  // so its per-day indexes stay aligned with the list below.
+  const ownDays = history.filter((day) => !isManualDay(day));
+  const adjusted = helpAdjustedStreetMinutes(ownDays);
+  const validHistory = ownDays
     .map((d, i) => ({ day: d, street: adjusted[i] }))
     .filter(({ street }) => street != null);
 

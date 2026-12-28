@@ -756,10 +756,11 @@ export default function StreetTimeHistoryScreen() {
                   ) : (
                     <p className="text-xs text-gray-400 mb-1">Volumes not recorded</p>
                   )}
-                  {(item.has_boxholder || item.cased_boxholder || item.day_type ||
+                  {(item.manual_day || item.has_boxholder || item.cased_boxholder || item.day_type ||
                     (item.curtailed_letters || 0) > 0 || (item.curtailed_flats || 0) > 0) && (
                     <p className="text-xs text-gray-500">
                       {[
+                        item.manual_day ? 'Added by hand' : null,
                         item.cased_boxholder
                           ? `Cased boxholder${(item.cased_boxholder_count || 0) > 1 ? ` x${item.cased_boxholder_count}` : ''}`
                           : item.has_boxholder

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { format } from 'date-fns';
 import Button from './Button';
 import Input from './Input';
@@ -5,6 +6,13 @@ import useRouteStore from '../../stores/routeStore';
 import useFixDayStore from '../../stores/fixDayStore';
 import { updateRouteHistory, moveDayToRoute } from '../../services/routeHistoryService';
 import { syncPmOfficeToHistory } from '../../services/pmOfficeSyncService';
+import { saveManualDay, deleteManualDay } from '../../services/manualDayService';
+import {
+  MANUAL_DAY_KINDS,
+  isManualDay,
+  manualDayPaidMinutesFor,
+  nsGuaranteeApplies,
+} from '../../utils/manualDay';
 import { parseLocalDate } from '../../utils/time';
 
 // The Fix This Day editor (checklist item 56, Dec 27, 2026).
@@ -23,6 +31,7 @@ export default function FixDayEditor() {
     open, record, form, moveRouteId, saving, moving,
     close, setForm, setMoveRouteId, setSaving, setMoving, markSaved,
   } = useFixDayStore();
+  const [deletingHandDay, setDeletingHandDay] = useState(false);
 
   if (!open || !record || !form) return null;
 
@@ -33,6 +42,145 @@ export default function FixDayEditor() {
   const fixDayMoving = moving;
   const setFixDayForm = setForm;
   const setFixDayMoveRouteId = setMoveRouteId;
+
+  // A day added by hand (checklist item 60) has no volumes or
+  // times to fix: the editor shows its hand panel instead of the
+  // volume grid. Kind and hours edit through the same service
+  // the entry form used, and deleting removes the hand-created
+  // day outright. The panel only governs while the stamp does:
+  // a row that has since gained logged times is a logged day and
+  // gets the ordinary editor (the stamp gives way, by design).
+  if (fixDayForm.manualDay && isManualDay(fixDayRecord)) {
+    const handKind = fixDayForm.manualKind;
+    const handHours = fixDayForm.manualHours === '' ? NaN : Number(fixDayForm.manualHours);
+    const handPaid = handKind === 'holiday_off'
+      ? manualDayPaidMinutesFor('holiday_off', 0)
+      : manualDayPaidMinutesFor(handKind, handHours);
+    const handGuarantee = nsGuaranteeApplies(handKind, handHours);
+    return (
+      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
+        <div className="bg-white rounded-lg max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden">
+          <div className="p-6 pb-0 shrink-0">
+            <h2 className="text-xl font-bold text-gray-900 mb-1">Added by hand</h2>
+            <p className="text-sm text-gray-600">
+              {format(parseLocalDate(fixDayRecord.date), 'EEEE, MMMM d, yyyy')}
+            </p>
+            <p className="text-sm text-gray-600 mt-2">
+              This day was added by hand because the app was never opened that day. It
+              counts in your pay totals only, and never in your averages, records, or
+              predictions. Entered hours are paid hours; no lunch comes out of them.
+            </p>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto px-6 py-6">
+            <div className="space-y-3">
+              <div className="mb-4">
+                <label className="label">What kind of day was it?</label>
+                <select
+                  value={handKind}
+                  onChange={(e) => setFixDayForm((f) => ({ ...f, manualKind: e.target.value }))}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white"
+                >
+                  {MANUAL_DAY_KINDS.map((k) => (
+                    <option key={k.id} value={k.id}>{k.label}</option>
+                  ))}
+                </select>
+              </div>
+
+              {handKind === 'holiday_off' ? (
+                <p className="text-sm text-gray-600">
+                  A holiday you did not work pays 8 hours of holiday leave pay.
+                </p>
+              ) : (
+                <Input
+                  label={handKind === 'annual' || handKind === 'sick'
+                    ? 'Hours you worked that day (0 if you took the whole day)'
+                    : 'Hours you worked'}
+                  type="number"
+                  step="0.25"
+                  min="0"
+                  max="16"
+                  value={fixDayForm.manualHours}
+                  onChange={(e) => setFixDayForm((f) => ({ ...f, manualHours: e.target.value }))}
+                />
+              )}
+
+              {handGuarantee && (
+                <div className="p-3 border border-blue-200 rounded-lg bg-blue-50">
+                  <p className="text-sm text-blue-900">
+                    Day-off guarantee: an NS day pays at least 8 hours, so this day
+                    counts 8 paid hours even though you worked {handHours}.
+                  </p>
+                </div>
+              )}
+
+              {handPaid != null && (
+                <p className="text-sm font-semibold text-gray-900">
+                  This day counts {Number((handPaid / 60).toFixed(2))} paid hours.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="p-6 pt-0 shrink-0 space-y-2">
+            <div className="flex gap-2">
+              <Button variant="secondary" className="flex-1" onClick={close} disabled={fixDaySaving || deletingHandDay}>
+                Cancel
+              </Button>
+              <Button
+                className="flex-1"
+                disabled={fixDaySaving || deletingHandDay || handPaid == null}
+                onClick={async () => {
+                  try {
+                    setSaving(true);
+                    await saveManualDay({
+                      routeId: fixDayRecord.routeId || currentRouteId,
+                      date: fixDayRecord.date,
+                      kind: handKind,
+                      hours: handKind === 'holiday_off' ? 0 : handHours,
+                    });
+                    await loadRouteHistory(currentRouteId);
+                    markSaved();
+                    close();
+                  } catch (e) {
+                    alert(e?.message || 'Failed to save day');
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              >
+                {fixDaySaving ? 'Saving...' : 'Save'}
+              </Button>
+            </div>
+            <Button
+              variant="danger"
+              className="w-full"
+              disabled={fixDaySaving || deletingHandDay}
+              onClick={async () => {
+                const ok = window.confirm(
+                  'Delete this added day?\n\nIt will stop counting in your pay totals. This cannot be undone.'
+                );
+                if (!ok) return;
+                try {
+                  setDeletingHandDay(true);
+                  await deleteManualDay(fixDayRecord);
+                  await loadRouteHistory(currentRouteId);
+                  markSaved();
+                  close();
+                } catch (e) {
+                  alert(e?.message || 'Failed to delete day');
+                } finally {
+                  setDeletingHandDay(false);
+                }
+              }}
+            >
+              {deletingHandDay ? 'Deleting...' : 'Delete this day'}
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">

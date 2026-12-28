@@ -1,5 +1,6 @@
 import { isNoLunch, shortDayReasonOf, lunchDeduction, grossDayMinutes } from './dayMarks.js';
 import { isSalvagedDay } from './recoveredDay.js';
+import { isManualDay } from './manualDay.js';
 
 // Merge Daily Timeline days from BOTH tables.
 //
@@ -66,6 +67,7 @@ export function emptyDay(date, routeId = null) {
     exclude_from_averages: false,
     exclusion_reason: null,
     salvaged: false,
+    manual_day: false,
     daily_log: null,
     no_lunch: false,
     short_day_reason: null,
@@ -103,6 +105,7 @@ export function mergeHistoryDays({ operationCodes = [], routeHistory = [], route
     // exclusion flag; the timeline reads the stamp to label it,
     // so a street-less day reads as salvaged, not broken.
     d.salvaged = isSalvagedDay(r);
+    d.manual_day = isManualDay(r);
     d.daily_log = r.daily_log || r.dailyLog || null;
     d.auxiliary_assistance = !!r.auxiliary_assistance;
     d.assistance_minutes = num(r.assistance_minutes);
@@ -162,7 +165,10 @@ export function mergeHistoryDays({ operationCodes = [], routeHistory = [], route
     const lunch = lunchByRoute ? num(lunchByRoute[d.route_id]) : num(lunchMinutes);
     d.lunch_minutes = lunchDeduction({ grossMinutes: d.gross_minutes, lunchMinutes: lunch, noLunch: d.no_lunch });
     d.total_minutes = d.gross_minutes - d.lunch_minutes;
-    if (d.total_minutes > 0) out.push(d);
+    // A day added by hand (checklist item 60) has no measured
+    // time by construction; it still shows, labeled, so the
+    // carrier can see it and reach it to edit or delete it.
+    if (d.total_minutes > 0 || d.manual_day) out.push(d);
   }
   return out.sort((a, b) => String(b.date).localeCompare(String(a.date)));
 }
