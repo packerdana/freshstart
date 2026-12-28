@@ -365,3 +365,107 @@ export function estimateWeekSoFar(profile, todayKey, todayMinutes, weekEntries, 
   }
   return { today, weekGross: estimateWeekPay(dayHours, rate), daysCounted };
 }
+
+/* ---------- Pay periods (Stats Paycheck card, .67) ----------
+   Carriers are paid biweekly, and until now the app had no
+   pay-period view anywhere: the EOD card speaks in today and
+   this week, the export only borrows the workweek to name a
+   preset range. A period total needs one known period start
+   date to anchor to, and guessing one would put wrong money on
+   screen (the Stats workweek card's fine print said exactly
+   that). The anchor below is derived, not guessed:
+
+   Dana's payday for the check covering this period fell on
+   Thursday Dec 31, 2026, because the regular Friday payday,
+   January 1, 2027, is a federal holiday and the check moved
+   a day early. A Friday payday pays the period that ended
+   the Friday before, so that check covers the period that
+   ran Saturday Dec 12 through Friday Dec 25, 2026, which is
+   USPS pay period 01-2027. Every period is 14 days, Saturday
+   through the second Friday, counted forward and backward
+   from that one Saturday. The Paycheck card prints each
+   period's date range, so a carrier can check the anchor
+   against a real pay stub; if it is ever off, this constant
+   is the only thing to fix. */
+export const PAY_PERIOD_ANCHOR = '2026-12-12';
+
+function dateFromKey(key) {
+  if (typeof key !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(key)) return null;
+  const d = new Date(key.slice(0, 10) + 'T00:00:00');
+  return isNaN(d) ? null : d;
+}
+
+function addDaysToKey(key, days) {
+  const d = dateFromKey(key);
+  if (!d) return '';
+  d.setDate(d.getDate() + days);
+  return localDateKey(d);
+}
+
+// The pay period containing a YYYY-MM-DD day: { index,
+// startKey, endKey }, where index counts periods from the
+// anchor period (the anchor period itself is 0, the one
+// before it is -1). Null for a day with no usable date.
+export function payPeriodFor(dateKey) {
+  const d = dateFromKey(dateKey);
+  const anchor = dateFromKey(PAY_PERIOD_ANCHOR);
+  if (!d || !anchor) return null;
+  const diffDays = Math.round((d - anchor) / 86400000);
+  const index = Math.floor(diffDays / 14);
+  const startKey = addDaysToKey(PAY_PERIOD_ANCHOR, index * 14);
+  return { index, startKey, endKey: addDaysToKey(startKey, 13) };
+}
+
+// The Stats Paycheck card's three totals (Dana, Dec 27, 2026:
+// the pay period is the missing unit, year-to-date second):
+// the current pay period so far, the previous pay period, and
+// the calendar year to date, each as estimated gross dollars,
+// paid minutes, and days counted. Every day runs the SAME path
+// as the EOD card and the pay export: dayPaidMinutes (the one
+// shared paid rule) priced by estimateDayPay at the carrier's
+// chart rate, split by the day's own date, so a figure here can
+// never disagree with the same day on those surfaces. Days
+// after todayKey never count (a period total is a so-far
+// total, and a future-dated row is a data error, not earnings),
+// and days the shared rule cannot price count 0 and are
+// skipped, the same gap the export discloses. Like the weekly
+// figure above, the period and year totals inherit the daily
+// split only: the weekly 40/56 guarantee and the beyond-60
+// tier are not layered on, the documented future refinement.
+// Returns null when pay is not configured (Dana's ruling: no
+// anniversary date, no estimate, and the card does not render
+// at all, exactly as the EOD card behaves).
+export function estimatePaycheckTotals(profile, entries, todayKey, lunchMinutes = LUNCH_MINUTES) {
+  if (!isPayConfigured(profile)) return null;
+  const rate = hourlyRateFor(profile);
+  if (!rate) return null;
+  const current = payPeriodFor(todayKey);
+  if (!current) return null;
+  const blank = () => ({ gross: 0, paidMinutes: 0, daysCounted: 0 });
+  const cur = { ...blank(), startKey: current.startKey, endKey: current.endKey };
+  const prev = {
+    ...blank(),
+    startKey: addDaysToKey(current.startKey, -14),
+    endKey: addDaysToKey(current.startKey, -1),
+  };
+  const year = Number(String(todayKey).slice(0, 4));
+  const ytd = { ...blank(), year };
+  const yearStartKey = String(todayKey).slice(0, 4) + '-01-01';
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const key = entryDateKey(entry);
+    if (!key || key > todayKey) continue;
+    const minutes = dayPaidMinutes(entry, lunchMinutes);
+    if (!(minutes > 0)) continue;
+    const est = estimateDayPay(minutes / 60, rate, key);
+    if (!est) continue;
+    const add = (bucket) => {
+      bucket.gross = roundCents(bucket.gross + est.gross);
+      bucket.paidMinutes += minutes;
+      bucket.daysCounted += 1;
+    };
+    if (key >= cur.startKey && key <= cur.endKey) add(cur);
+    else if (key >= prev.startKey && key <= prev.endKey) add(prev);
+    if (key >= yearStartKey) add(ytd);
+  }
+  return { rate, summaryLabel: paySummaryLabel(profile), current: cur, previous: prev, yearToDate: ytd };
+}

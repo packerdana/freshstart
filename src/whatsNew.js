@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.67',
+    date: 'December 27, 2026',
+    bullets: [
+      'Stats has a Paycheck section now: your estimated gross pay for the pay period you are in, the period before it, and your year to date, all on one card.',
+      'Pay periods run Saturday through the second Friday, and the card prints the dates it is counting, so you can check them against your pay stub.',
+      'Every figure is an estimate from your logged hours, before taxes and deductions, figured the same way as the Estimated Pay card and the pay export. Your real check still comes from the Postal Service.',
+    ],
+  },
+  {
     id: '2026.12.66',
     date: 'December 27, 2026',
     bullets: [

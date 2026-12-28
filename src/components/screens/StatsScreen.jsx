@@ -32,7 +32,8 @@ import { isSalvagedDay } from '../../utils/recoveredDay';
 import { isBeforeRouteChange, formatRouteChangeDate } from '../../utils/routeChange';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate } from '../../utils/offRoute';
-import { Clock, TrendingUp, Package, Timer, Target, Activity, Award, AlertTriangle, Shield, Trophy } from 'lucide-react';
+import { Clock, TrendingUp, Package, Timer, Target, Activity, Award, AlertTriangle, Shield, Trophy, DollarSign } from 'lucide-react';
+import { estimatePaycheckTotals, formatMoney } from '../../utils/payEstimate';
 
 function formatDurationMinutes(totalMinutes) {
   if (!Number.isFinite(totalMinutes)) return '--';
@@ -55,11 +56,20 @@ export default function StatsScreen() {
   // Recorded 732/736 by date: out of every clock-out accuracy number.
   const [offRouteMap, setOffRouteMap] = useState({});
   // Hours by Week needs more than the store's latest 90 rows can
-  // guarantee, so Stats reads 200 rows for that card only.
+  // guarantee, so Stats reads 200 rows for that card. The Paycheck
+  // card's year-to-date needs every logged day since January 1,
+  // so the same fetch asks for enough rows to reach January 1
+  // (at most one row per day), never fewer than the 200.
   const [hoursHistory, setHoursHistory] = useState(null);
   useEffect(() => {
     let cancelled = false;
-    if (currentRouteId) getRouteHistory(currentRouteId, 200)
+    const nowForLimit = new Date();
+    const daysSinceJan1 = Math.round(
+      (Date.UTC(nowForLimit.getFullYear(), nowForLimit.getMonth(), nowForLimit.getDate())
+        - Date.UTC(nowForLimit.getFullYear(), 0, 1)) / 86400000,
+    );
+    const historyLimit = Math.max(200, daysSinceJan1 + 1);
+    if (currentRouteId) getRouteHistory(currentRouteId, historyLimit)
       .then((rows) => { if (!cancelled && Array.isArray(rows)) setHoursHistory(rows); })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -285,6 +295,19 @@ export default function StatsScreen() {
   const overEight = useMemo(() => overEightByWeekday(history || [], new Date(), undefined, statsLunchMinutes, offRouteMap), [history, statsLunchMinutes, offRouteMap]);
   const weekHours = useMemo(() => workweekHours(hoursHistory || history || [], new Date(), offRouteMap, statsLunchMinutes), [hoursHistory, history, offRouteMap, statsLunchMinutes]);
   const hoursByWeek = useMemo(() => recentWorkweeks(hoursHistory || history || [], new Date(), 10, offRouteMap, statsLunchMinutes), [hoursHistory, history, offRouteMap, statsLunchMinutes]);
+
+  // Paycheck card (.67, checklist item 57): pay-period and
+  // year-to-date estimated gross, summed by payEstimate off the
+  // same deep history and the same lunch length as the cards
+  // above, so every figure agrees with the EOD Estimated Pay
+  // card and the pay export by construction. Null when pay is
+  // not configured (no table, step, and anniversary date, no
+  // estimate and no card, the EOD card's exact behavior).
+  const user = useAuthStore((state) => state.user);
+  const paycheck = useMemo(
+    () => estimatePaycheckTotals(loadSetupProfile(user), hoursHistory || history || [], getLocalDateString(), statsLunchMinutes),
+    [user, hoursHistory, history, statsLunchMinutes],
+  );
 
   const stats = useMemo(() => {
     try {
@@ -898,6 +921,80 @@ export default function StatsScreen() {
           A day marked No lunch taken keeps its full time.
         </p>
       </Card>
+
+      {/* Paycheck (checklist item 57, .67): the pay-period view
+          Dana went looking for on this screen. Estimated gross for
+          the pay period in progress, the one before it, and the
+          year to date, off the one shared paid rule, so the figures
+          agree with the EOD Estimated Pay card and the pay export.
+          The period math and its anchor live in utils/payEstimate.
+          Renders only when pay is configured, exactly like the
+          EOD card: no table, step, and anniversary date, no card. */}
+      {paycheck && (
+        <Card className="mb-4 bg-gradient-to-br from-green-50 to-emerald-50 border-2 border-green-200">
+          <div className="flex items-center gap-2 mb-1">
+            <DollarSign className="w-5 h-5 text-green-700" />
+            <h3 className="text-lg font-bold text-gray-900">Paycheck</h3>
+          </div>
+          <p className="text-sm text-gray-600 mb-3">
+            Estimated gross pay at {formatMoney(paycheck.rate)} an hour ({paycheck.summaryLabel}).
+            Pay periods run Saturday through the second Friday, and the dates below are the
+            periods being counted, so you can check them against your pay stub.
+          </p>
+          <div className="space-y-2">
+            <div className="bg-white/70 rounded-lg px-3 py-2">
+              <p className="text-sm text-gray-800">
+                <span className="font-semibold">This pay period so far:</span>{' '}
+                {format(parseLocalDate(paycheck.current.startKey), 'EEE MMM d, yyyy')} – {format(parseLocalDate(paycheck.current.endKey), 'EEE MMM d, yyyy')}
+              </p>
+              {paycheck.current.daysCounted > 0 ? (
+                <p className="text-sm text-gray-800 mt-0.5">
+                  <span className="text-base font-bold text-gray-900">{formatMoney(paycheck.current.gross)}</span>{' '}
+                  estimated · {formatDurationMinutes(paycheck.current.paidMinutes)} paid · {paycheck.current.daysCounted} day{paycheck.current.daysCounted === 1 ? '' : 's'} counted
+                </p>
+              ) : (
+                <p className="text-sm text-gray-700 mt-0.5">No completed days logged in this period yet.</p>
+              )}
+            </div>
+            <div className="bg-white/70 rounded-lg px-3 py-2">
+              <p className="text-sm text-gray-800">
+                <span className="font-semibold">Last pay period:</span>{' '}
+                {format(parseLocalDate(paycheck.previous.startKey), 'EEE MMM d, yyyy')} – {format(parseLocalDate(paycheck.previous.endKey), 'EEE MMM d, yyyy')}
+              </p>
+              {paycheck.previous.daysCounted > 0 ? (
+                <p className="text-sm text-gray-800 mt-0.5">
+                  <span className="text-base font-bold text-gray-900">{formatMoney(paycheck.previous.gross)}</span>{' '}
+                  estimated · {formatDurationMinutes(paycheck.previous.paidMinutes)} paid · {paycheck.previous.daysCounted} day{paycheck.previous.daysCounted === 1 ? '' : 's'} counted
+                </p>
+              ) : (
+                <p className="text-sm text-gray-700 mt-0.5">No completed days logged in that period.</p>
+              )}
+            </div>
+            <div className="bg-white/70 rounded-lg px-3 py-2">
+              <p className="text-sm text-gray-800">
+                <span className="font-semibold">Year to date ({paycheck.yearToDate.year}):</span>
+              </p>
+              {paycheck.yearToDate.daysCounted > 0 ? (
+                <p className="text-sm text-gray-800 mt-0.5">
+                  <span className="text-base font-bold text-gray-900">{formatMoney(paycheck.yearToDate.gross)}</span>{' '}
+                  estimated · {formatDurationMinutes(paycheck.yearToDate.paidMinutes)} paid · {paycheck.yearToDate.daysCounted} day{paycheck.yearToDate.daysCounted === 1 ? '' : 's'} counted
+                </p>
+              ) : (
+                <p className="text-sm text-gray-700 mt-0.5">No completed days logged yet this year.</p>
+              )}
+            </div>
+          </div>
+          <p className="text-xs text-gray-500 mt-3">
+            RouteWise pay figures are ESTIMATED. They are figured from your logged minutes and the
+            pay table and step in your RouteWise settings, the same way as the Estimated Pay card
+            on your End of Day report and the pay export in Settings. An estimate only, before
+            taxes and deductions; these are not official Postal Service pay figures, and your real
+            check comes from the Postal Service. Days that are not in this log (NS-day work, leave
+            or training not recorded here, and days with no usable times) are not counted, so
+            payroll can differ.
+          </p>
+        </Card>
+      )}
 
       <Card className="mb-4 bg-gradient-to-br from-slate-50 to-blue-50 border-2 border-slate-200">
         <div className="flex items-center justify-between mb-3">

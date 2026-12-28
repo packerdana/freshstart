@@ -34,6 +34,14 @@
 //    the Stats hours cards; the help-adjusted
 //    streetTimeNormalized figure is a modeling number and is
 //    never read for pay.
+//  - The Paycheck totals (.67, checklist item 57): pay periods
+//    are 14 days, Saturday through the second Friday, anchored
+//    on Saturday Dec 12, 2026 (the start of USPS pay period
+//    01-2027, derived in payEstimate.js from Dana's holiday-
+//    shifted Dec 31, 2026 payday). The current period so far,
+//    the previous period, and the calendar year to date sum the
+//    same dayPaidMinutes + estimateDayPay path as everything
+//    else, so a day prices identically on every surface.
 
 import assert from 'node:assert/strict';
 
@@ -52,6 +60,9 @@ import {
   dayPaidMinutes,
   estimateDayForProfile,
   estimateWeekSoFar,
+  PAY_PERIOD_ANCHOR,
+  payPeriodFor,
+  estimatePaycheckTotals,
 } from '../src/utils/payEstimate.js';
 import { paidHoursMinutesOfDay } from '../src/utils/routeStats.js';
 
@@ -295,6 +306,99 @@ assert.equal(week.weekGross, 1030.26, 'week: 320.08 (today) + 300.08 (Sat 450) +
 assert.equal(week.daysCounted, 3, 'today plus the two other recorded days this week');
 assert.equal(estimateWeekSoFar(full, '2026-12-23', 480, []).weekGross, 320.08,
   'no other days recorded: the week is today');
+
+// --- Pay periods: 14 days from the Dec 12, 2026 anchor ---
+assert.equal(PAY_PERIOD_ANCHOR, '2026-12-12', 'the anchor is Saturday Dec 12, 2026, start of USPS pay period 01-2027');
+assert.deepEqual(payPeriodFor('2026-12-12'), { index: 0, startKey: '2026-12-12', endKey: '2026-12-25' },
+  'the anchor day opens its own period');
+assert.deepEqual(payPeriodFor('2026-12-25'), { index: 0, startKey: '2026-12-12', endKey: '2026-12-25' },
+  'Dec 25, 2026 is the last day of the anchor period');
+assert.deepEqual(payPeriodFor('2026-12-26'), { index: 1, startKey: '2026-12-26', endKey: '2027-01-08' },
+  'Dec 26, 2026 starts the next period');
+assert.deepEqual(payPeriodFor('2026-12-27'), { index: 1, startKey: '2026-12-26', endKey: '2027-01-08' },
+  'the period containing Dec 27, 2026 runs Dec 26 to Jan 8 (the phone-check range)');
+assert.deepEqual(payPeriodFor('2027-01-08'), { index: 1, startKey: '2026-12-26', endKey: '2027-01-08' },
+  'Jan 8, 2027 is that period\'s second Friday');
+assert.deepEqual(payPeriodFor('2027-01-09'), { index: 2, startKey: '2027-01-09', endKey: '2027-01-22' },
+  'Jan 9, 2027 opens the following period');
+assert.deepEqual(payPeriodFor('2026-12-11'), { index: -1, startKey: '2026-11-28', endKey: '2026-12-11' },
+  'a pre-anchor date lands in the period before the anchor');
+assert.deepEqual(payPeriodFor('2026-01-03'), { index: -25, startKey: '2025-12-27', endKey: '2026-01-09' },
+  'deep pre-anchor dates still land on a Saturday-to-second-Friday period');
+assert.equal(payPeriodFor(''), null, 'no date, no period');
+assert.equal(payPeriodFor('not-a-date'), null, 'an unparseable date, no period');
+assert.equal(payPeriodFor(undefined), null, 'a missing date, no period');
+
+// --- Paycheck totals: current period, previous period, YTD ---
+// Fixtures mirror the CONVERTED history shape (camelCase fields,
+// dailyLog object), the way getRouteHistory hands rows to Stats.
+// An 8-paid-hour day at Step P is $320.08 under any split.
+const prevPeriodDay = { date: '2026-12-24', officeTime: 60, streetTime: 420, pmOfficeTime: 30, dailyLog: {} }; // 510 gross, 480 paid
+const currentPeriodDay = { date: '2026-12-26', officeTime: 60, streetTime: 420, pmOfficeTime: 30, dailyLog: {} }; // 480 paid
+const juneDay = { date: '2026-06-17', officeTime: 90, streetTime: 480, pmOfficeTime: 30, dailyLog: {} }; // 600 gross, 570 paid = 9.5h, $410.10
+const lastYearDay = { date: '2025-12-30', officeTime: 60, streetTime: 420, pmOfficeTime: 30, dailyLog: {} }; // 480 paid, wrong year and no live period
+const futureDay = { date: '2026-12-28', officeTime: 60, streetTime: 420, pmOfficeTime: 30, dailyLog: {} }; // after todayKey: never counts
+const zeroDay = { date: '2026-12-26', officeTime: 0, streetTime: 0, pmOfficeTime: 0, dailyLog: {} }; // nothing paid: skipped
+const totals = estimatePaycheckTotals(
+  full,
+  [prevPeriodDay, currentPeriodDay, juneDay, lastYearDay, futureDay, zeroDay],
+  '2026-12-27',
+);
+assert.equal(totals.rate, 40.01, 'totals price at the profile rate');
+assert.equal(totals.summaryLabel, 'Table 1, Step P');
+assert.deepEqual(
+  { startKey: totals.current.startKey, endKey: totals.current.endKey, gross: totals.current.gross, paidMinutes: totals.current.paidMinutes, daysCounted: totals.current.daysCounted },
+  { startKey: '2026-12-26', endKey: '2027-01-08', gross: 320.08, paidMinutes: 480, daysCounted: 1 },
+  'current period: only the Dec 26 day, the future and zero days excluded',
+);
+assert.deepEqual(
+  { startKey: totals.previous.startKey, endKey: totals.previous.endKey, gross: totals.previous.gross, paidMinutes: totals.previous.paidMinutes, daysCounted: totals.previous.daysCounted },
+  { startKey: '2026-12-12', endKey: '2026-12-25', gross: 320.08, paidMinutes: 480, daysCounted: 1 },
+  'previous period: the Dec 24 day in the anchor period',
+);
+assert.deepEqual(
+  { year: totals.yearToDate.year, gross: totals.yearToDate.gross, paidMinutes: totals.yearToDate.paidMinutes, daysCounted: totals.yearToDate.daysCounted },
+  { year: 2026, gross: 1050.26, paidMinutes: 1530, daysCounted: 3 },
+  'year to date: the June day plus both period days; the 2025 day is not in it',
+);
+// Agreement with the EOD card: Dana's Dec 21 Monday prices in the
+// totals exactly as estimateDayForProfile prices it for the card.
+const mondayTotals = estimatePaycheckTotals(full, [danaMonday], '2026-12-23');
+assert.equal(mondayTotals.current.gross, 529.13, 'Dec 21 Monday in the totals at the December split');
+assert.equal(mondayTotals.current.gross,
+  estimateDayForProfile(full, dayPaidMinutes(danaMonday), '2026-12-21').gross,
+  'the totals and the EOD card price the same day the same way');
+assert.equal(mondayTotals.current.daysCounted, 1);
+// A leave-filled day prices in the totals at its filled 480,
+// here in year-to-date (Dec 3 sits in a period before both live
+// periods, so the period buckets stay zero).
+const sickTotals = estimatePaycheckTotals(full, [dec3Sick], '2026-12-27');
+assert.equal(sickTotals.yearToDate.gross, 320.08, 'the Dec 3 sick day counts its filled 480 in year to date');
+assert.equal(sickTotals.yearToDate.paidMinutes, 480);
+assert.equal(sickTotals.current.daysCounted, 0, 'Dec 3 is in neither live period');
+assert.equal(sickTotals.previous.daysCounted, 0, 'Dec 3 is in neither live period');
+// Year to date sums only the current calendar year, even when
+// the current pay period straddles the boundary.
+const boundary = estimatePaycheckTotals(full, [
+  { date: '2026-12-30', officeTime: 60, streetTime: 420, pmOfficeTime: 30, dailyLog: {} },
+  { date: '2027-01-04', officeTime: 60, streetTime: 420, pmOfficeTime: 30, dailyLog: {} },
+], '2027-01-05');
+assert.equal(boundary.current.gross, 640.16, 'both straddle days are in the Dec 26 to Jan 8 period');
+assert.equal(boundary.current.daysCounted, 2);
+assert.deepEqual(
+  { year: boundary.yearToDate.year, gross: boundary.yearToDate.gross, daysCounted: boundary.yearToDate.daysCounted },
+  { year: 2027, gross: 320.08, daysCounted: 1 },
+  'year to date 2027 counts only the January day, not the December one in the same period',
+);
+// No configuration, no totals (the card does not render, exactly
+// as the EOD card behaves); an empty history is zeros, not null.
+assert.equal(estimatePaycheckTotals(noAnniversary, [currentPeriodDay], '2026-12-27'), null,
+  'no anniversary date: paycheck totals are null');
+assert.equal(estimatePaycheckTotals(null, [currentPeriodDay], '2026-12-27'), null, 'no profile: null');
+const emptyTotals = estimatePaycheckTotals(full, [], '2026-12-27');
+assert.equal(emptyTotals.current.gross, 0, 'empty history: zero current period');
+assert.equal(emptyTotals.current.startKey, '2026-12-26', 'empty history still names the period');
+assert.equal(emptyTotals.yearToDate.daysCounted, 0, 'empty history: zero year to date');
 
 // --- Money formatting ---
 assert.equal(formatMoney(320.08), '$320.08');

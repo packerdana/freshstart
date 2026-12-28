@@ -293,4 +293,50 @@ console.log('item 58 (records respect exclusions + packages record) ok');
 }
 console.log('item 58 follow-up (SPRs converted-shape fix) ok');
 
+// --- 7. The Paycheck section in Stats (item 57, .67) -------------
+// Dana went looking for a paycheck view in Stats and found none:
+// Stats carried Hours by Week in hours only, and pay dollars lived
+// on the EOD Estimated Pay card and the Settings pay export. The
+// Paycheck card sits next to Hours by Week (which is untouched
+// below: its heading and its own fine print still stand) and sums
+// the shared paid rule through payEstimate's paycheck totals.
+// Source pins here; the period math itself is pinned in
+// test-pay-estimate.mjs.
+{
+  assert.ok(statsScreen.includes('estimatePaycheckTotals'),
+    'StatsScreen sums the Paycheck card through estimatePaycheckTotals');
+  assert.ok(statsScreen.includes('>Paycheck</h3>'),
+    'the card is titled Paycheck, Dana\'s word');
+  assert.ok(statsScreen.includes('This pay period so far:'),
+    'the card shows the current pay period');
+  assert.ok(statsScreen.includes('Last pay period:'),
+    'the card shows the previous pay period');
+  assert.ok(statsScreen.includes('Year to date ('),
+    'the card shows the year to date');
+  assert.ok(statsScreen.includes('RouteWise pay figures are ESTIMATED.'),
+    'the estimate labeling matches the pay export\'s strength');
+  assert.ok(statsScreen.includes('before\n            taxes and deductions; these are not official Postal Service pay figures')
+    || statsScreen.includes('before taxes and deductions'),
+    'the card says before taxes and deductions');
+  assert.ok(statsScreen.includes('not official Postal Service pay figures'),
+    'the card says the figures are not official Postal Service pay figures');
+  assert.ok(statsScreen.includes('check them against your pay stub'),
+    'the card invites checking the printed period dates against a pay stub');
+  // Hours by Week stays as it was: heading and rows intact.
+  assert.ok(statsScreen.includes('Hours by week'),
+    'Hours by Week is still on Stats, untouched');
+  // The deep history fetch reaches January 1 for the year to
+  // date (at most one row per day), never fewer than 200 rows.
+  assert.ok(statsScreen.includes('daysSinceJan1'),
+    'the Stats history fetch sizes itself to reach January 1');
+
+  // What's New 2026.12.67 pinned, no em dashes.
+  assert.ok(RELEASES.some((r) => r.id === '2026.12.67'), 'What\'s New carries the 2026.12.67 release');
+  const whatsNewSrc67 = read('src/whatsNew.js');
+  const entry67 = whatsNewSrc67.slice(whatsNewSrc67.indexOf("id: '2026.12.67'"), whatsNewSrc67.indexOf("id: '2026.12.66'"));
+  assert.ok(!entry67.includes('—'), 'What\'s New 2026.12.67 has no em dashes');
+  assert.ok(entry67.includes('Paycheck'), 'What\'s New 2026.12.67 names the Paycheck section');
+}
+console.log('item 57 (Paycheck section in Stats) ok');
+
 console.log('test-stats-followups: all assertions passed');
