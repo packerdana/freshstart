@@ -1347,6 +1347,14 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
 
   const handleCompleteRouteClick = async () => {
     try {
+      // Auto-close an open package pickup (build .71): a forgotten
+      // pickup timer ends at the End Tour moment, capped there, so
+      // its interval never runs past the return and the day's
+      // record carries the pickup like any ended one.
+      if (useBreakStore.getState().pickupActive) {
+        await useBreakStore.getState().endPickup(null, Date.now());
+      }
+
       // ✅ NEW: Auto-end any active off-route timers first
       const activeOffRoute = await offRouteService.getActiveOffRouteSession();
       if (activeOffRoute) {

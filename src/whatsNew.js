@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.71',
+    date: 'December 28, 2026',
+    bullets: [
+      'New: a Package Pickup timer for big pickups. Tap Pickup on the Street bar or the Breaks tab when a pickup will take a while, and tap End Pickup when it is loaded.',
+      'While it runs, the waypoint timer pauses for that stretch and your street time keeps counting, so a 12 minute pickup no longer makes the drive to that stop look 12 minutes longer.',
+      'The pickup lands in your day\'s breaks and your day\'s record with its minutes and the stop\'s name, so if a supervisor asks what you were doing at that place for that long, the answer is right there.',
+      'Two pickups in a day are two entries, each with its own time. Forget to end one and End Tour closes it for you.',
+    ],
+  },
+  {
     id: '2026.12.70',
     date: 'December 28, 2026',
     bullets: [

@@ -17,15 +17,26 @@
 
 export const OFF_ROUTE_CODES = ['732', '736'];
 
+/** Package pickup rows (build .71, Dana, Dec 28, 2026): a timed
+ *  pickup's overlap comes out of the segment it fell inside at
+ *  learning-derivation time, the same subtraction off-route gets,
+ *  because twelve minutes loading a pickup is not twelve minutes
+ *  of driving. The code stays OUT of OFF_ROUTE_CODES on purpose:
+ *  that constant also drives street-time and accuracy exclusions,
+ *  and pickup minutes are legitimate 721 street time that must
+ *  stay in the day's street time, pay, and accuracy. Only the
+ *  learning carve-out (carveOutByDate below) reads both sets. */
+export const PICKUP_CODES = ['PKUP'];
+
 /** Sane ended segments as merged [startMs, endMs] intervals, plus
  *  duration-only minutes for rows with no usable timestamps.
  *  Overlapping timers count once. A forgotten timer (>12 h) is not
  *  trusted as extra work. */
-export function offRouteIntervals(rows = []) {
+export function codeIntervals(rows = [], codes = OFF_ROUTE_CODES) {
   const intervals = [];
   let durationOnlyMinutes = 0;
   for (const r of rows || []) {
-    if (!OFF_ROUTE_CODES.includes(String(r?.code))) continue;
+    if (!codes.includes(String(r?.code))) continue;
     const s = r.start_time ? new Date(r.start_time).getTime() : NaN;
     const e = r.end_time ? new Date(r.end_time).getTime() : NaN;
     if (Number.isFinite(s) && Number.isFinite(e) && e > s && e - s <= 12 * 3600000) {
@@ -48,6 +59,16 @@ export function offRouteIntervals(rows = []) {
   return { intervals: merged, durationOnlyMinutes };
 }
 
+export function offRouteIntervals(rows = []) {
+  return codeIntervals(rows, OFF_ROUTE_CODES);
+}
+
+/** Pickup intervals only (build .71): the pickup rows' overlap,
+ *  kept separate so nothing but the learning carve-out reads it. */
+export function pickupIntervals(rows = []) {
+  return codeIntervals(rows, PICKUP_CODES);
+}
+
 export function offRouteMinutes(rows = []) {
   const { intervals, durationOnlyMinutes } = offRouteIntervals(rows);
   const mins = intervals.reduce((sum, [s, e]) => sum + (e - s) / 60000, 0) + durationOnlyMinutes;
@@ -67,6 +88,45 @@ export function offRouteByDate(rows = []) {
     if (minutes > 0) out[date] = { minutes, intervals: offRouteIntervals(dayRows).intervals };
   }
   return out;
+}
+
+/**
+ * The learning carve-out map (build .71): off-route AND pickup
+ * intervals by date, merged, for waypointHistoryService's segment
+ * derivation. A segment's learned duration loses its overlap with
+ * either set, each minute counted once even where a pickup and an
+ * off-route interval overlap. This map is for segment learning
+ * ONLY: street time, pay, and accuracy keep reading offRouteByDate
+ * and the saved street_time, which never contained off-route and
+ * always contained pickup minutes.
+ */
+export function carveOutByDate(rows = []) {
+  const CARVE_CODES = [...OFF_ROUTE_CODES, ...PICKUP_CODES];
+  const grouped = {};
+  for (const r of rows || []) {
+    if (!r?.date || !CARVE_CODES.includes(String(r.code))) continue;
+    (grouped[r.date] ||= []).push(r);
+  }
+  const out = {};
+  for (const [date, dayRows] of Object.entries(grouped)) {
+    const { intervals, durationOnlyMinutes } = codeIntervals(dayRows, CARVE_CODES);
+    const minutes = Math.round(
+      intervals.reduce((sum, [s, e]) => sum + (e - s) / 60000, 0) + durationOnlyMinutes
+    );
+    if (minutes > 0) out[date] = { minutes, intervals };
+  }
+  return out;
+}
+
+/** History day-detail label for one pickup row (build .71): the
+ *  stop captured automatically when the timer started, named the
+ *  way helpingSegmentLabel names a helped route. Null when the
+ *  row is not a pickup or no stop was captured. */
+export function pickupSegmentLabel(row) {
+  if (!PICKUP_CODES.includes(String(row?.code))) return null;
+  const name = metadataOf(row).stop_name;
+  const s = typeof name === 'string' ? name.trim() : '';
+  return s ? `Pickup at ${s}` : null;
 }
 
 /**
