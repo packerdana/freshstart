@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.70',
+    date: 'December 28, 2026',
+    bullets: [
+      'Fixed: a stop could lose its expected time, and take your return-to-office estimate with it, over a stray space in its saved name. Stop names are matched the same with or without stray spaces now, and new stops are saved clean.',
+      'If a stretch between stops has no time on your recent days but your route ran it before, that stretch is now figured from its own average across your route\'s whole history, so your times run all the way to Return to Post Office again. The Street screen says when a stop was priced that way.',
+      'A stop your route has never timed gets your route\'s typical stretch time on a route with real history behind it, marked as the stand-in it is. On a brand-new route the app still says it does not know yet, the way it always has.',
+    ],
+  },
+  {
     id: '2026.12.69',
     date: 'December 28, 2026',
     bullets: [

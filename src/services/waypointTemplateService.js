@@ -23,11 +23,17 @@ export const getTemplatesForRoute = async (routeId) => {
   }
 };
 
+// Saved stop names are stored trimmed (build .70, Dec 28, 2026),
+// same rule as the daily rows in waypointsService: no new row
+// reintroduces a stray trailing space.
+const trimTemplateName = (row) =>
+  row && typeof row.name === 'string' ? { ...row, name: row.name.trim() } : row;
+
 export const createTemplate = async (templateData) => {
   try {
     const { data, error } = await supabase
       .from('waypoint_templates')
-      .insert([templateData])
+      .insert([trimTemplateName(templateData)])
       .select()
       .single();
 
@@ -43,7 +49,7 @@ export const updateTemplate = async (templateId, updates) => {
   try {
     const { data, error } = await supabase
       .from('waypoint_templates')
-      .update({ ...updates, updated_at: new Date().toISOString() })
+      .update({ ...trimTemplateName(updates), updated_at: new Date().toISOString() })
       .eq('id', templateId)
       .select()
       .single();
@@ -90,7 +96,7 @@ export const bulkCreateTemplates = async (templates) => {
   try {
     const { data, error } = await supabase
       .from('waypoint_templates')
-      .insert(templates)
+      .insert((templates || []).map(trimTemplateName))
       .select();
 
     if (error) throw error;
@@ -107,7 +113,7 @@ export const saveCurrentWaypointsAsTemplate = async (routeId, waypoints) => {
 
     const templates = waypoints.map(wp => ({
       route_id: routeId,
-      name: wp.address,
+      name: typeof wp.address === 'string' ? wp.address.trim() : wp.address,
       sequence_number: wp.sequence_number,
       notes: wp.notes
     }));
@@ -142,7 +148,7 @@ export const instantiateTemplates = async (routeId, date = null) => {
     const waypoints = templates.map(template => ({
       route_id: routeId,
       date: targetDate,
-      address: template.name,
+      address: typeof template.name === 'string' ? template.name.trim() : template.name,
       sequence_number: template.sequence_number,
       notes: template.notes,
       status: 'pending',
