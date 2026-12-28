@@ -30,6 +30,9 @@ export default function EndOfTourPredictionCard({ prediction, routeStartTime, ro
   const breakType = useBreakStore((state) => state.breakType);
   const todaysBreaks = useBreakStore((state) => state.todaysBreaks);
   const breakEvents = useBreakStore((state) => state.breakEvents || []);
+  // Today's stops, for the usual-pause picture: an anchored break or
+  // lunch counts as taken once its stop is completed (build .72).
+  const waypoints = useRouteStore((state) => state.waypoints);
   const completeLunch = useBreakStore((state) => state.completeLunch);
   const completeBreak = useBreakStore((state) => state.completeBreak);
   
@@ -43,9 +46,16 @@ export default function EndOfTourPredictionCard({ prediction, routeStartTime, ro
   
   // Prediction calculations — shared with the Waypoints screen's next
   // stop card (utils/endOfTour) so both always show the same number.
+  // The anchor picture goes in too (.72): the route's usual pauses
+  // plus today's stops, so an anchored pause the carrier has already
+  // passed comes out of the late number.
   const predictions = useMemo(
-    () => computeEndOfTourTimes(prediction, routeStartTime, breakEvents),
-    [prediction, routeStartTime, breakEvents]
+    () =>
+      computeEndOfTourTimes(prediction, routeStartTime, breakEvents, {
+        usualPauses: routeConfig?.usualPauses ?? null,
+        waypoints,
+      }),
+    [prediction, routeStartTime, breakEvents, routeConfig, waypoints]
   );
 
   // Update time every 10 seconds for real-time updates
@@ -54,15 +64,30 @@ export default function EndOfTourPredictionCard({ prediction, routeStartTime, ro
     return () => clearInterval(timer);
   }, []);
 
+  // Displayed taken state (.72): the store's flags say what was
+  // RECORDED (they feed the recorded-pause logic and stay untouched);
+  // the credited-slot set from the shared computation adds the
+  // usual pauses already passed, so the status line shows an
+  // anchored break as done without writing anything back to the
+  // break store.
+  const creditedSlots = useMemo(
+    () => new Set(predictions.creditedSlots || []),
+    [predictions]
+  );
+  const lunchShownTaken = lunchTaken || creditedSlots.has('lunch');
+  const break1ShownTaken = break1Taken || creditedSlots.has('break1');
+  const break2ShownTaken = break2Taken || creditedSlots.has('break2');
+  const allBreaksShownTaken = lunchShownTaken && break1ShownTaken && break2ShownTaken;
+
   // Calculate break/lunch display text
   // FIXED: Now shows USPS allocation tracking (Lunch, Break #1, Break #2)
   const breakLunchStatus = useMemo(() => {
-    const lunchStatus = lunchTaken ? '✓ Lunch done' : '☐ Lunch';
-    const break1Status = break1Taken ? '✓ Break #1 done' : '☐ Break #1';
-    const break2Status = break2Taken ? '✓ Break #2 done' : '☐ Break #2';
-    
+    const lunchStatus = lunchShownTaken ? '✓ Lunch done' : '☐ Lunch';
+    const break1Status = break1ShownTaken ? '✓ Break #1 done' : '☐ Break #1';
+    const break2Status = break2ShownTaken ? '✓ Break #2 done' : '☐ Break #2';
+
     return `${lunchStatus} • ${break1Status} • ${break2Status}`;
-  }, [lunchTaken, break1Taken, break2Taken]);
+  }, [lunchShownTaken, break1ShownTaken, break2ShownTaken]);
 
   // Warning: check if remaining break/lunch time will push finish past config "usual out"
   const shouldWarn = useMemo(() => {
@@ -247,7 +272,7 @@ export default function EndOfTourPredictionCard({ prediction, routeStartTime, ro
 
             {/* Prediction Details */}
             {/* Show range only if breaks remain. Once all breaks used, show single prediction. */}
-            {!(lunchTaken && break1Taken && break2Taken) ? (
+            {!allBreaksShownTaken ? (
               <div className="grid grid-cols-2 gap-3 text-xs">
                 <div className="bg-gray-50 border border-gray-200 rounded p-2">
                   <div className="text-gray-600 font-semibold">Earliest</div>
@@ -278,7 +303,7 @@ export default function EndOfTourPredictionCard({ prediction, routeStartTime, ro
             )}
 
             {/* Warning Banner - only show if breaks remain and would push past expected out time */}
-            {shouldWarn && !(lunchTaken && break1Taken && break2Taken) && (
+            {shouldWarn && !allBreaksShownTaken && (
               <div className="bg-amber-100 border border-amber-300 rounded p-3 flex gap-3">
                 <AlertCircle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
                 <div className="text-sm text-amber-900">
@@ -292,7 +317,7 @@ export default function EndOfTourPredictionCard({ prediction, routeStartTime, ro
             )}
 
             {/* Smart Tips */}
-            {!(lunchTaken && break1Taken && break2Taken) ? (
+            {!allBreaksShownTaken ? (
               <div className="text-xs text-gray-600 bg-gray-50 rounded p-2 italic">
                 💡 Tip: Take breaks during your route to keep your earliest time stable
               </div>

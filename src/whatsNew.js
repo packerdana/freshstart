@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.72',
+    date: 'December 28, 2026',
+    bullets: [
+      'Fixed: your usual breaks and lunch now count in the End of Tour late time once you have passed the stop they sit after, even when you never ran a timer for them.',
+      'Before this fix, a usual break you had already taken stayed in the late number all day, so the late end ran long by that break: a first break taken before the first stop now drops the late end by its 10 minutes as soon as you leave the post office, and lunch drops it by 30 once you pass the lunch stop.',
+      'The break and lunch status on the End of Tour card now shows a usual break or lunch as done once you have passed its stop.',
+      'The early end of the range does not change: your usual pauses were already inside it.',
+    ],
+  },
+  {
     id: '2026.12.71',
     date: 'December 28, 2026',
     bullets: [

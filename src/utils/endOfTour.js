@@ -1,3 +1,10 @@
+import {
+  BEFORE_FIRST_STOP,
+  USUAL_PAUSE_SLOTS,
+  normalizeUsualPauses,
+  recordedPauseSlots,
+} from './usualPauses.js';
+
 /**
  * endOfTour — shared End of Tour (clock-out) computation.
  *
@@ -10,19 +17,94 @@
  *               time + 45 min standard office allowance.
  *   earliest  = base (remaining breaks/lunch taken during the route)
  *   latest    = base + remaining break/lunch minutes (50 total:
- *               30 lunch + 2× 10 breaks, minus what breakEvents record
- *               as already taken)
+ *               30 lunch + 2× 10 breaks, minus what is already taken)
+ *
+ * "Already taken" is two things, never double-counted:
+ *   - pauses RECORDED today (timer or manual check-off), credited at
+ *     their recorded seconds out of breakEvents, as always. Every
+ *     recorded pause writes exactly one event (the Dec 22, 2026
+ *     one-break-one-record rule): a timer break is kind 'break'
+ *     (tagged with its allocation slot), a manual slot check-off is
+ *     kind 'break1' / 'break2', lunch is kind 'lunch' — the sum
+ *     below counts all four kinds, and one event carries one kind,
+ *     so a recorded pause is credited exactly once; and
+ *   - the route's USUAL pauses (utils/usualPauses anchors), credited
+ *     at their standard minutes (break 10, lunch 30) once the carrier
+ *     has completed the stop the pause sits after (build .72, Dana,
+ *     Dec 28, 2026: "correct the late number... that's the whole
+ *     point of putting that in"). A usual first break before the
+ *     first stop (BEFORE_FIRST_STOP) counts as passed once the
+ *     Leave Post Office stop (sequence 0) is completed. A slot that
+ *     is both recorded and anchored-passed is credited once, on the
+ *     recorded path.
+ *
+ * Anchors reach this function ONLY as this allowance credit. They
+ * add no pause seconds anywhere: the recorded-pause display shift
+ * stays recording-based (the Dec 17 double-count rule — the usual
+ * pause is already inside the learned segment times), and the
+ * earliest (headline) time is untouched by anchors, per Dana's
+ * decision to correct the late number only.
  *
  * @param {object} prediction      Object with returnToPOTime (Date),
  *                                 returnToPOMinutes, and/or streetTime.
  * @param {string|Date} routeStartTime  "HH:MM" or a Date.
  * @param {Array} breakEvents      breakStore events ({ kind, seconds }).
+ * @param {object} [anchorPicture] Optional { usualPauses, waypoints }:
+ *                                 the route's usual-pause anchors (any
+ *                                 raw shape) and today's waypoint rows
+ *                                 ({ sequence_number, status }). Absent,
+ *                                 the computation is exactly the
+ *                                 recorded-only one from before .72.
  * @returns {{ baseClock: Date|null, earliest: Date|null, latest: Date|null,
- *             remainingBreakLunchMinutes: number, completedBreakMinutes: number }}
+ *             remainingBreakLunchMinutes: number,
+ *             completedBreakMinutes: number,
+ *             anchoredBreakMinutes: number,
+ *             creditedSlots: string[] }}
+ *   completedBreakMinutes is the RECORDED total only;
+ *   anchoredBreakMinutes is the usual-pause credit on top of it;
+ *   creditedSlots is every slot (recorded or anchored-passed) the
+ *   card may show as taken.
  */
-export function computeEndOfTourTimes(prediction, routeStartTime, breakEvents = []) {
+
+/** Standard minutes per usual-pause slot, the allowance's own table. */
+export const USUAL_PAUSE_STANDARD_MINUTES = { break1: 10, lunch: 30, break2: 10 };
+
+const sequenceCompleted = (rows, seq) =>
+  rows.some((w) => Number(w?.sequence_number) === seq && w?.status === 'completed');
+
+/**
+ * Which usual-pause slots are anchored AND already passed today:
+ * the anchored stop is completed. A BEFORE_FIRST_STOP mark is
+ * passed once sequence 0 (Leave Post Office) is completed. An
+ * anchor whose stop is not in today's list, or not completed yet,
+ * is not passed. Positions only — no minutes live here.
+ */
+export function anchoredPassedSlots(usualPauses, waypoints) {
+  const anchors = normalizeUsualPauses(usualPauses);
+  const rows = Array.isArray(waypoints) ? waypoints : [];
+  const passed = [];
+  for (const slot of USUAL_PAUSE_SLOTS) {
+    const seq = anchors[slot];
+    if (seq == null) continue;
+    const isPassed = seq === BEFORE_FIRST_STOP
+      ? sequenceCompleted(rows, 0)
+      : sequenceCompleted(rows, seq);
+    if (isPassed) passed.push(slot);
+  }
+  return passed;
+}
+
+export function computeEndOfTourTimes(prediction, routeStartTime, breakEvents = [], anchorPicture = null) {
   if (!prediction || !routeStartTime) {
-    return { baseClock: null, earliest: null, latest: null, remainingBreakLunchMinutes: 0, completedBreakMinutes: 0 };
+    return {
+      baseClock: null,
+      earliest: null,
+      latest: null,
+      remainingBreakLunchMinutes: 0,
+      completedBreakMinutes: 0,
+      anchoredBreakMinutes: 0,
+      creditedSlots: [],
+    };
   }
 
   let startMs = null;
@@ -53,14 +135,29 @@ export function computeEndOfTourTimes(prediction, routeStartTime, breakEvents = 
   const breakMinutesTotal = 20; // 2× 10-min breaks
 
   const completedBreakSeconds = (breakEvents || []).reduce((sum, b) => {
-    if (b.kind === 'break' || b.kind === 'lunch') {
+    if (b.kind === 'break' || b.kind === 'lunch' || b.kind === 'break1' || b.kind === 'break2') {
       return sum + (b.seconds || 0);
     }
     return sum;
   }, 0);
   const completedBreakMinutes = completedBreakSeconds / 60;
 
-  const remainingBreakLunchMinutes = (lunchMinutesTotal + breakMinutesTotal) - completedBreakMinutes;
+  // Usual-pause credit (.72): a slot already recorded today stays on
+  // the recorded path above and is never credited twice; a slot that
+  // is only anchored is credited at its standard minutes once its
+  // position is behind the last completed stop.
+  const creditedSlots = new Set(recordedPauseSlots(breakEvents || []));
+  let anchoredBreakMinutes = 0;
+  if (anchorPicture) {
+    for (const slot of anchoredPassedSlots(anchorPicture.usualPauses, anchorPicture.waypoints)) {
+      if (creditedSlots.has(slot)) continue;
+      anchoredBreakMinutes += USUAL_PAUSE_STANDARD_MINUTES[slot];
+      creditedSlots.add(slot);
+    }
+  }
+
+  const remainingBreakLunchMinutes =
+    (lunchMinutesTotal + breakMinutesTotal) - completedBreakMinutes - anchoredBreakMinutes;
 
   const earliestClock = new Date(baseClock);
   const latestClock = new Date(baseClock.getTime() + Math.max(0, remainingBreakLunchMinutes) * 60 * 1000);
@@ -71,5 +168,7 @@ export function computeEndOfTourTimes(prediction, routeStartTime, breakEvents = 
     latest: latestClock,
     remainingBreakLunchMinutes: Math.max(0, remainingBreakLunchMinutes),
     completedBreakMinutes,
+    anchoredBreakMinutes,
+    creditedSlots: [...creditedSlots],
   };
 }

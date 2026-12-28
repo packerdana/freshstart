@@ -456,9 +456,15 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
       computeEndOfTourTimes(
         endOfTourPrediction,
         departureTimeStr || routeConfig?.startTime || '07:30',
-        breakEvents
+        breakEvents,
+        // Usual-pause credit (.72): same anchor picture the End of
+        // Tour card uses, so the two numbers never disagree.
+        {
+          usualPauses: routeConfig?.usualPauses ?? null,
+          waypoints,
+        }
       ),
-    [endOfTourPrediction, departureTimeStr, routeConfig, breakEvents]
+    [endOfTourPrediction, departureTimeStr, routeConfig, breakEvents, waypoints]
   );
 
   // Next Stop Card (Dana, Dec 22, 2026): the big card at the top of
