@@ -7,6 +7,7 @@ import useBreakStore from '../../stores/breakStore';
 import useRouteStore from '../../stores/routeStore';
 import useAuthStore from '../../stores/authStore';
 import { getLocalDateString } from '../../utils/time';
+import { hasLoadSessionToday } from '../../utils/loadDay';
 
 export default function BreaksScreen() {
   const alarmActive = useBreakStore((state) => state.alarmActive);
@@ -25,6 +26,7 @@ export default function BreaksScreen() {
   const loadTruckTime = useBreakStore((state) => state.loadTruckTime);
   const loadTruckPackageCount = useBreakStore((state) => state.loadTruckPackageCount);
   const loadTruckWarning = useBreakStore((state) => state.loadTruckWarning);
+  const loadDay = useBreakStore((state) => state.loadDay);
 
   const startLunch = useBreakStore((state) => state.startLunch);
   const endLunch = useBreakStore((state) => state.endLunch);
@@ -369,6 +371,11 @@ export default function BreaksScreen() {
               value={packageCount}
               onChange={(e) => setPackageCount(e.target.value)}
             />
+            {hasLoadSessionToday(loadDay, getLocalDateString()) && (
+              <p className="text-xs text-gray-500">
+                Second load today: enter the new TOTAL package count. Load time from both loads counts.
+              </p>
+            )}
             <Button
               onClick={handleStartLoadTruck}
               className="w-full bg-green-600 hover:bg-green-700"

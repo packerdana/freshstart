@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.69',
+    date: 'December 28, 2026',
+    bullets: [
+      'A second hamper of parcels after you already loaded? Start the Load Truck timer again and enter the new TOTAL package count for the day.',
+      'Load time from both loads counts toward your street time now, all of it, not just the last load.',
+      'Your load history learns the day once, at the full count and the combined time, so your expected load times stay honest.',
+    ],
+  },
+  {
     id: '2026.12.68',
     date: 'December 27, 2026',
     bullets: [

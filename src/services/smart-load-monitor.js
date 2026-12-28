@@ -128,6 +128,43 @@ export class SmartLoadMonitor {
     }
   }
 
+  // Remove every loading_history row this user saved today (local
+  // date). Build .69 (Dana, Dec 28, 2026): when a carrier loads a
+  // second hamper the same day, endLoadTruck deletes today's earlier
+  // rows and then saves ONE merged row (latest total count, combined
+  // minutes), so the load-time fit learns the day once and never sees
+  // a partial session paired with the full day's count. The in-memory
+  // history is pruned to match.
+  async deleteTodaysLoadingEntries(userId) {
+    try {
+      const start = new Date();
+      start.setHours(0, 0, 0, 0);
+      const end = new Date(start);
+      end.setDate(end.getDate() + 1);
+
+      const { error } = await supabase
+        .from('loading_history')
+        .delete()
+        .eq('user_id', userId)
+        .gte('created_at', start.toISOString())
+        .lt('created_at', end.toISOString());
+
+      if (error) throw error;
+
+      const startMs = start.getTime();
+      const endMs = end.getTime();
+      this.loadingHistory = (this.loadingHistory || []).filter((e) => {
+        const t = new Date(e.created_at).getTime();
+        return !(t >= startMs && t < endMs);
+      });
+
+      return true;
+    } catch (error) {
+      console.error('Error deleting today\'s loading entries:', error);
+      return false;
+    }
+  }
+
   // Which pool an expected-load estimate draws on (Dana, Dec 14, 2026):
   // on a December day with at least MIN_DECEMBER_LOAD_ENTRIES December
   // entries (any year — December pools across years, like December
