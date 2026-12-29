@@ -70,6 +70,8 @@ export const saveBreakState = async (breakState) => {
         pickupStartTime: breakState.pickupStartTime || null,
         pickupStopName: breakState.pickupStopName || null,
         pickupStopSequence: breakState.pickupStopSequence ?? null,
+        pickupPrevStopName: breakState.pickupPrevStopName || null,
+        pickupPrevStopSequence: breakState.pickupPrevStopSequence ?? null,
         // Accumulated paused seconds for waypoint predictions (lunch + breaks only)
         waypointPausedSeconds: breakState.waypointPausedSeconds || 0,
         // Detailed events so we can adjust expected times per waypoint

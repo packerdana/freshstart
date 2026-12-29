@@ -836,10 +836,11 @@ export default function StreetTimeHistoryScreen() {
                                           {helpingSegmentLabel(code)}
                                         </div>
                                       )}
-                                      {/* Package pickup, named (build .71): a PKUP
-                                          segment says which stop it was picked
-                                          up at, captured when the timer started,
-                                          so the record answers "what were you
+                                      {/* Package pickup, named (build .71, stretch
+                                          wording .75): a PKUP segment names the
+                                          stretch it fell on, between the stops
+                                          captured when the timer started, so
+                                          the record answers "what were you
                                           doing there that long" by itself. */}
                                       {pickupSegmentLabel(code) && (
                                         <div className="text-xs font-semibold text-gray-700 mt-0.5">

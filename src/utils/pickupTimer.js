@@ -15,10 +15,11 @@
  *  - One tap starts it, one tap ends it, from the Street bar
  *    (beside Fuel) or the Breaks screen card. No typing, no piece
  *    count, no forgotten-timer nudge in v1.
- *  - At start, the next pending stop's name and sequence are
- *    captured automatically, so the record names the place with
- *    zero extra taps. A pickup with no pending stop still times
- *    and still carves out; it just has no name.
+ *  - At start, the stops on both sides are captured automatically:
+ *    the last completed stop behind the pickup and the next
+ *    pending stop ahead of it, so the record names the stretch
+ *    with zero extra taps. A pickup with no pending stop still
+ *    times and still carves out; it just has no name.
  *  - Ending appends a break event of kind 'pickup' (which drops
  *    the segment it fell inside from the live pace evidence,
  *    through computeLivePace's break-overlap rule) and writes an
@@ -37,7 +38,21 @@
  *  - A forgotten timer is corrected the way breaks are: an
  *    override duration on end (mirroring endBreak), and End Tour
  *    auto-closes an open pickup, capped at the End Tour moment.
+ *
+ * Naming (build .75, Dana, Dec 28, 2026): the pickup is named
+ * for the STRETCH it fell on, never for one stop. A customer
+ * can request a pickup anywhere between two waypoints, so the
+ * .71 wording ("Package pickup at <next stop>") could put an
+ * address in the record where the pickup never happened, and a
+ * wrong address is worse than none when a supervisor reads it.
+ * Both neighbors are captured at start, and every surface
+ * renders "Package pickup between <last completed stop> and
+ * <next stop>" (or "before <next stop>" when no stop has been
+ * completed yet). Rows written before .75 carry only the next
+ * stop and keep their old rendering; nothing is rewritten.
  */
+
+import { trimStopName } from '../services/similarWaypointService.js';
 
 export const PICKUP_CODE = 'PKUP';
 export const PICKUP_LABEL = 'Package Pickup';
@@ -58,6 +73,52 @@ export function nextPendingPickupStop(waypoints) {
     name: w.address || w.name || null,
     sequence: Number.isFinite(Number(w.sequence_number)) ? Number(w.sequence_number) : null,
   };
+}
+
+/**
+ * The last completed stop, the other end of the stretch a
+ * pickup fell on (build .75): completed stops in sequence
+ * order, last one wins. Returns { name, sequence } or null
+ * when no stop has been completed yet.
+ */
+export function lastCompletedPickupStop(waypoints) {
+  const completed = (Array.isArray(waypoints) ? waypoints : [])
+    .filter((w) => w && w.status === 'completed')
+    .sort((a, b) => Number(a.sequence_number || 0) - Number(b.sequence_number || 0));
+  if (!completed.length) return null;
+  const w = completed[completed.length - 1];
+  return {
+    name: w.address || w.name || null,
+    sequence: Number.isFinite(Number(w.sequence_number)) ? Number(w.sequence_number) : null,
+  };
+}
+
+/**
+ * Both neighbors of a pickup, captured at start (build .75):
+ * { prev, next }, either of which can be null. startPickup
+ * stores both; the pickup object everywhere downstream carries
+ * them as stopName/stopSequence (next) and prevStopName/
+ * prevStopSequence (last completed).
+ */
+export function pickupNeighbors(waypoints) {
+  return {
+    prev: lastCompletedPickupStop(waypoints),
+    next: nextPendingPickupStop(waypoints),
+  };
+}
+
+/**
+ * The place phrase for a pickup (build .75): the stretch it
+ * fell on. Both neighbors known: "between A and B". Only the
+ * next stop: "before B". No next stop: null, no place claimed
+ * at all. Names go through trimStopName (.70), so a stored
+ * trailing space never prints.
+ */
+export function pickupPlacePhrase(pickup) {
+  const next = trimStopName(pickup?.stopName || '');
+  if (!next) return null;
+  const prev = trimStopName(pickup?.prevStopName || '');
+  return prev ? `between ${prev} and ${next}` : `before ${next}`;
 }
 
 /**
@@ -105,17 +166,19 @@ export function resolvePickupEnd({ startTime, now, overrideMinutes = null, capEn
  */
 export function pickupBreakEvent(pickup, resolved) {
   const minutes = resolved?.minutes ?? 0;
-  const stopName = pickup?.stopName || null;
+  const place = pickupPlacePhrase(pickup);
   return {
     kind: 'pickup',
-    label: stopName
-      ? `${PICKUP_LABEL} at ${stopName} (${minutes}m)`
+    label: place
+      ? `${PICKUP_LABEL} ${place} (${minutes}m)`
       : `${PICKUP_LABEL} (${minutes}m)`,
     startTime: resolved.startTime,
     endTime: resolved.endTime,
     seconds: resolved.seconds,
-    stopName,
+    stopName: pickup?.stopName || null,
     stopSequence: pickup?.stopSequence ?? null,
+    prevStopName: pickup?.prevStopName || null,
+    prevStopSequence: pickup?.prevStopSequence ?? null,
   };
 }
 
@@ -129,19 +192,23 @@ export function pickupTodaysBreaksEntry(resolved) {
   };
 }
 
-/** operation_codes code_name for a pickup row. The stop's name
- *  rides the metadata, not the name: the row reads the same for
- *  every carrier, and History names the place from the metadata
- *  (pickupSegmentLabel in utils/offRoute.js). */
+/** operation_codes code_name for a pickup row. The stretch's
+ *  names ride the metadata, not the name: the row reads the
+ *  same for every carrier, and History names the stretch from
+ *  the metadata (pickupSegmentLabel in utils/offRoute.js). */
 export function pickupOpCodeName() {
   return PICKUP_LABEL;
 }
 
-/** Metadata for the PKUP operation_codes row: the stop captured
- *  at start, or honest nulls when there was no pending stop. */
+/** Metadata for the PKUP operation_codes row: both neighbors
+ *  captured at start (build .75), or honest nulls. Rows written
+ *  before .75 have no previous_stop_* keys at all, which is how
+ *  the History label tells the two shapes apart. */
 export function pickupMetadata(pickup) {
   return {
     stop_name: pickup?.stopName || null,
     stop_sequence: pickup?.stopSequence ?? null,
+    previous_stop_name: pickup?.prevStopName || null,
+    previous_stop_sequence: pickup?.prevStopSequence ?? null,
   };
 }

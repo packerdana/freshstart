@@ -34,10 +34,10 @@ import {
  *
  * Pins:
  *  1. Fixture day (recorded break with a span, anchored-passed
- *     unrecorded lunch, one Load Truck session, one pickup at a
- *     named stop) → the saved notes carry each item once, the
+ *     unrecorded lunch, one Load Truck session, one pickup on a
+ *     named stretch) → the saved notes carry each item once, the
  *     recorded break line shows its start-to-end range, the
- *     pickup names its stop, the lunch is labeled usual at 30.
+ *     pickup names its stretch, the lunch is labeled usual at 30.
  *  2. Re-saving the same fixture produces identical notes (the
  *     block regenerates, never duplicates), and the Fix Day
  *     preserve rule returns the same text.
@@ -53,6 +53,10 @@ import {
  *     full code set; breakStore checks and error-logs every
  *     operation-code write; TodayScreen merges the block into the
  *     End Tour notes; FixDayEditor preserves it on save.
+ *  8. Pickup stretch wording (build .75): between the two
+ *     neighbors with the span, "before" when no stop had been
+ *     completed yet, the old "at" wording for a pre-.75 event,
+ *     and no place claimed when there is no next stop.
  */
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
@@ -73,6 +77,7 @@ const fixtureInput = {
       endTime: at(14, 27),
       seconds: 12 * 60,
       stopName: '1254 Heritage Ct',
+      prevStopName: '2809 Blackhawk',
     },
   ],
   taken: { break1: true, break2: false, lunch: false },
@@ -110,10 +115,11 @@ const fixtureInput = {
   // The load session span and count.
   assert.ok(saved.includes('8:58 AM to 9:36 AM, Load Truck (38 min, 224 packages)'), 'load line');
   assert.equal(count(saved, 'Load Truck'), 1, 'load listed once');
-  // The pickup names its stop.
+  // The pickup names its stretch (build .75): between the last
+  // completed stop and the next one, with its span.
   assert.ok(
-    saved.includes('2:15 PM to 2:27 PM, Package pickup at 1254 Heritage Ct (12 min)'),
-    'pickup line names the stop'
+    saved.includes('2:15 PM to 2:27 PM, Package pickup between 2809 Blackhawk and 1254 Heritage Ct (12 min)'),
+    'pickup line names the stretch'
   );
   assert.equal(count(saved, 'Package pickup'), 1, 'pickup listed once');
 
@@ -200,6 +206,53 @@ const fixtureInput = {
 
   assert.equal(formatTimeRange(at(13, 0), at(13, 10)), '1:00 PM to 1:10 PM');
   assert.equal(formatTimeRange(null, at(13, 10)), null, 'one endpoint is no range');
+}
+
+// --- Pin 8: pickup stretch wording, edge shapes (build .75) -------------
+{
+  // No stop completed yet: "before <next stop>".
+  const early = buildDayNotesSummary({
+    dateStr: DATE,
+    breakEvents: [{
+      kind: 'pickup', startTime: at(9, 5), endTime: at(9, 14), seconds: 9 * 60,
+      stopName: '1254 Heritage Ct', prevStopName: null,
+    }],
+  });
+  assert.ok(early.includes('9:05 AM to 9:14 AM, Package pickup before 1254 Heritage Ct (9 min)'), 'before line');
+
+  // After the last delivery stop: between it and the return.
+  const tail = buildDayNotesSummary({
+    dateStr: DATE,
+    breakEvents: [{
+      kind: 'pickup', startTime: at(16, 40), endTime: at(16, 52), seconds: 12 * 60,
+      stopName: 'Return to Post Office', prevStopName: '2900 Floral Ln',
+    }],
+  });
+  assert.ok(
+    tail.includes('4:40 PM to 4:52 PM, Package pickup between 2900 Floral Ln and Return to Post Office (12 min)'),
+    'between line out to the return'
+  );
+
+  // An event recorded before .75 (no prevStopName key at all)
+  // keeps the .71 wording its data supports.
+  const legacy = buildDayNotesSummary({
+    dateStr: DATE,
+    breakEvents: [{
+      kind: 'pickup', startTime: at(14, 15), endTime: at(14, 27), seconds: 12 * 60,
+      stopName: '1254 Heritage Ct',
+    }],
+  });
+  assert.ok(legacy.includes('Package pickup at 1254 Heritage Ct (12 min)'), 'old-shape event keeps the at wording');
+
+  // No next stop: no place claimed.
+  const unnamed = buildDayNotesSummary({
+    dateStr: DATE,
+    breakEvents: [{
+      kind: 'pickup', startTime: at(14, 15), endTime: at(14, 27), seconds: 12 * 60,
+      stopName: null, prevStopName: '2809 Blackhawk',
+    }],
+  });
+  assert.ok(unnamed.includes('2:15 PM to 2:27 PM, Package pickup (12 min)'), 'no place without a next stop');
 }
 
 // --- Pin 7: sources ---------------------------------------------------------

@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.75',
+    date: 'December 28, 2026',
+    bullets: [
+      'Fixed: a package pickup in your day\'s notes and in History now names the stretch it fell on: "Package pickup between 2809 Blackhawk and 1254 Heritage Ct," with the time it started and the time it ended.',
+      'Before this fix, a pickup was named for your next stop. But a customer can ask for a pickup anywhere along the way, so that address could be wrong, and a wrong address in the record is worse than none. The record now claims only the stretch, which is always where the pickup happened.',
+      'A pickup you start before finishing any stop on the stretch is listed as "Package pickup before" that next stop instead.',
+    ],
+  },
+  {
     id: '2026.12.74',
     date: 'December 28, 2026',
     bullets: [

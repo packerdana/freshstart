@@ -40,6 +40,7 @@ import {
   USUAL_PAUSE_STANDARD_MINUTES,
 } from './endOfTour.js';
 import { helpingSegmentLabel } from './offRoute.js';
+import { pickupPlacePhrase } from './pickupTimer.js';
 
 export const DAY_SUMMARY_START = '--- Breaks and timers (auto) ---';
 export const DAY_SUMMARY_END = '--- End of auto summary ---';
@@ -171,14 +172,30 @@ export function buildDayNotesSummary({
     });
   }
 
-  // Package pickups ride the break events (build .71).
+  // Package pickups ride the break events (build .71). The line
+  // names the stretch the pickup fell on (build .75, Dana): a
+  // pickup can be anywhere between two waypoints, so it reads
+  // "Package pickup between A and B", or "before B" when no stop
+  // had been completed yet, never one stop's address. An event
+  // recorded before .75 carries no prevStopName at all and keeps
+  // the .71 wording its data supports.
   for (const ev of breakEvents || []) {
     if (ev?.kind !== 'pickup') continue;
     const minutes = ev.seconds != null
       ? Math.round(ev.seconds / 60)
       : minutesBetween(ev.startTime, ev.endTime);
     const range = formatTimeRange(ev.startTime, ev.endTime);
-    const label = ev.stopName ? `Package pickup at ${ev.stopName}` : 'Package pickup';
+    // Shape first: an event with no prevStopName key at all was
+    // recorded before .75 and keeps the .71 "at" wording; a .75
+    // event always carries the key (null when no stop had been
+    // completed) and gets the stretch phrase.
+    const legacyEvent = !('prevStopName' in ev);
+    const place = legacyEvent ? null : pickupPlacePhrase(ev);
+    const label = place
+      ? `Package pickup ${place}`
+      : (legacyEvent && ev.stopName
+          ? `Package pickup at ${String(ev.stopName).trim()}`
+          : 'Package pickup');
     timed.push({
       start: toMs(ev.startTime) ?? Number.MAX_SAFE_INTEGER,
       line: range
