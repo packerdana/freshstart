@@ -6,6 +6,9 @@ import {
   PICKUP_LABEL,
   PICKUP_ICON,
   nextPendingPickupStop,
+  lastCompletedPickupStop,
+  pickupNeighbors,
+  pickupPlacePhrase,
   resolvePickupEnd,
   pickupBreakEvent,
   pickupTodaysBreaksEntry,
@@ -50,10 +53,17 @@ import { buildMorningCapture } from '../src/utils/morningCapture.js';
  *     duration, and End Tour auto-close caps at the return.
  *  7. The frozen morning capture is identical with and without
  *     a same-day pickup.
- *  8. The stop name is auto-captured from the next pending
- *     waypoint; a pickup with no pending stop still carves out.
+ *  8. Both neighbors are auto-captured at start: the next
+ *     pending waypoint and the last completed one; a pickup
+ *     with no pending stop still carves out.
  *  9. A pickup event marks no break slot recorded and replaces
  *     no usual-pause anchor.
+ * 10. The pickup names its STRETCH, never one stop (build .75,
+ *     Dana): "between <last completed> and <next>", "before
+ *     <next>" when no stop is completed yet, no place at all
+ *     when there is no next stop. Rows written before .75
+ *     (next stop only in the metadata) keep the old "Pickup
+ *     at" History rendering. Names print trimmed (.70).
  */
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
@@ -73,14 +83,19 @@ assert.equal(resolved12.minutes, 12);
 assert.equal(resolved12.seconds, 720);
 assert.equal(resolved12.endTime, T(10, 22));
 
-const pickup = { stopName: '1254 Heritage Ct', stopSequence: 10 };
+const pickup = { stopName: '1254 Heritage Ct', stopSequence: 10, prevStopName: '2809 Blackhawk', prevStopSequence: 9 };
 const event12 = pickupBreakEvent(pickup, resolved12);
 assert.equal(event12.kind, 'pickup');
 assert.equal(event12.seconds, 720);
 assert.equal(event12.startTime, start);
 assert.equal(event12.endTime, T(10, 22));
-assert.equal(event12.label, 'Package Pickup at 1254 Heritage Ct (12m)');
-assert.deepEqual(pickupMetadata(pickup), { stop_name: '1254 Heritage Ct', stop_sequence: 10 });
+assert.equal(event12.label, 'Package Pickup between 2809 Blackhawk and 1254 Heritage Ct (12m)');
+assert.equal(event12.prevStopName, '2809 Blackhawk');
+assert.equal(event12.prevStopSequence, 9);
+assert.deepEqual(pickupMetadata(pickup), {
+  stop_name: '1254 Heritage Ct', stop_sequence: 10,
+  previous_stop_name: '2809 Blackhawk', previous_stop_sequence: 9,
+});
 
 const entry12 = pickupTodaysBreaksEntry(resolved12);
 assert.equal(entry12.type, 'Package Pickup');
@@ -218,7 +233,7 @@ const capBefore = buildMorningCapture({ prediction: pred, mail, startTime: '07:3
 const capAfter = buildMorningCapture({ prediction: pred, mail, startTime: '07:30', date: DATE, capturedAt: '2026-12-28T13:00:00.000Z' });
 assert.deepEqual(capAfter, capBefore, 'a same-day pickup cannot change the frozen capture (it takes no break inputs)');
 
-// --- Pin 8: the stop names itself -----------------------------------
+// --- Pin 8: both neighbors name themselves -------------------------
 const stops = [
   { address: 'Leave Post Office', sequence_number: 0, status: 'completed' },
   { address: '1254 Heritage Ct', sequence_number: 10, status: 'pending' },
@@ -227,15 +242,80 @@ const stops = [
 ];
 assert.deepEqual(nextPendingPickupStop(stops), { name: '2809 Blackhawk', sequence: 9 },
   'the next pending stop in sequence order is captured');
+assert.deepEqual(lastCompletedPickupStop(stops), { name: '2900 Floral Ln', sequence: 12 },
+  'the last completed stop in sequence order is captured');
 assert.equal(nextPendingPickupStop([{ address: 'X', sequence_number: 1, status: 'completed' }]), null);
+assert.equal(lastCompletedPickupStop([{ address: 'X', sequence_number: 1, status: 'pending' }]), null);
 assert.equal(nextPendingPickupStop([]), null);
-assert.deepEqual(pickupMetadata({ stopName: null, stopSequence: null }), { stop_name: null, stop_sequence: null });
-assert.equal(pickupSegmentLabel(pkupRow), 'Pickup at 1254 Heritage Ct', "History names the pickup's place from its metadata");
+assert.deepEqual(pickupMetadata({ stopName: null, stopSequence: null, prevStopName: null, prevStopSequence: null }), {
+  stop_name: null, stop_sequence: null, previous_stop_name: null, previous_stop_sequence: null,
+});
+// Old-shape rows (written before .75, next stop only, no
+// previous_stop_name key) keep the rendering their data supports.
+assert.equal(pickupSegmentLabel(pkupRow), 'Pickup at 1254 Heritage Ct', "History keeps the old shape's rendering");
 assert.equal(pickupSegmentLabel({ ...pkupRow, metadata: {} }), null, 'an unnamed pickup still records, it just has no place line');
 assert.equal(pickupSegmentLabel({ code: '736', metadata: { stop_name: 'X' } }), null, 'the label is pickup rows only');
 // (Pin 1 already proved the unnamed mechanics: carveOutByDate reads
 // timestamps, not names, so a pickup with no pending stop carves out
 // exactly the same.)
+
+// --- Pin 10: the pickup names its stretch (build .75) ---------------
+const stretchStops = [
+  { address: 'Leave Post Office', sequence_number: 0, status: 'completed' },
+  { address: '2809 Blackhawk', sequence_number: 9, status: 'completed' },
+  { address: '1254 Heritage Ct', sequence_number: 10, status: 'pending' },
+  { address: 'Return to Post Office', sequence_number: 99, status: 'pending' },
+];
+assert.deepEqual(pickupNeighbors(stretchStops), {
+  prev: { name: '2809 Blackhawk', sequence: 9 },
+  next: { name: '1254 Heritage Ct', sequence: 10 },
+}, 'start captures both neighbors');
+const stretchRow = {
+  date: DATE, code: 'PKUP',
+  start_time: new Date(T(10, 10)).toISOString(),
+  end_time: new Date(T(10, 22)).toISOString(),
+  duration_minutes: 12,
+  metadata: pickupMetadata(pickup),
+};
+assert.equal(pickupPlacePhrase(pickup), 'between 2809 Blackhawk and 1254 Heritage Ct');
+assert.equal(pickupSegmentLabel(stretchRow), 'Package pickup between 2809 Blackhawk and 1254 Heritage Ct',
+  'History names the stretch from the new metadata');
+// Before any stop is completed: "before <next stop>".
+const earlyPickup = { stopName: '1254 Heritage Ct', stopSequence: 10, prevStopName: null, prevStopSequence: null };
+assert.equal(pickupPlacePhrase(earlyPickup), 'before 1254 Heritage Ct');
+assert.equal(pickupBreakEvent(earlyPickup, resolved12).label, 'Package Pickup before 1254 Heritage Ct (12m)');
+assert.equal(pickupSegmentLabel({
+  code: 'PKUP',
+  metadata: { stop_name: '1254 Heritage Ct', stop_sequence: 10, previous_stop_name: null, previous_stop_sequence: null },
+}), 'Package pickup before 1254 Heritage Ct');
+// After the last delivery stop, the next pending stop is the
+// return, and the between label falls out on its own.
+const tailNeighbors = pickupNeighbors([
+  { address: '2900 Floral Ln', sequence_number: 12, status: 'completed' },
+  { address: 'Return to Post Office', sequence_number: 99, status: 'pending' },
+]);
+assert.equal(
+  pickupPlacePhrase({ stopName: tailNeighbors.next.name, stopSequence: 99, prevStopName: tailNeighbors.prev.name, prevStopSequence: 12 }),
+  'between 2900 Floral Ln and Return to Post Office'
+);
+// Stored trailing spaces never print (the .70 trim).
+assert.equal(pickupPlacePhrase({ stopName: '1254 Heritage Ct ', prevStopName: '2809 Blackhawk ' }),
+  'between 2809 Blackhawk and 1254 Heritage Ct');
+assert.equal(pickupSegmentLabel({
+  code: 'PKUP',
+  metadata: { stop_name: '1254 Heritage Ct ', stop_sequence: 10, previous_stop_name: '2809 Blackhawk ', previous_stop_sequence: 9 },
+}), 'Package pickup between 2809 Blackhawk and 1254 Heritage Ct');
+// No next stop: no place is claimed, on either surface.
+assert.equal(pickupPlacePhrase({ stopName: null, stopSequence: null, prevStopName: '2809 Blackhawk', prevStopSequence: 9 }), null);
+assert.equal(pickupBreakEvent({ stopName: null, stopSequence: null, prevStopName: '2809 Blackhawk', prevStopSequence: 9 }, resolved12).label,
+  'Package Pickup (12m)');
+assert.equal(pickupSegmentLabel({
+  code: 'PKUP',
+  metadata: { stop_name: null, stop_sequence: null, previous_stop_name: '2809 Blackhawk', previous_stop_sequence: 9 },
+}), null);
+// startPickup captures both neighbors into the store.
+assert.ok(store.includes('pickupNeighbors(useRouteStore.getState().waypoints'),
+  'startPickup captures the last completed stop beside the next pending one');
 
 // --- Pin 9: no break slot, no anchor disturbance ---------------------
 assert.deepEqual([...recordedPauseSlots([event12])], [], 'a pickup event records no break or lunch slot');
@@ -273,4 +353,4 @@ assert.ok(entry71.includes('Package Pickup timer'), 'the entry names the pickup 
 assert.ok(entry71.includes('street time keeps counting'), "the entry names Dana's street-timer ruling");
 assert.ok(!entry71.includes('—'), 'no em dashes in the entry');
 
-console.log('pickup-timer ok: carve-out, pace drop, street time untouched, no pause contact, two pickups, forgotten timer, capture-blind, auto-named stop, no slot or anchor disturbance, wiring');
+console.log('pickup-timer ok: carve-out, pace drop, street time untouched, no pause contact, two pickups, forgotten timer, capture-blind, auto-named neighbors, stretch naming with old-shape fallback, no slot or anchor disturbance, wiring');

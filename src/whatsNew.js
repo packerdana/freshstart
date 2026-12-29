@@ -10,6 +10,62 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.79',
+    date: 'December 29, 2026',
+    bullets: [
+      'The "About (live) expected times" sign on the Street screen now goes away on its own. Once you complete your first real stop, the schedule is adjusting, which is all the sign says, so it disappears instead of taking up space until you tap Hide.',
+      'It still shows at the start of a fresh day, before your first stop, and the Hide link still works if you want it gone sooner.',
+      'Nothing else on the Street screen changes: your stops, your expected times, and the End of Tour card all work the way they did.',
+    ],
+  },
+  {
+    id: '2026.12.78',
+    date: 'December 28, 2026',
+    bullets: [
+      'Fixed: the Prediction Accuracy card in Stats now grades the number you were actually given in the morning. It used to grade a prediction saved at the end of the day, after the app had watched the whole day happen, so the card flattered itself.',
+      'The card now reads your morning number, the one frozen when you left the office, and only days that have a frozen morning number are graded. Earlier days have none saved, so they are left out instead of graded against the wrong figure.',
+      'The count at the top of the card is the real count of graded days. It starts small and grows as more frozen mornings pile up.',
+      'The actual side did not change: recorded work off route (helping another route, collections) still comes out, because the morning number never included it.',
+    ],
+  },
+  {
+    id: '2026.12.77',
+    date: 'December 28, 2026',
+    bullets: [
+      'Adjusted: in December, the day after Christmas now earns your own fitted price sooner. It needs 2 of those days in your December pool instead of 3, so once you have logged two Decembers, the day after Christmas prices off your own route history.',
+      'Why: Christmas is December\'s only federal holiday, so your December pool gains just one of those days a year. At 3, your own number would not have priced until your fourth December in the app. One logged day still uses the pooled all-routes figure.',
+      'Nothing else moves: Monday and Saturday still need 3 days in the pool in every month, and the day after a holiday still needs 3 outside December.',
+    ],
+  },
+  {
+    id: '2026.12.76',
+    date: 'December 28, 2026',
+    bullets: [
+      'Fixed: a day type (Monday, Saturday, or the day after a holiday) can no longer set its own price off one or two days in your history. It now needs at least 3 days of that type in the pool before your own number is used; until then your estimate uses the pooled all-routes figure for that day type.',
+      'Why: on December 28 the December pool held exactly one Monday, the heaviest day of the season, and that one day added 84 minutes to every Monday estimate. The prediction came in 66 minutes late. With this fix that same day would have been priced about 15 minutes late, inside the usual cushion.',
+      'Nothing else about your numbers changes: your route average, mail volumes, boxholder, and day flags all price the way they did, and a day type with 3 or more days in the pool uses your fitted number exactly as before.',
+    ],
+  },
+  {
+    id: '2026.12.75',
+    date: 'December 28, 2026',
+    bullets: [
+      'Fixed: a package pickup in your day\'s notes and in History now names the stretch it fell on: "Package pickup between 2809 Blackhawk and 1254 Heritage Ct," with the time it started and the time it ended.',
+      'Before this fix, a pickup was named for your next stop. But a customer can ask for a pickup anywhere along the way, so that address could be wrong, and a wrong address in the record is worse than none. The record now claims only the stretch, which is always where the pickup happened.',
+      'A pickup you start before finishing any stop on the stretch is listed as "Package pickup before" that next stop instead.',
+    ],
+  },
+  {
+    id: '2026.12.74',
+    date: 'December 28, 2026',
+    bullets: [
+      'New: when you end your tour, your day\'s notes now carry a breaks and timers summary on their own, under anything you typed. Each break, lunch, fuel stop, package pickup, load, and stretch of work off your route is listed with the time it started and the time it ended.',
+      'A usual break or lunch you took at its usual stop without running a timer is listed too, marked usual, at the standard minutes: 10 for a break, 30 for lunch.',
+      'Fixed: break, lunch, comfort stop, and package pickup records were not reaching your day\'s timeline at all. They save now, so your History timeline shows them the way it already showed your street and office time.',
+      'If a supervisor asks what you were doing at a place for that long, the answer is in that day\'s notes and timeline: the pickup, the place, and the minutes.',
+    ],
+  },
+  {
     id: '2026.12.73',
     date: 'December 28, 2026',
     bullets: [

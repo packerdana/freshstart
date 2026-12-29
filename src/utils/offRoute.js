@@ -118,15 +118,30 @@ export function carveOutByDate(rows = []) {
   return out;
 }
 
-/** History day-detail label for one pickup row (build .71): the
- *  stop captured automatically when the timer started, named the
- *  way helpingSegmentLabel names a helped route. Null when the
- *  row is not a pickup or no stop was captured. */
+/** History day-detail label for one pickup row: the stretch the
+ *  pickup fell on, from the neighbors captured automatically
+ *  when the timer started. Build .75 (Dana): a pickup can be
+ *  anywhere between two waypoints, so the label names both
+ *  ends, "Package pickup between A and B", or "before B" when
+ *  no stop had been completed yet; no next stop, no place line
+ *  at all. Rows written before .75 carry no previous_stop_name
+ *  key; they keep the .71 rendering their data supports
+ *  ("Pickup at <next stop>") and are never rewritten. Names
+ *  are trimmed the .70 way, so a stored trailing space never
+ *  prints. Null when the row is not a pickup or no place was
+ *  captured. */
 export function pickupSegmentLabel(row) {
   if (!PICKUP_CODES.includes(String(row?.code))) return null;
-  const name = metadataOf(row).stop_name;
-  const s = typeof name === 'string' ? name.trim() : '';
-  return s ? `Pickup at ${s}` : null;
+  const md = metadataOf(row);
+  const next = typeof md.stop_name === 'string' ? md.stop_name.trim() : '';
+  if (!('previous_stop_name' in md)) {
+    return next ? `Pickup at ${next}` : null;
+  }
+  if (!next) return null;
+  const prev = typeof md.previous_stop_name === 'string' ? md.previous_stop_name.trim() : '';
+  return prev
+    ? `Package pickup between ${prev} and ${next}`
+    : `Package pickup before ${next}`;
 }
 
 /**

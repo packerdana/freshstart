@@ -9,7 +9,7 @@ import { comfortStopCode, comfortStopIcon, comfortBreakEvent } from '../utils/fu
 import { mergeLoadSession } from '../utils/loadDay';
 import {
   PICKUP_CODE,
-  nextPendingPickupStop,
+  pickupNeighbors,
   resolvePickupEnd,
   pickupBreakEvent,
   pickupTodaysBreaksEntry,
@@ -135,12 +135,21 @@ const nextBreakSlot = (state) => {
 // Best-effort operation_code write shared by the timer and check-off
 // paths, so a break/lunch shows in the Daily Timeline exactly once
 // whichever way it was recorded.
+//
+// Build .74: the returned error is CHECKED and logged at error
+// level. These writes failed silently for months because the old
+// code awaited the insert without ever looking at its error (and
+// PostgREST errors do not throw, so the catch never fired either):
+// the operation_codes_code_check constraint only allowed the five
+// numeric USPS codes and rejected every BRK_ row. A future failure
+// must be discoverable, so it logs loud here and at every direct
+// insert site in this file.
 const writeBreakOpCode = async ({ sessionPrefix, code, codeName, startTime, endTime, durationMinutes }) => {
   try {
     const routeId = useRouteStore.getState().currentRouteId;
     if (!routeId) return;
     const { data: { user } } = await supabase.auth.getUser();
-    await supabase
+    const { error } = await supabase
       .from('operation_codes')
       .insert({
         session_id: `${sessionPrefix}_${Date.now()}_${user?.email?.split('@')[0] || user?.id || 'user'}`,
@@ -153,8 +162,11 @@ const writeBreakOpCode = async ({ sessionPrefix, code, codeName, startTime, endT
         route_id: routeId,
         metadata: null,
       });
+    if (error) {
+      console.error(`[breakStore] operation_code write failed (${code}):`, error.message || error);
+    }
   } catch (e) {
-    console.warn('[breakStore] Failed to write operation_code (non-fatal):', e?.message || e);
+    console.error('[breakStore] Failed to write operation_code:', e?.message || e);
   }
 };
 
@@ -230,10 +242,22 @@ const useBreakStore = create(
   // new TOTAL count and its minutes add to the day's.
   loadDay: null,
 
+  // Per-session Load Truck spans (build .74): the merged loadDay
+  // totals above never kept WHEN each load started and ended, so
+  // the End Tour notes summary could not give a load the same
+  // start-to-end line every other timer gets. One entry per ended
+  // session: { date, startTime, endTime, packageCount (the total
+  // entered at that session) }. Recorded from .74 on; days loaded
+  // before it have no spans and the summary falls back to the
+  // merged totals for those.
+  loadSessions: [],
+
   // Package pickup timer (build .71, Dana, Dec 28, 2026): one open
   // pickup at a time. pickupStopName/pickupStopSequence are the
-  // next pending stop captured automatically at start, so the
-  // day's record names the place with zero typing. Pickup seconds
+  // next pending stop captured automatically at start, and
+  // pickupPrevStopName/pickupPrevStopSequence the last completed
+  // stop behind it (build .75), so the day's record names the
+  // stretch the pickup fell on with zero typing. Pickup seconds
   // NEVER enter waypointPausedSeconds below: the pickup minutes
   // are work inside a segment, already inside the actuals once the
   // stop completes, and the pause accumulator is lunch + breaks
@@ -242,6 +266,8 @@ const useBreakStore = create(
   pickupStartTime: null,
   pickupStopName: null,
   pickupStopSequence: null,
+  pickupPrevStopName: null,
+  pickupPrevStopSequence: null,
 
   todaysBreaks: [],
   todaysBreaksDate: getLocalDateString(),
@@ -291,6 +317,8 @@ const useBreakStore = create(
         pickupStartTime: null,
         pickupStopName: null,
         pickupStopSequence: null,
+        pickupPrevStopName: null,
+        pickupPrevStopSequence: null,
         lastBreakResetDate: today,
       });
     }
@@ -376,13 +404,15 @@ const useBreakStore = create(
         startAutoSave(get);
       }
 
-      // Restore an open package pickup (build .71)
+      // Restore an open package pickup (build .71; neighbors .75)
       if (savedState.pickupActive && savedState.pickupStartTime) {
         set({
           pickupActive: true,
           pickupStartTime: savedState.pickupStartTime,
           pickupStopName: savedState.pickupStopName || null,
           pickupStopSequence: savedState.pickupStopSequence ?? null,
+          pickupPrevStopName: savedState.pickupPrevStopName || null,
+          pickupPrevStopSequence: savedState.pickupPrevStopSequence ?? null,
         });
         startAutoSave(get);
       }
@@ -470,7 +500,7 @@ const useBreakStore = create(
         const today = getLocalDateString();
         const sessionId = `lunch_${Date.now()}_${user?.email?.split('@')[0] || user?.id || 'user'}`;
 
-        await supabase
+        const { error: opErr } = await supabase
           .from('operation_codes')
           .insert({
             session_id: sessionId,
@@ -483,9 +513,10 @@ const useBreakStore = create(
             route_id: routeId,
             metadata: null,
           });
+        if (opErr) console.error('[breakStore] operation_code write failed (BRK_LUNCH):', opErr.message || opErr);
       }
     } catch (e) {
-      console.warn('[breakStore] Failed to write lunch operation_code (non-fatal):', e?.message || e);
+      console.error('[breakStore] Failed to write lunch operation_code:', e?.message || e);
     }
 
     // Persist updated pause accumulator even when no timer is active
@@ -738,7 +769,7 @@ const useBreakStore = create(
         const label = (breakType?.customLabel || breakType?.label || 'Other').trim();
         const metadata = kindId === 'other' ? { label } : null;
 
-        await supabase
+        const { error: opErr } = await supabase
           .from('operation_codes')
           .insert({
             session_id: sessionId,
@@ -751,9 +782,10 @@ const useBreakStore = create(
             route_id: routeId,
             metadata,
           });
+        if (opErr) console.error(`[breakStore] operation_code write failed (${code}):`, opErr.message || opErr);
       }
     } catch (e) {
-      console.warn('[breakStore] Failed to write break operation_code (non-fatal):', e?.message || e);
+      console.error('[breakStore] Failed to write break operation_code:', e?.message || e);
     }
 
     // Persist updated pause accumulator even when no timer is active
@@ -949,7 +981,7 @@ const useBreakStore = create(
 
   endLoadTruck: async (userId = null, routeStore = null) => {
     stopAlarm(set);
-    const { loadTruckTime, loadTruckPackageCount, todaysBreaks, loadDay } = get();
+    const { loadTruckTime, loadTruckPackageCount, todaysBreaks, loadDay, loadTruckStartTime, loadSessions } = get();
     const duration = Math.round(loadTruckTime / 60);
 
     // Two-hamper rule (build .69, Dana, Dec 28, 2026): a second load
@@ -995,6 +1027,19 @@ const useBreakStore = create(
       loadTruckPackageCount: 0,
       loadTruckWarning: false,
       loadDay: mergedLoadDay,
+      // Build .74: keep this session's own span beside the merged
+      // totals, so the day's notes can say when each load started
+      // and ended. Same-day spans only; a stale list from a missed
+      // reset starts fresh, mirroring mergeLoadSession's own rule.
+      loadSessions: [
+        ...((loadSessions || []).filter((s) => s?.date === getLocalDateString())),
+        {
+          date: getLocalDateString(),
+          startTime: loadTruckStartTime || (Date.now() - loadTruckTime * 1000),
+          endTime: Date.now(),
+          packageCount: loadTruckPackageCount,
+        },
+      ],
       todaysBreaksDate: getLocalDateString(),
       todaysBreaks: [
         ...todaysBreaks,
@@ -1022,17 +1067,22 @@ const useBreakStore = create(
     stopAlarm(set);
     if (get().pickupActive) return false;
 
-    // The place names itself: the next pending stop, captured now.
-    let stop = null;
+    // The stretch names itself: both neighbors, captured now
+    // (build .75). The next pending stop ahead of the pickup and
+    // the last completed stop behind it; the record names the
+    // stretch between them, never one stop's address.
+    let neighbors = { prev: null, next: null };
     try {
-      stop = nextPendingPickupStop(useRouteStore.getState().waypoints || []);
+      neighbors = pickupNeighbors(useRouteStore.getState().waypoints || []);
     } catch { /* no route loaded: the pickup still times, unnamed */ }
 
     const state = {
       pickupActive: true,
       pickupStartTime: Date.now(),
-      pickupStopName: stop?.name || null,
-      pickupStopSequence: stop?.sequence ?? null,
+      pickupStopName: neighbors.next?.name || null,
+      pickupStopSequence: neighbors.next?.sequence ?? null,
+      pickupPrevStopName: neighbors.prev?.name || null,
+      pickupPrevStopSequence: neighbors.prev?.sequence ?? null,
     };
     set(state);
     await saveBreakState({ ...get(), ...state });
@@ -1041,10 +1091,15 @@ const useBreakStore = create(
   },
 
   endPickup: async (overrideMinutes = null, capEndTimeMs = null) => {
-    const { pickupActive, pickupStartTime, pickupStopName, pickupStopSequence, todaysBreaks, breakEvents } = get();
+    const { pickupActive, pickupStartTime, pickupStopName, pickupStopSequence, pickupPrevStopName, pickupPrevStopSequence, todaysBreaks, breakEvents } = get();
     if (!pickupActive || !pickupStartTime) return;
 
-    const pickup = { stopName: pickupStopName, stopSequence: pickupStopSequence };
+    const pickup = {
+      stopName: pickupStopName,
+      stopSequence: pickupStopSequence,
+      prevStopName: pickupPrevStopName,
+      prevStopSequence: pickupPrevStopSequence,
+    };
     const resolved = resolvePickupEnd({
       startTime: pickupStartTime,
       now: Date.now(),
@@ -1057,6 +1112,8 @@ const useBreakStore = create(
       pickupStartTime: null,
       pickupStopName: null,
       pickupStopSequence: null,
+      pickupPrevStopName: null,
+      pickupPrevStopSequence: null,
       // The pickup event drops its segment from the live pace
       // evidence (computeLivePace break overlap). waypointPausedSeconds
       // is deliberately NOT touched: pickup minutes are street work,
@@ -1082,7 +1139,7 @@ const useBreakStore = create(
       if (routeId) {
         const { data: { user } } = await supabase.auth.getUser();
         const sessionId = `pickup_${Date.now()}_${user?.email?.split('@')[0] || user?.id || 'user'}`;
-        await supabase
+        const { error: opErr } = await supabase
           .from('operation_codes')
           .insert({
             session_id: sessionId,
@@ -1095,9 +1152,10 @@ const useBreakStore = create(
             route_id: routeId,
             metadata: pickupMetadata(pickup),
           });
+        if (opErr) console.error(`[breakStore] operation_code write failed (${PICKUP_CODE}):`, opErr.message || opErr);
       }
     } catch (e) {
-      console.warn('[breakStore] Failed to write pickup operation_code (non-fatal):', e?.message || e);
+      console.error('[breakStore] Failed to write pickup operation_code:', e?.message || e);
     }
 
     await saveBreakState(get());
@@ -1198,7 +1256,7 @@ const useBreakStore = create(
         const today = getLocalDateString();
         const sessionId = `lunch_${Date.now()}_${user?.email?.split('@')[0] || user?.id || 'user'}`;
 
-        await supabase
+        const { error: opErr } = await supabase
           .from('operation_codes')
           .insert({
             session_id: sessionId,
@@ -1211,9 +1269,10 @@ const useBreakStore = create(
             route_id: routeId,
             metadata: null,
           });
+        if (opErr) console.error('[breakStore] operation_code write failed (BRK_LUNCH):', opErr.message || opErr);
       }
     } catch (e) {
-      console.warn('[breakStore] Failed to write lunch operation_code (non-fatal):', e?.message || e);
+      console.error('[breakStore] Failed to write lunch operation_code:', e?.message || e);
     }
 
     // Update break events for waypoint adjustments
@@ -1275,7 +1334,7 @@ const useBreakStore = create(
         const today = getLocalDateString();
         const sessionId = `break1_${Date.now()}_${user?.email?.split('@')[0] || user?.id || 'user'}`;
 
-        await supabase
+        const { error: opErr } = await supabase
           .from('operation_codes')
           .insert({
             session_id: sessionId,
@@ -1288,9 +1347,10 @@ const useBreakStore = create(
             route_id: routeId,
             metadata: null,
           });
+        if (opErr) console.error('[breakStore] operation_code write failed (BRK_BREAK_1):', opErr.message || opErr);
       }
     } catch (e) {
-      console.warn('[breakStore] Failed to write break1 operation_code (non-fatal):', e?.message || e);
+      console.error('[breakStore] Failed to write break1 operation_code:', e?.message || e);
     }
 
     set({
@@ -1350,7 +1410,7 @@ const useBreakStore = create(
         const today = getLocalDateString();
         const sessionId = `break2_${Date.now()}_${user?.email?.split('@')[0] || user?.id || 'user'}`;
 
-        await supabase
+        const { error: opErr } = await supabase
           .from('operation_codes')
           .insert({
             session_id: sessionId,
@@ -1363,9 +1423,10 @@ const useBreakStore = create(
             route_id: routeId,
             metadata: null,
           });
+        if (opErr) console.error('[breakStore] operation_code write failed (BRK_BREAK_2):', opErr.message || opErr);
       }
     } catch (e) {
-      console.warn('[breakStore] Failed to write break2 operation_code (non-fatal):', e?.message || e);
+      console.error('[breakStore] Failed to write break2 operation_code:', e?.message || e);
     }
 
     set({
@@ -1532,7 +1593,7 @@ const useBreakStore = create(
         const today = getLocalDateString();
         const sessionId = `comfort_${Date.now()}_${user?.email?.split('@')[0] || user?.id || 'user'}`;
 
-        await supabase
+        const { error: opErr } = await supabase
           .from('operation_codes')
           .insert({
             session_id: sessionId,
@@ -1545,9 +1606,10 @@ const useBreakStore = create(
             route_id: routeId,
             metadata: { type: stop.type },
           });
+        if (opErr) console.error(`[breakStore] operation_code write failed (${comfortStopCode(stop.type)}):`, opErr.message || opErr);
       }
     } catch (e) {
-      console.warn('[breakStore] Failed to write comfort stop operation_code (non-fatal):', e?.message || e);
+      console.error('[breakStore] Failed to write comfort stop operation_code:', e?.message || e);
     }
   },
 
@@ -1589,11 +1651,14 @@ const useBreakStore = create(
       loadTruckPackageCount: 0,
       loadTruckWarning: false,
       loadDay: null,
+      loadSessions: [],
 
       pickupActive: false,
       pickupStartTime: null,
       pickupStopName: null,
       pickupStopSequence: null,
+      pickupPrevStopName: null,
+      pickupPrevStopSequence: null,
 
       todaysBreaks: [],
       todaysBreaksDate: getLocalDateString(),
@@ -1648,11 +1713,14 @@ const useBreakStore = create(
     loadTruckStartTime: state.loadTruckStartTime,
     loadTruckPackageCount: state.loadTruckPackageCount,
     loadDay: state.loadDay,
+    loadSessions: state.loadSessions,
 
     pickupActive: state.pickupActive,
     pickupStartTime: state.pickupStartTime,
     pickupStopName: state.pickupStopName,
     pickupStopSequence: state.pickupStopSequence,
+    pickupPrevStopName: state.pickupPrevStopName,
+    pickupPrevStopSequence: state.pickupPrevStopSequence,
 
     waypointPausedSeconds: state.waypointPausedSeconds,
     waypointPauseDate: state.waypointPauseDate,
@@ -1749,10 +1817,14 @@ const useBreakStore = create(
         state.pickupStartTime = null;
         state.pickupStopName = null;
         state.pickupStopSequence = null;
+        state.pickupPrevStopName = null;
+        state.pickupPrevStopSequence = null;
       }
       if (state.pickupActive == null) state.pickupActive = false;
       if (state.pickupStopName === undefined) state.pickupStopName = null;
       if (state.pickupStopSequence === undefined) state.pickupStopSequence = null;
+      if (state.pickupPrevStopName === undefined) state.pickupPrevStopName = null;
+      if (state.pickupPrevStopSequence === undefined) state.pickupPrevStopSequence = null;
 
       // Also keep pause accumulators scoped to the current day.
       // Otherwise old breaks can make waypoint ETAs wildly late.

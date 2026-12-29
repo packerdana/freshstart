@@ -14,6 +14,7 @@ import {
   nsGuaranteeApplies,
 } from '../../utils/manualDay';
 import { parseLocalDate } from '../../utils/time';
+import { preserveDayNotesSummary } from '../../utils/dayNotesSummary';
 
 // The Fix This Day editor (checklist item 56, Dec 27, 2026).
 //
@@ -423,7 +424,12 @@ export default function FixDayEditor() {
                     exclude_from_averages: !!fixDayForm.excludeFromAverages,
                     auxiliary_assistance: !!fixDayForm.assistance,
                     assistance_minutes: fixDayForm.assistance ? (Number(fixDayForm.assistanceMinutes || 0) || 0) : 0,
-                    notes: String(fixDayForm.notes || '').trim() || null,
+                    // Build .74: an End Tour day's notes can carry
+                    // the auto breaks-and-timers summary block.
+                    // preserveDayNotesSummary keeps exactly one
+                    // block, after the carrier's text, however the
+                    // text above was edited.
+                    notes: preserveDayNotesSummary(fixDayForm.notes),
                     updated_at: new Date().toISOString(),
                   };
 
