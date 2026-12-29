@@ -18,6 +18,7 @@ import { buildStartRouteSnapshot } from '../../utils/startRouteSnapshot';
 import { resolveCompletionClockOut } from '../../utils/completionClockOut';
 import { applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
 import { eodReviewPauseSlots } from '../../utils/endOfTour';
+import { buildDayNotesSummary, mergeDayNotesSummary } from '../../utils/dayNotesSummary';
 import useRouteStore from '../../stores/routeStore';
 import { upsertTodayVolumes } from '../../services/todayVolumesService';
 import { getTodayRouteHistory } from '../../services/routeHistoryService';
@@ -1709,6 +1710,42 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         return baseLog;
       })();
 
+      // Build .74: the day's notes carry the breaks-and-timers
+      // summary from Dana's .71 design ("all breaks and timers
+      // carry into the day's notes"), generated here at save time
+      // from the same state the review reads: recorded pauses and
+      // their spans from the break store, usual anchors via the
+      // .72/.73 resolution inside buildDayNotesSummary, comfort
+      // stops, load sessions, pickups, and today's off-route rows.
+      // The carrier's typed notes stay first and verbatim; the
+      // marked summary block replaces itself on any re-save. A
+      // failure here must never cost the day its save, so it falls
+      // back to the typed notes alone.
+      let notesForSave = completionData.notes || null;
+      try {
+        const bs = useBreakStore.getState();
+        const offRouteRowsForNotes = await offRouteService.fetchOffRouteRows(currentRouteId, { dates: [today] });
+        const summarySection = buildDayNotesSummary({
+          breakEvents: bs.breakEvents || [],
+          taken: { break1: bs.break1Taken, break2: bs.break2Taken, lunch: bs.lunchTaken },
+          spans: {
+            break1: { start: bs.break1StartTime, end: bs.break1EndTime },
+            break2: { start: bs.break2StartTime, end: bs.break2EndTime },
+            lunch: { start: bs.lunchStartTime, end: bs.lunchEndTime },
+          },
+          usualPauses: getCurrentRouteConfig()?.usualPauses ?? null,
+          waypoints,
+          comfortStops: bs.comfortStops || [],
+          loadSessions: bs.loadSessions || [],
+          loadDay: bs.loadDay || null,
+          offRouteRows: offRouteRowsForNotes || [],
+          dateStr: today,
+        });
+        notesForSave = mergeDayNotesSummary(completionData.notes || '', summarySection);
+      } catch (e) {
+        console.warn('[TodayScreen] Day notes summary skipped:', e?.message || e);
+      }
+
       const historyData = {
         date: today,
         dayType: getDayType(today),
@@ -1739,7 +1776,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         assistanceMinutes: completionData.assistanceMinutes || 0,
         mailNotDelivered: completionData.mailNotDelivered || false,
         routeId: currentRouteId,
-        notes: completionData.notes || null,
+        notes: notesForSave,
         safetyTalk: todayInputs.safetyTalk || 0,
         hasBoxholder: todayInputs.hasBoxholder || false,
         // The boxholder kinds and counts ride the End Tour save

@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.74',
+    date: 'December 28, 2026',
+    bullets: [
+      'New: when you end your tour, your day\'s notes now carry a breaks and timers summary on their own, under anything you typed. Each break, lunch, fuel stop, package pickup, load, and stretch of work off your route is listed with the time it started and the time it ended.',
+      'A usual break or lunch you took at its usual stop without running a timer is listed too, marked usual, at the standard minutes: 10 for a break, 30 for lunch.',
+      'Fixed: break, lunch, comfort stop, and package pickup records were not reaching your day\'s timeline at all. They save now, so your History timeline shows them the way it already showed your street and office time.',
+      'If a supervisor asks what you were doing at a place for that long, the answer is in that day\'s notes and timeline: the pickup, the place, and the minutes.',
+    ],
+  },
+  {
     id: '2026.12.73',
     date: 'December 28, 2026',
     bullets: [
