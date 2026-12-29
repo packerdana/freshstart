@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.81',
+    date: 'December 29, 2026',
+    bullets: [
+      'Your End of Tour time now moves the way you would expect. Hit a stop at the time the app showed you and the finish stays put. Hit it 5 minutes late and the finish moves about 5 minutes later. Hit it early and it moves earlier.',
+      'Before, the finish was figured against an older plan for the stop, so it could move even when you hit the shown time right on, or barely move when you were late. Now the time on the stop card and the finish use the same yardstick.',
+      'Breaks, lunch, bathroom and fuel stops still pause and adjust your expected times exactly as before, and how your stops are timed and learned has not changed.',
+    ],
+  },
+  {
     id: '2026.12.80',
     date: 'December 29, 2026',
     bullets: [
