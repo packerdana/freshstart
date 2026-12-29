@@ -6,6 +6,7 @@ import useBreakStore from '../../stores/breakStore';
 import useRouteStore from '../../stores/routeStore';
 import { addMinutes, formatTimeAMPM, parseLocalDate, getLocalDateString } from '../../utils/time';
 import { computeEndOfTourTimes } from '../../utils/endOfTour';
+import { useDisplayPref } from '../../utils/displayPrefs';
 
 /**
  * EndOfTourPredictionCard
@@ -19,7 +20,13 @@ import { computeEndOfTourTimes } from '../../utils/endOfTour';
  * - Collapse/expand toggle for screen space on mobile
  */
 export default function EndOfTourPredictionCard({ prediction, routeStartTime, routeConfig }) {
-  const [isCollapsed, setIsCollapsed] = useState(false);
+  // Folded state is remembered on this phone (build .80, checklist
+  // item 71): the card starts expanded until the carrier folds it
+  // once, and from then on it starts folded, with the finish time
+  // still on the folded line. No stored choice means expanded, so a
+  // new carrier still sees what is inside the card. Every toggle
+  // writes the choice through the display-prefs pattern.
+  const [isCollapsed, setIsCollapsed] = useDisplayPref('endOfTourCollapsed');
   const [showManualBreakOptions, setShowManualBreakOptions] = useState(false);
   
   // Break/lunch state

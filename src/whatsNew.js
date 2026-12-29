@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.80',
+    date: 'December 29, 2026',
+    bullets: [
+      'The End of Tour card on the Street screen now remembers how you left it. Fold it once with the arrow at the top right, and it starts folded from then on, every day, so it stops covering your stop list.',
+      'Never folded it? It still starts open, so you can see the break and lunch status and the rest of what is inside. Open it back up any time and it remembers that too.',
+      'Folded is not gone: the finish time still shows on the one folded line, earliest to latest, the same as before.',
+      'The choice lives on your phone only, like Glove Mode. It is not part of your account and does not follow you to a different phone.',
+    ],
+  },
+  {
     id: '2026.12.79',
     date: 'December 29, 2026',
     bullets: [
