@@ -8,6 +8,7 @@ import useRouteStore from '../../stores/routeStore';
 import useAuthStore from '../../stores/authStore';
 import { getLocalDateString } from '../../utils/time';
 import { hasLoadSessionToday } from '../../utils/loadDay';
+import { matchEventForTodaysBreaksEntry } from '../../utils/timerVoid';
 
 export default function BreaksScreen() {
   const alarmActive = useBreakStore((state) => state.alarmActive);
@@ -46,6 +47,50 @@ export default function BreaksScreen() {
   const pickupStopName = useBreakStore((state) => state.pickupStopName);
   const startPickup = useBreakStore((state) => state.startPickup);
   const endPickup = useBreakStore((state) => state.endPickup);
+
+  // Timer void (build .82, checklist item 78): a timer started by
+  // mistake can be voided, running or ended, and comes out of the
+  // day completely. Running timers are discarded before anything
+  // is recorded; ended ones unwind through voidTimerEvent (or
+  // voidComfortStop from the comfort list). When the server row
+  // delete cannot land (no signal), the local unwind still stands
+  // and the screen says so plainly instead of pretending.
+  const breakEvents = useBreakStore((state) => state.breakEvents);
+  const pendingTimerVoidDeletes = useBreakStore((state) => state.pendingTimerVoidDeletes);
+  const voidPickup = useBreakStore((state) => state.voidPickup);
+  const cancelLunch = useBreakStore((state) => state.cancelLunch);
+  const voidComfortStop = useBreakStore((state) => state.voidComfortStop);
+  const voidTimerEvent = useBreakStore((state) => state.voidTimerEvent);
+  const [voidNotice, setVoidNotice] = useState(null);
+
+  const handleVoidResult = (result) => {
+    if (result && result.ok && result.rowRemoved === false) {
+      setVoidNotice('Removed here. It will finish removing from the record when you have signal.');
+    } else if (result && result.ok) {
+      setVoidNotice(null);
+    }
+  };
+
+  const handleVoidPickup = async () => {
+    if (!confirm('Void this pickup? It was started by mistake, so nothing will be recorded.')) return;
+    handleVoidResult(await voidPickup());
+  };
+
+  const handleVoidRunningLunch = async () => {
+    if (!confirm('Void this lunch timer? It was started by mistake, so nothing will be recorded.')) return;
+    handleVoidResult(await cancelLunch());
+  };
+
+  const handleVoidComfortStop = async (idx) => {
+    if (!confirm("Void this comfort stop? It comes out of today's record completely.")) return;
+    handleVoidResult(await voidComfortStop(idx));
+  };
+
+  const handleVoidEntry = async (entry, event) => {
+    const what = String(entry?.type || 'timer').toLowerCase();
+    if (!confirm(`Void this ${what}? It comes out of today's record completely.`)) return;
+    handleVoidResult(await voidTimerEvent(event));
+  };
   const [pickupNow, setPickupNow] = useState(Date.now());
   useEffect(() => {
     if (!pickupActive) return undefined;
@@ -357,6 +402,13 @@ export default function BreaksScreen() {
         <Button onClick={endLunch} variant="secondary" className="w-full">
           End Lunch Early
         </Button>
+
+        <button
+          onClick={handleVoidRunningLunch}
+          className="w-full text-center text-sm text-gray-500 underline mt-3"
+        >
+          Started by mistake? Void it
+        </button>
       </div>
     );
   }
@@ -441,6 +493,12 @@ export default function BreaksScreen() {
             <Button onClick={handleEndPickup} className="w-full bg-orange-600 hover:bg-orange-700">
               📦 End Pickup
             </Button>
+            <button
+              onClick={handleVoidPickup}
+              className="w-full text-center text-sm text-gray-500 underline"
+            >
+              Started by mistake? Void it
+            </button>
           </div>
         ) : (
           <Button onClick={() => startPickup()} className="w-full bg-orange-600 hover:bg-orange-700">
@@ -524,14 +582,22 @@ export default function BreaksScreen() {
                       <span className="text-gray-500"> - Duration TBD</span>
                     )}
                   </div>
-                  {!stop.endTime && (
+                  <div className="flex items-center gap-3">
+                    {!stop.endTime && (
+                      <button
+                        onClick={() => endComfortStop(idx)}
+                        className="text-blue-600 font-medium hover:text-blue-700"
+                      >
+                        End
+                      </button>
+                    )}
                     <button
-                      onClick={() => endComfortStop(idx)}
-                      className="text-blue-600 font-medium hover:text-blue-700"
+                      onClick={() => handleVoidComfortStop(idx)}
+                      className="text-red-600 font-medium hover:text-red-700"
                     >
-                      End
+                      Void
                     </button>
-                  )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -584,24 +650,60 @@ export default function BreaksScreen() {
         </div>
       </Card>
 
+      {voidNotice && (
+        <Card className="mb-4 border-2 border-yellow-300 bg-yellow-50">
+          <div className="flex items-start justify-between gap-3">
+            <p className="text-sm text-yellow-900">{voidNotice}</p>
+            <button
+              onClick={() => setVoidNotice(null)}
+              className="text-yellow-900 font-semibold"
+            >
+              OK
+            </button>
+          </div>
+        </Card>
+      )}
+
       {todaysBreaks.length > 0 && (
         <Card>
           <h3 className="font-bold text-gray-900 mb-3">Today's Breaks:</h3>
           <div className="space-y-2">
-            {todaysBreaks.map((breakItem, index) => (
-              <div key={index} className="flex items-center gap-3 text-sm">
-                <span className="text-xl">{breakItem.icon}</span>
-                <span className="font-medium text-gray-700">{breakItem.type}:</span>
-                <span className="text-gray-600">{breakItem.time}</span>
-                <span className="text-gray-600">({breakItem.duration})</span>
-                {breakItem.packages && (
-                  <span className="text-xs text-gray-500 ml-auto">
-                    📦 {breakItem.packages} pkgs
+            {todaysBreaks.map((breakItem, index) => {
+              // Build .82: a row with a break event behind it can be
+              // voided. Load Truck has no event, so it gets no Void
+              // button (a wrong load count fixes itself on the next
+              // load entry instead).
+              const voidEvent = matchEventForTodaysBreaksEntry(todaysBreaks, breakEvents, index);
+              return (
+                <div key={index} className="flex items-center gap-3 text-sm">
+                  <span className="text-xl">{breakItem.icon}</span>
+                  <span className="font-medium text-gray-700">{breakItem.type}:</span>
+                  <span className="text-gray-600">{breakItem.time}</span>
+                  <span className="text-gray-600">({breakItem.duration})</span>
+                  <span className="ml-auto flex items-center gap-3">
+                    {breakItem.packages && (
+                      <span className="text-xs text-gray-500">
+                        📦 {breakItem.packages} pkgs
+                      </span>
+                    )}
+                    {voidEvent && (
+                      <button
+                        onClick={() => handleVoidEntry(breakItem, voidEvent)}
+                        className="text-red-600 font-medium hover:text-red-700"
+                      >
+                        Void
+                      </button>
+                    )}
                   </span>
-                )}
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </div>
+          {pendingTimerVoidDeletes.length > 0 && (
+            <p className="text-xs text-yellow-700 mt-3">
+              A voided timer is still finishing removing from the record. It retries on its own when you have signal.
+            </p>
+          )}
         </Card>
       )}
     </div>

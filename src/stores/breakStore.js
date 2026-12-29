@@ -16,6 +16,8 @@ import {
   pickupOpCodeName,
   pickupMetadata,
 } from '../utils/pickupTimer';
+import { timerRowKeyForEvent, unwindTimerEvent } from '../utils/timerVoid';
+import { deleteTimerOpCodeRow } from '../services/timerVoidService';
 
 // ADDED: Auto-save interval (save state every 30 seconds while timer is active)
 let autoSaveInterval = null;
@@ -170,6 +172,73 @@ const writeBreakOpCode = async ({ sessionPrefix, code, codeName, startTime, endT
   }
 };
 
+// === Timer void (build .82, checklist item 78) ===
+// Voiding a timer started by mistake hard-deletes its
+// operation_codes row (utils/timerVoid has the full reasoning: no
+// tombstone, because no reader selects metadata). The delete is
+// verified by services/timerVoidService. If it fails (offline),
+// the local unwind still stands, the key is queued in
+// pendingTimerVoidDeletes, the screen says so plainly, and the
+// delete retries on the next void/undo and on app init, so a
+// half-voided timer never silently keeps teaching learning.
+const pendingVoidKeyId = (key) => `${key.code}|${key.startTime}`;
+
+const attemptTimerRowDelete = async (key) => {
+  const routeId = useRouteStore.getState().currentRouteId;
+  if (!routeId || !key) return false;
+  const res = await deleteTimerOpCodeRow({
+    routeId,
+    code: key.code,
+    date: key.date,
+    startTime: key.startTime,
+  });
+  return !!res.ok;
+};
+
+// Delete one timer's row now, or queue the key for a retry.
+// Returns true when the row is gone (or there was no row to
+// delete: a null key means the timer never wrote one).
+const deleteTimerRowOrQueue = async (get, set, key) => {
+  if (!key) return true;
+  const pending = get().pendingTimerVoidDeletes || [];
+  if (await attemptTimerRowDelete(key)) {
+    if (pending.some((k) => pendingVoidKeyId(k) === pendingVoidKeyId(key))) {
+      set({ pendingTimerVoidDeletes: pending.filter((k) => pendingVoidKeyId(k) !== pendingVoidKeyId(key)) });
+    }
+    return true;
+  }
+  if (!pending.some((k) => pendingVoidKeyId(k) === pendingVoidKeyId(key))) {
+    set({ pendingTimerVoidDeletes: [...pending, key] });
+  }
+  return false;
+};
+
+// The ended-timer unwind, shared by every void action: compute
+// the unwound state with the pure planner (utils/timerVoid),
+// apply it, save it, then delete the server row (or queue the
+// delete). Every consumer of a timer (learning carve-out, live
+// pace, shown times, review, End of Tour, day notes) re-reads
+// breakEvents / the rows fresh, so this is the whole unwind;
+// there is no cleanup pass behind it.
+const unwindEventAndDeleteRow = async (get, set, event) => {
+  const state = get();
+  const key = timerRowKeyForEvent(event, state.comfortStops);
+  const unwound = unwindTimerEvent(state, event);
+  if (!unwound.removed) return { ok: false, rowRemoved: false };
+  set({
+    breakEvents: unwound.breakEvents,
+    todaysBreaks: unwound.todaysBreaks,
+    comfortStops: unwound.comfortStops,
+    waypointPausedSeconds: unwound.waypointPausedSeconds,
+    waypointPauseDate: getLocalDateString(),
+    todaysBreaksDate: getLocalDateString(),
+    ...unwound.slotClears,
+  });
+  await saveBreakState(get());
+  const rowRemoved = await deleteTimerRowOrQueue(get, set, key);
+  return { ok: true, rowRemoved };
+};
+
 const startAutoSave = (getState) => {
   // DEFENSIVE: Clear any existing interval (prevents duplicate intervals from race conditions)
   if (autoSaveInterval) {
@@ -271,6 +340,14 @@ const useBreakStore = create(
 
   todaysBreaks: [],
   todaysBreaksDate: getLocalDateString(),
+
+  // Timer voids whose server row delete has not landed yet
+  // (build .82): keys { code, date, startTime } queued by a void
+  // or an undo when the delete failed, retried on the next
+  // void/undo and on app init. Persisted so a queued delete
+  // survives the app closing; NOT reset at midnight, because the
+  // row it targets keeps teaching learning until it is gone.
+  pendingTimerVoidDeletes: [],
 
   // Detailed break events for adjusting waypoint "expected" times.
   // Each event: { kind, label, startTime, endTime, seconds }
@@ -419,6 +496,11 @@ const useBreakStore = create(
     }
 
     set({ initialized: true, initializing: false });
+
+    // Build .82: finish any timer-void row deletes that failed
+    // earlier (offline at void time). Best-effort; failures stay
+    // queued for the next attempt.
+    try { await get().retryPendingTimerVoidDeletes(); } catch { /* stays queued */ }
   },
 
   startLunch: async () => {
@@ -488,6 +570,8 @@ const useBreakStore = create(
           icon: '🍔',
           time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
           duration: `${duration}m`,
+          startTime,
+          endTime,
         },
       ],
     });
@@ -566,6 +650,8 @@ const useBreakStore = create(
           icon: '🍔',
           time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
           duration: '30m',
+          startTime,
+          endTime,
         },
       ],
     });
@@ -602,6 +688,27 @@ const useBreakStore = create(
     }
 
     set({ lunchTime: remaining });
+  },
+
+  // Discard a RUNNING lunch started by mistake (build .82). A
+  // running timer has written nothing durable (the operation_codes
+  // row is written when a timer ENDS), so voiding it is pure local
+  // state clearing: no event, no row, no pause. Before .82 a
+  // running lunch had no cancel at all; the only ways out recorded
+  // it (End Lunch Early, or the check-off). Unlike cancelBreak
+  // this saves the cleared state instead of nulling the server
+  // breakTimers blob, so the day's other timers survive it.
+  cancelLunch: async () => {
+    if (!get().lunchActive) return { ok: false };
+    stopAlarm(set);
+    set({
+      lunchActive: false,
+      lunchTime: 30 * 60,
+      lunchStartTime: null,
+    });
+    await saveBreakState(get());
+    stopAutoSave();
+    return { ok: true, rowRemoved: true };
   },
 
   startBreak: async (type) => {
@@ -698,6 +805,8 @@ const useBreakStore = create(
             icon: slotDef.icon,
             time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
             duration: `${durationMinutes}m`,
+            startTime,
+            endTime,
           },
         ],
       });
@@ -742,6 +851,8 @@ const useBreakStore = create(
           icon: breakType.icon,
           time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
           duration: `${(override != null ? override : duration)}m`,
+          startTime,
+          endTime,
         },
       ],
     });
@@ -850,6 +961,8 @@ const useBreakStore = create(
             icon: slotDef.icon,
             time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
             duration: `${durationMinutes}m`,
+            startTime,
+            endTime,
           },
         ],
       });
@@ -889,6 +1002,8 @@ const useBreakStore = create(
           icon: breakType.icon,
           time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
           duration: `${(override != null ? override : duration)}m`,
+          startTime,
+          endTime,
         },
       ],
     });
@@ -1296,6 +1411,8 @@ const useBreakStore = create(
           icon: '🍽️',
           time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
           duration: '30m',
+          startTime: now,
+          endTime: now + (30 * 60 * 1000),
         },
       ],
     });
@@ -1373,6 +1490,8 @@ const useBreakStore = create(
           icon: '☕',
           time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
           duration: '10m',
+          startTime: now,
+          endTime: now + (10 * 60 * 1000),
         },
       ],
     });
@@ -1449,6 +1568,8 @@ const useBreakStore = create(
           icon: '☕',
           time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
           duration: '10m',
+          startTime: now,
+          endTime: now + (10 * 60 * 1000),
         },
       ],
     });
@@ -1457,7 +1578,7 @@ const useBreakStore = create(
   // === UNDO FUNCTIONS FOR ACCIDENTAL ALLOCATION CLICKS ===
   
   undoLunch: async () => {
-    const { waypointPausedSeconds, breakEvents, todaysBreaks } = get();
+    const { waypointPausedSeconds, breakEvents, todaysBreaks, lunchStartTime } = get();
 
     // Remove lunch from the waypoint pause accumulator. With the
     // one-record rule there is exactly one lunch event (check-off or
@@ -1467,6 +1588,18 @@ const useBreakStore = create(
     const lunchSeconds = lunchEvents.length > 0
       ? lunchEvents.reduce((sum, e) => sum + (e.seconds || 0), 0)
       : (30 * 60);
+
+    // Build .82: the undo used to unwind the local state only and
+    // leave the BRK_LUNCH row in the server timeline forever. The
+    // row keys are captured before the state clears; the deletes
+    // run after the save, and a failed delete queues for a retry.
+    const rowKeys = lunchEvents
+      .map((ev) => timerRowKeyForEvent(ev, get().comfortStops))
+      .filter(Boolean);
+    if (rowKeys.length === 0 && lunchStartTime) {
+      const fallback = timerRowKeyForEvent({ kind: 'lunch', startTime: lunchStartTime });
+      if (fallback) rowKeys.push(fallback);
+    }
 
     set({
       lunchTaken: false,
@@ -1478,10 +1611,16 @@ const useBreakStore = create(
     });
 
     await saveBreakState(get());
+
+    let rowRemoved = true;
+    for (const key of rowKeys) {
+      if (!(await deleteTimerRowOrQueue(get, set, key))) rowRemoved = false;
+    }
+    return { ok: true, rowRemoved };
   },
 
   undoBreak1: async () => {
-    const { waypointPausedSeconds, breakEvents, todaysBreaks } = get();
+    const { waypointPausedSeconds, breakEvents, todaysBreaks, break1StartTime } = get();
 
     // Break #1's event may come from the check-off (kind 'break1') or
     // from a finished timer (kind 'break', allocation 'break1'); the
@@ -1490,6 +1629,15 @@ const useBreakStore = create(
     const breakSeconds = matched.length > 0
       ? matched.reduce((sum, e) => sum + (e.seconds || 0), 0)
       : (10 * 60);
+
+    // Build .82: delete the row(s) too, like undoLunch above.
+    const rowKeys = matched
+      .map((ev) => timerRowKeyForEvent(ev, get().comfortStops))
+      .filter(Boolean);
+    if (rowKeys.length === 0 && break1StartTime) {
+      const fallback = timerRowKeyForEvent({ kind: 'break1', startTime: break1StartTime });
+      if (fallback) rowKeys.push(fallback);
+    }
 
     set({
       break1Taken: false,
@@ -1501,16 +1649,31 @@ const useBreakStore = create(
     });
 
     await saveBreakState(get());
+
+    let rowRemoved = true;
+    for (const key of rowKeys) {
+      if (!(await deleteTimerRowOrQueue(get, set, key))) rowRemoved = false;
+    }
+    return { ok: true, rowRemoved };
   },
 
   undoBreak2: async () => {
-    const { waypointPausedSeconds, breakEvents, todaysBreaks } = get();
+    const { waypointPausedSeconds, breakEvents, todaysBreaks, break2StartTime } = get();
 
     // Same timer-event coverage as undoBreak1, for Break #2.
     const matched = findSlotEvents(breakEvents, 'break2');
     const breakSeconds = matched.length > 0
       ? matched.reduce((sum, e) => sum + (e.seconds || 0), 0)
       : (10 * 60);
+
+    // Build .82: delete the row(s) too, like undoLunch above.
+    const rowKeys = matched
+      .map((ev) => timerRowKeyForEvent(ev, get().comfortStops))
+      .filter(Boolean);
+    if (rowKeys.length === 0 && break2StartTime) {
+      const fallback = timerRowKeyForEvent({ kind: 'break2', startTime: break2StartTime });
+      if (fallback) rowKeys.push(fallback);
+    }
 
     set({
       break2Taken: false,
@@ -1522,6 +1685,99 @@ const useBreakStore = create(
     });
 
     await saveBreakState(get());
+
+    let rowRemoved = true;
+    for (const key of rowKeys) {
+      if (!(await deleteTimerRowOrQueue(get, set, key))) rowRemoved = false;
+    }
+    return { ok: true, rowRemoved };
+  },
+
+  // === TIMER VOID ACTIONS (build .82, checklist item 78) ===
+  // One confirm on the Timers screen, then the timer comes out of
+  // the day completely: event, pause seconds, Today's Breaks
+  // entry, taken flag, and the operation_codes row. Window: same
+  // day, up to End of Tour (this store resets at midnight, and
+  // after End of Tour the saved day notes are a text block a row
+  // delete cannot rewrite; a post-day void is a separate build).
+
+  // Retry queued row deletes from voids/undos that failed while
+  // offline. Runs on app init and is safe to call any time.
+  retryPendingTimerVoidDeletes: async () => {
+    const pending = get().pendingTimerVoidDeletes || [];
+    if (pending.length === 0) return;
+    const stillPending = [];
+    for (const key of pending) {
+      if (!(await attemptTimerRowDelete(key))) stillPending.push(key);
+    }
+    set({ pendingTimerVoidDeletes: stillPending });
+  },
+
+  // Pickup void, both halves of Dana's Dec 29 case. With an event
+  // (from the Today's Breaks Void button): unwind that ended
+  // pickup; its minutes never entered the pause accumulator, so
+  // the unwind is event + entry + PKUP row (the row is what the
+  // segment-learning carve-out reads). With no event: the pickup
+  // is RUNNING, nothing durable has been written yet, and voiding
+  // is a pure discard. Before .82 a running pickup had no cancel
+  // at all: End Pickup wrote the record, and End of Tour
+  // auto-closed it and wrote the record anyway.
+  voidPickup: async (event = null) => {
+    if (event) {
+      if (event.kind !== 'pickup') return { ok: false, rowRemoved: false };
+      return unwindEventAndDeleteRow(get, set, event);
+    }
+    if (!get().pickupActive) return { ok: false, rowRemoved: false };
+    set({
+      pickupActive: false,
+      pickupStartTime: null,
+      pickupStopName: null,
+      pickupStopSequence: null,
+      pickupPrevStopName: null,
+      pickupPrevStopSequence: null,
+    });
+    await saveBreakState(get());
+    return { ok: true, rowRemoved: true };
+  },
+
+  // Comfort stop void, by comfortStops index (the Comfort Stops
+  // list's own rows). An OPEN stop has written nothing durable:
+  // drop the log entry and it never happened. An ENDED stop goes
+  // through the full unwind via its break event; if the event is
+  // already gone (older data), the log entry still comes out (day
+  // notes read ended stops from this list) and the row is deleted
+  // by its key.
+  voidComfortStop: async (index) => {
+    const { comfortStops } = get();
+    const stop = (comfortStops || [])[index];
+    if (!stop) return { ok: false, rowRemoved: false };
+
+    if (!stop.endTime) {
+      set({ comfortStops: (comfortStops || []).filter((_, i) => i !== index) });
+      await saveBreakState(get());
+      return { ok: true, rowRemoved: true };
+    }
+
+    const event = (get().breakEvents || []).find(
+      (e) => e && e.kind === 'comfort' && e.startTime === stop.startTime,
+    );
+    if (event) return unwindEventAndDeleteRow(get, set, event);
+
+    const key = timerRowKeyForEvent({ kind: 'comfort', startTime: stop.startTime }, comfortStops);
+    set({ comfortStops: (comfortStops || []).filter((_, i) => i !== index) });
+    await saveBreakState(get());
+    const rowRemoved = await deleteTimerRowOrQueue(get, set, key);
+    return { ok: true, rowRemoved };
+  },
+
+  // The Today's Breaks Void button's action: void one ended timer
+  // by its break event (breaks, lunch, comfort stops, pickups).
+  // Load Truck never reaches here: it has no break event, so its
+  // row offers no Void button, by design.
+  voidTimerEvent: async (event) => {
+    if (!event) return { ok: false, rowRemoved: false };
+    if (event.kind === 'pickup') return get().voidPickup(event);
+    return unwindEventAndDeleteRow(get, set, event);
   },
 
   logComfortStop: async (stopType = 'bathroom') => {
@@ -1578,6 +1834,8 @@ const useBreakStore = create(
           icon: comfortStopIcon(stop.type),
           time: new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
           duration: `${Math.round(secondsElapsed / 60)}m`,
+          startTime: stop.startTime,
+          endTime,
         },
       ],
     });
@@ -1662,6 +1920,7 @@ const useBreakStore = create(
 
       todaysBreaks: [],
       todaysBreaksDate: getLocalDateString(),
+      pendingTimerVoidDeletes: [],
       breakEvents: [],
       waypointPausedSeconds: 0,
       waypointPauseDate: getLocalDateString(),
@@ -1727,6 +1986,7 @@ const useBreakStore = create(
     breakEvents: state.breakEvents,
     todaysBreaks: state.todaysBreaks,
     todaysBreaksDate: state.todaysBreaksDate,
+    pendingTimerVoidDeletes: state.pendingTimerVoidDeletes,
     breakNudgeSnoozedUntil: state.breakNudgeSnoozedUntil,
     loadTruckNudgeSnoozedUntil: state.loadTruckNudgeSnoozedUntil,
     alarmActive: state.alarmActive,

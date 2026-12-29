@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.82',
+    date: 'December 29, 2026',
+    bullets: [
+      'Started a timer by mistake? Void it from the Timers screen and it comes out of the day completely. A running pickup or lunch has a "Started by mistake? Void it" button, and every timer in Today\'s Breaks has a Void button.',
+      'Voiding takes the timer out everywhere it landed: the record, the pause it added to your expected times, and the minutes it was holding out of a stretch\'s timing all come out, like it never started.',
+      'It works the same day, up to End of Tour. The Undo buttons for lunch and the two breaks now remove the record too, not just the check mark.',
+      'Load Truck is not part of this: a wrong load count still fixes itself when you enter the new total on the next load.',
+    ],
+  },
+  {
     id: '2026.12.81',
     date: 'December 29, 2026',
     bullets: [
