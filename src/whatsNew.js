@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.78',
+    date: 'December 28, 2026',
+    bullets: [
+      'Fixed: the Prediction Accuracy card in Stats now grades the number you were actually given in the morning. It used to grade a prediction saved at the end of the day, after the app had watched the whole day happen, so the card flattered itself.',
+      'The card now reads your morning number, the one frozen when you left the office, and only days that have a frozen morning number are graded. Earlier days have none saved, so they are left out instead of graded against the wrong figure.',
+      'The count at the top of the card is the real count of graded days. It starts small and grows as more frozen mornings pile up.',
+      'The actual side did not change: recorded work off route (helping another route, collections) still comes out, because the morning number never included it.',
+    ],
+  },
+  {
     id: '2026.12.77',
     date: 'December 28, 2026',
     bullets: [

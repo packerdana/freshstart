@@ -1,0 +1,99 @@
+/**
+ * predictionAccuracy: the Stats Prediction Accuracy card's
+ * grading (build .78, Dec 28, 2026; Dana approved the fix the
+ * same evening: "Build the fix: grade the card against the
+ * frozen morning numbers").
+ *
+ * The card used to grade against route_history.predicted_clock_out.
+ * That field is NOT the morning number: TodayScreen's completion
+ * save overwrites it at End Tour with the last live estimate, a
+ * number that has watched the whole day happen, so the card
+ * graded the prediction against an end-of-day figure and
+ * flattered itself (Dana's card read avg error 7m and 4/14 within
+ * 5 on Dec 28, 2026, a day the morning number missed by 66).
+ *
+ * The honest predicted is the frozen morning capture
+ * (dailyLog.morningPrediction, build .62): the number the carrier
+ * was actually given, frozen at the Leave Post Office tap. This
+ * grading reads ONLY that capture:
+ *  - A day with no capture is not graded at all. There is no
+ *    morning number to grade, and falling back to the saved
+ *    predicted_clock_out for those days would re-blend the two
+ *    pools the End of Day scoreboard (predictionScoreboard in
+ *    utils/endOfDayInsights.js) deliberately keeps apart.
+ *  - The actual side stays route-only: recorded work off route
+ *    (732/736 minutes, supplied by the caller in offRouteMap)
+ *    comes out of the actual clock-out, because the morning
+ *    number never contained it. Grading total clock-out would
+ *    charge the app for helping time it never claimed to
+ *    predict.
+ *  - The graded count is whatever survives, so the card's
+ *    "last N days" label is the honest count, not a fixed 14.
+ *
+ * One known limitation, verified Dec 28, 2026: the capture object
+ * carries no mark of WHERE it froze. buildMorningCapture writes
+ * the identical shape from both freeze sites (the Leave tap in
+ * WaypointsScreen, the End Tour fallback in TodayScreen), so a
+ * fallback capture stamped at day close is indistinguishable in
+ * the stored data from a genuine morning freeze; capturedAt is
+ * only circumstantial (a late Leave tap and an early End Tour
+ * overlap). All captures are graded, the same as the scoreboard.
+ */
+
+const toMins = (t) => {
+  const s = String(t || '').trim();
+  if (!/^\d{1,2}:\d{2}$/.test(s)) return null;
+  const [hh, mm] = s.split(':').map(Number);
+  if (!Number.isFinite(hh) || !Number.isFinite(mm)) return null;
+  return hh * 60 + mm;
+};
+
+const captureClockOut = (d) => d?.dailyLog?.morningPrediction?.clockOut
+  || d?.daily_log?.morningPrediction?.clockOut
+  || null;
+
+/**
+ * Grade the most recent capture days in `history` (newest first,
+ * the store's order) against their route-only actual clock-outs.
+ * Scans up to `candidates` history rows and grades at most `limit`
+ * days. Returns null when no day in the window carries a frozen
+ * morning capture and an actual clock-out; otherwise
+ * { rows, avgAbsError, within5, minY, maxY } with rows in
+ * chronological order, each { date, predicted, actual, error }
+ * in minutes, error = actual - predicted.
+ */
+export function predictionAccuracyFromCaptures(history = [], offRouteMap = {}, { limit = 14, candidates = 30 } = {}) {
+  const safeHistory = (history || []).filter(Boolean);
+
+  const rows = [];
+  for (const d of safeHistory.slice(0, candidates)) {
+    if (rows.length >= limit) break;
+    const predicted = toMins(captureClockOut(d));
+    const actualRaw = toMins(d?.actualClockOut ?? d?.actual_clock_out);
+    if (predicted == null || actualRaw == null) continue;
+    const actual = actualRaw - (offRouteMap?.[d.date]?.minutes || 0);
+    rows.push({
+      date: d.date,
+      predicted,
+      actual,
+      error: actual - predicted,
+    });
+  }
+  rows.reverse();
+
+  if (!rows.length) return null;
+
+  const avgAbsError = Math.round(rows.reduce((s, r) => s + Math.abs(r.error), 0) / rows.length);
+  const within5 = rows.filter((r) => Math.abs(r.error) <= 5).length;
+
+  const minY = Math.min(...rows.flatMap((r) => [r.predicted, r.actual]));
+  const maxY = Math.max(...rows.flatMap((r) => [r.predicted, r.actual]));
+
+  return {
+    rows,
+    avgAbsError,
+    within5,
+    minY,
+    maxY,
+  };
+}

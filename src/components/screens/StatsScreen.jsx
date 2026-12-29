@@ -34,6 +34,7 @@ import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate } from '../../utils/offRoute';
 import { Clock, TrendingUp, Package, Timer, Target, Activity, Award, AlertTriangle, Shield, Trophy, DollarSign } from 'lucide-react';
 import { estimatePaycheckTotals, formatMoney } from '../../utils/payEstimate';
+import { predictionAccuracyFromCaptures } from '../../utils/predictionAccuracy';
 import AddMissedDay from '../shared/AddMissedDay';
 
 function formatDurationMinutes(totalMinutes) {
@@ -628,55 +629,17 @@ export default function StatsScreen() {
     };
   }, [history, routeChangeStamp, offRouteMap]);
 
-  const predictionAccuracy = useMemo(() => {
-    const safeHistory = (history || []).filter(Boolean);
-
-    const toMins = (t) => {
-      const s = String(t || '').trim();
-      if (!/^\d{1,2}:\d{2}$/.test(s)) return null;
-      const [hh, mm] = s.split(':').map(Number);
-      if (!Number.isFinite(hh) || !Number.isFinite(mm)) return null;
-      return hh * 60 + mm;
-    };
-
-    // Use the most recent 14 records that have both times.
-    const rows = safeHistory
-      .filter((d) => (d?.predictedClockOut || d?.predictedReturnTime) && d?.actualClockOut)
-      .slice(0, 30)
-      .map((d) => {
-        // Prefer true clock-out prediction when available.
-        const predicted = toMins(d.predictedClockOut || d.predictedReturnTime);
-        const actualRaw = toMins(d.actualClockOut);
-        const actual = actualRaw == null ? null : actualRaw - (offRouteMap[d.date]?.minutes || 0);
-        if (predicted == null || actual == null) return null;
-        return {
-          date: d.date,
-          predicted,
-          actual,
-          error: actual - predicted,
-          usedClockOut: !!d.predictedClockOut,
-        };
-      })
-      .filter(Boolean)
-      .slice(0, 14)
-      .reverse();
-
-    if (!rows.length) return null;
-
-    const avgAbsError = Math.round(rows.reduce((s, r) => s + Math.abs(r.error), 0) / rows.length);
-    const within5 = rows.filter((r) => Math.abs(r.error) <= 5).length;
-
-    const minY = Math.min(...rows.flatMap((r) => [r.predicted, r.actual]));
-    const maxY = Math.max(...rows.flatMap((r) => [r.predicted, r.actual]));
-
-    return {
-      rows,
-      avgAbsError,
-      within5,
-      minY,
-      maxY,
-    };
-  }, [history, offRouteMap]);
+  // Prediction Accuracy (build .78, Dec 28, 2026): graded against
+  // the frozen morning capture, never the saved predicted_clock_out
+  // (the completion save overwrites that field at End Tour with the
+  // last live estimate, so grading it graded an end-of-day number).
+  // Only days carrying a capture are graded, so the count on the
+  // card is the honest graded count. The grading itself lives in
+  // utils/predictionAccuracy.js, beside the scoreboard it matches.
+  const predictionAccuracy = useMemo(
+    () => predictionAccuracyFromCaptures(history || [], offRouteMap),
+    [history, offRouteMap],
+  );
 
   // % to Standard uses total 722 time, so no extra setup data is required.
   const hasCasingWithdrawalData = true;
@@ -1134,8 +1097,8 @@ export default function StatsScreen() {
           <div className="bg-white/70 rounded-lg p-4">
             <p className="text-sm font-semibold text-gray-900 mb-1">Complete a day to start tracking accuracy</p>
             <p className="text-sm text-gray-700">
-              When you finish a route, RouteWise saves the predicted time and your actual clock-out.
-              After that, this chart will show how close the prediction was.
+              RouteWise freezes your prediction when you leave the office in the morning and saves your actual clock-out when you finish.
+              After that, this chart will show how close the morning number was.
             </p>
           </div>
         ) : (
@@ -1149,7 +1112,7 @@ export default function StatsScreen() {
             <div className="bg-white/70 rounded-lg p-4">
               <p className="text-sm text-gray-600 mb-1">What this is</p>
               <p className="text-sm text-gray-700">
-                Predicted clock-out vs route-only clock-out. Recorded work off route (helping another route / collections) is taken out.
+                Your morning prediction, frozen when you left the office, vs route-only clock-out. Recorded work off route (helping another route / collections) is taken out.
               </p>
             </div>
           </div>
