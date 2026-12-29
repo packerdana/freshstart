@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.73',
+    date: 'December 28, 2026',
+    bullets: [
+      'Fixed: the 30-Second Review at End Tour now counts your usual breaks and lunch, the way the End of Tour card already did. A usual break or lunch shows as taken once you have passed the stop it sits after, even when you never ran a timer for it.',
+      'Before this fix, the review only believed a timer or a manual check-off, so a usual lunch taken at its usual stop still read Not taken at the end of the day.',
+      'A break or lunch you did record still shows the minutes you recorded. One that counts from its usual mark shows the standard minutes: 10 for a break, 30 for lunch.',
+      'The review is still just a check before you end the tour. Nothing about the day that gets saved changes.',
+    ],
+  },
+  {
     id: '2026.12.72',
     date: 'December 28, 2026',
     bullets: [

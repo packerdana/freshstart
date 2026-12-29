@@ -172,3 +172,81 @@ export function computeEndOfTourTimes(prediction, routeStartTime, breakEvents = 
     creditedSlots: [...creditedSlots],
   };
 }
+
+// Mirrors the review's recorded matching exactly: a slot is recorded
+// by its manual check-off event (kind = slot name) or a timer event
+// allocated to it (kind 'break', allocation = slot name); lunch is
+// any kind 'lunch' event.
+const reviewSlotEventMatches = (slot) => (ev) =>
+  ev?.kind === slot || (ev?.kind === 'break' && ev?.allocation === slot);
+
+// The recorded minutes for one slot: the recorded events' seconds
+// (the single event each break/lunch writes, timer or check-off),
+// falling back to the recorded start/end span on the slot when an
+// event has no seconds. Null when nothing was recorded.
+const reviewRecordedMinutes = (breakEvents, spans, slot, matches) => {
+  const secs = (breakEvents || [])
+    .filter(matches)
+    .reduce((sum, ev) => sum + (Number(ev?.seconds) || 0), 0);
+  if (secs > 0) return Math.round(secs / 60);
+  const span = spans?.[slot] || {};
+  return span.start && span.end && span.end > span.start
+    ? Math.round((span.end - span.start) / 60000)
+    : null;
+};
+
+/**
+ * The 30-Second Review's break/lunch lines (build .73, Dana,
+ * Dec 28, 2026). Dana ended his tour and the review showed Break #2
+ * and Lunch "Not taken" even though he took both at their usual
+ * stops: the review read ONLY the break store's recorded state
+ * (taken flags + recorded events), and .72's anchor credit had been
+ * wired into the End of Tour card's times and status line but never
+ * into this screen. Dana times his breaks on his watch and does not
+ * run the app timers, so anchored pauses are his normal case.
+ *
+ * Each slot resolves the same way the card does since .72: recorded
+ * state first and unchanged (the store flag says taken, the recorded
+ * minutes win), OR anchored-and-passed via anchoredPassedSlots, in
+ * which case the slot shows taken at its standard minutes (break
+ * 10, lunch 30). A slot that is both recorded and anchored-passed
+ * is the recorded one; the standard minutes never substitute for
+ * recorded minutes.
+ *
+ * Display only, like the review itself: this reads the taken flags
+ * and never writes them, and nothing here feeds the End Tour save,
+ * the pause shift, or pay.
+ *
+ * @param {object} input
+ * @param {Array}  [input.breakEvents] breakStore events for today.
+ * @param {object} [input.taken]       recorded flags { break1, break2, lunch }.
+ * @param {object} [input.spans]       recorded start/end per slot,
+ *                                     { break1: {start, end}, ... }.
+ * @param {object} [input.usualPauses] the route's anchors (any raw shape).
+ * @param {Array}  [input.waypoints]   today's stops ({ sequence_number, status }).
+ * @returns {{ break1: {taken, minutes}, lunch: {taken, minutes},
+ *             break2: {taken, minutes} }}
+ */
+export function eodReviewPauseSlots({
+  breakEvents = [],
+  taken = {},
+  spans = {},
+  usualPauses = null,
+  waypoints = [],
+} = {}) {
+  const anchoredPassed = new Set(anchoredPassedSlots(usualPauses, waypoints));
+  const resolve = (slot) => {
+    const recordedMinutes = reviewRecordedMinutes(
+      breakEvents,
+      spans,
+      slot,
+      slot === 'lunch' ? (ev) => ev?.kind === 'lunch' : reviewSlotEventMatches(slot)
+    );
+    const anchored = anchoredPassed.has(slot);
+    return {
+      taken: !!taken[slot] || anchored,
+      minutes: recordedMinutes ?? (anchored ? USUAL_PAUSE_STANDARD_MINUTES[slot] : null),
+    };
+  };
+  return { break1: resolve('break1'), lunch: resolve('lunch'), break2: resolve('break2') };
+}
