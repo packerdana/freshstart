@@ -182,13 +182,19 @@ export function pickupBreakEvent(pickup, resolved) {
   };
 }
 
-/** The Today's Breaks list entry, in the .69 Load Truck shape. */
+/** The Today's Breaks list entry, in the .69 Load Truck shape.
+ *  From build .82 it also carries the span itself, so the list's
+ *  Void button can name the exact break event (and through it the
+ *  exact operation_codes row) it removes; entries written before
+ *  .82 pair to their event by order instead (utils/timerVoid). */
 export function pickupTodaysBreaksEntry(resolved) {
   return {
     type: PICKUP_LABEL,
     icon: PICKUP_ICON,
     time: new Date(resolved.endTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }),
     duration: `${resolved.minutes}m`,
+    startTime: resolved.startTime,
+    endTime: resolved.endTime,
   };
 }
 

@@ -10,6 +10,35 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.82',
+    date: 'December 29, 2026',
+    bullets: [
+      'Started a timer by mistake? Void it from the Timers screen and it comes out of the day completely. A running pickup or lunch has a "Started by mistake? Void it" button, and every timer in Today\'s Breaks has a Void button.',
+      'Voiding takes the timer out everywhere it landed: the record, the pause it added to your expected times, and the minutes it was holding out of a stretch\'s timing all come out, like it never started.',
+      'It works the same day, up to End of Tour. The Undo buttons for lunch and the two breaks now remove the record too, not just the check mark.',
+      'Load Truck is not part of this: a wrong load count still fixes itself when you enter the new total on the next load.',
+    ],
+  },
+  {
+    id: '2026.12.81',
+    date: 'December 29, 2026',
+    bullets: [
+      'Your End of Tour time now moves the way you would expect. Hit a stop at the time the app showed you and the finish stays put. Hit it 5 minutes late and the finish moves about 5 minutes later. Hit it early and it moves earlier.',
+      'Before, the finish was figured against an older plan for the stop, so it could move even when you hit the shown time right on, or barely move when you were late. Now the time on the stop card and the finish use the same yardstick.',
+      'Breaks, lunch, bathroom and fuel stops still pause and adjust your expected times exactly as before, and how your stops are timed and learned has not changed.',
+    ],
+  },
+  {
+    id: '2026.12.80',
+    date: 'December 29, 2026',
+    bullets: [
+      'The End of Tour card on the Street screen now remembers how you left it. Fold it once with the arrow at the top right, and it starts folded from then on, every day, so it stops covering your stop list.',
+      'Never folded it? It still starts open, so you can see the break and lunch status and the rest of what is inside. Open it back up any time and it remembers that too.',
+      'Folded is not gone: the finish time still shows on the one folded line, earliest to latest, the same as before.',
+      'The choice lives on your phone only, like Glove Mode. It is not part of your account and does not follow you to a different phone.',
+    ],
+  },
+  {
     id: '2026.12.79',
     date: 'December 29, 2026',
     bullets: [

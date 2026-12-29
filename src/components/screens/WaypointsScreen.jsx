@@ -5,6 +5,7 @@ import Button from '../shared/Button';
 import useRouteStore from '../../stores/routeStore';
 import { parseLocalDate, formatMinutesAsTime, getLocalDateString } from '../../utils/time';
 import { isValidPredictedMinutes, applyLiveOffsetToPredictedTime, shouldApplyLiveOffset, applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
+import { readLiveFinish, writeLiveFinish, liveFinishMatches, captureLiveFinish, liveFinishOffset } from '../../utils/liveFinish';
 import { createLatestRunGuard } from '../../utils/latestRunGuard';
 import { isReturnToOfficeWaypoint } from '../../utils/recoveredDay';
 import { computeEndOfTourTimes } from '../../utils/endOfTour';
@@ -69,6 +70,16 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   const [dataVerification, setDataVerification] = useState(null);
   const [waypointPredictions, setWaypointPredictions] = useState([]);
   const [waypointInfo, setWaypointInfo] = useState(null);
+  // One-yardstick live finish (build .81; checklist item 77): the
+  // finish captured at each stop tap, graded against the chain price
+  // the carrier was shown for that stop (utils/liveFinish). Stored
+  // on the device only; the ref mirrors the state so the capture
+  // effect below can thread several fresh completions in one pass.
+  const [liveFinish, setLiveFinish] = useState(() => readLiveFinish());
+  const liveFinishRef = useRef(null);
+  if (liveFinishRef.current === null) {
+    liveFinishRef.current = readLiveFinish();
+  }
   const [anchorNote, setAnchorNote] = useState(null);
   // Stale-schedule race guard (Dec 26, 2026): the schedule effect
   // below is async and re-runs on every waypoint or input change,
@@ -349,9 +360,36 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   // Dynamic schedule offset: after each completed waypoint, shift the remaining expected times
   // by how far ahead/behind we are at the most recently completed waypoint.
   // NOTE: This drives the per-waypoint "Expected (live)" times.
+  //
+  // One yardstick (build .81; checklist item 77): when a stored live
+  // finish covers the most recent completion, the offset is whatever
+  // makes the chain's return time read as that finish. The finish
+  // was graded at the tap against the chain price the carrier was
+  // shown, so hitting the shown time leaves the finish unchanged
+  // and the chain's re-pricing (live pace, pauses) is absorbed here
+  // instead of moving the finish on its own. The formula below is
+  // the fallback for when no stored finish applies (start of day,
+  // a completion the capture never saw): it grades the tap against
+  // the stop's predictedMinutes with recorded pauses subtracted,
+  // the pre-.81 behavior, unchanged.
   const scheduleOffset = useMemo(() => {
     try {
       if (!waypoints?.length || !waypointPredictions?.length) return { minutes: 0, fromSeq: null };
+
+      const completedSeqs = (waypoints || [])
+        .filter((w) => w.status === 'completed' && w.delivery_time && Number(w.sequence_number || 0) >= 1)
+        .map((w) => Number(w.sequence_number || 0));
+      const lastCompletedSeq = completedSeqs.length ? Math.max(...completedSeqs) : 0;
+      if (lastCompletedSeq >= 1) {
+        const lf = liveFinishOffset({
+          entry: liveFinish,
+          predictions: waypointPredictions,
+          date: getLocalDateString(),
+          routeId: currentRouteId,
+          lastCompletedSeq,
+        });
+        if (lf) return lf;
+      }
 
       const byId = new Map(waypointPredictions.map((p) => [p.id, p]));
 
@@ -393,7 +431,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
       console.warn('[Waypoints] scheduleOffset failed:', e?.message || e);
       return { minutes: 0, fromSeq: null };
     }
-  }, [waypoints, waypointPredictions, departureTimeStr, routeConfig, breakEvents, waypointPausedSeconds]);
+  }, [waypoints, waypointPredictions, departureTimeStr, routeConfig, breakEvents, waypointPausedSeconds, liveFinish, currentRouteId]);
 
   // Compute end-of-tour prediction (final predicted clock-out time)
   const endOfTourPrediction = useMemo(() => {
@@ -551,6 +589,52 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
     });
     return describePaidCrossings(result, (d) => format(d, 'h:mm a'));
   }, [viewMode, waypointPredictions, todayInputs.startTimeOverride, routeConfig, history, breakEvents, scheduleOffset]);
+
+  // One-yardstick live finish capture (build .81; checklist item
+  // 77). Runs in the same commit a completion lands, while
+  // waypointPredictions still holds the pre-tap chain (the schedule
+  // effect below only starts its async re-price here), so each fresh
+  // completion is graded against the chain price the carrier was
+  // actually shown for that stop. The stored finish then holds the
+  // End of Tour steady while the chain re-prices underneath it.
+  useEffect(() => {
+    if (!currentRouteId || !waypoints?.length || !waypointPredictions?.length) return;
+    const date = getLocalDateString();
+    let entry = liveFinishMatches(liveFinishRef.current, date, currentRouteId)
+      ? liveFinishRef.current
+      : null;
+
+    const completedSeqs = (waypoints || [])
+      .filter((w) => w.status === 'completed' && w.delivery_time && Number(w.sequence_number || 0) >= 1)
+      .map((w) => Number(w.sequence_number || 0));
+    const maxCompletedSeq = completedSeqs.length ? Math.max(...completedSeqs) : 0;
+
+    // An undone tap rolls the marker back, so re-tapping that stop
+    // captures fresh; the stored finish itself is re-derived by the
+    // capture math, never trusted as the new base.
+    if (entry && Number(entry.fromSeq || 0) > maxCompletedSeq) {
+      entry = { ...entry, fromSeq: maxCompletedSeq };
+      liveFinishRef.current = entry;
+      writeLiveFinish(entry);
+      setLiveFinish(entry);
+    }
+
+    const handled = entry ? Number(entry.fromSeq || 0) : 0;
+    const fresh = (waypoints || [])
+      .filter((w) => w.status === 'completed' && w.delivery_time && Number(w.sequence_number || 0) > handled)
+      .sort((a, b) => Number(a.sequence_number || 0) - Number(b.sequence_number || 0));
+    if (!fresh.length) return;
+
+    let next = entry;
+    for (const w of fresh) {
+      next = captureLiveFinish({ predictions: waypointPredictions, waypoint: w, entry: next, date, routeId: currentRouteId });
+    }
+    if (next !== entry) {
+      liveFinishRef.current = next;
+      writeLiveFinish(next);
+      setLiveFinish(next);
+    }
+  }, [waypoints, waypointPredictions, currentRouteId]);
 
   useEffect(() => {
     // Every run takes the next id, including the empty-list run
