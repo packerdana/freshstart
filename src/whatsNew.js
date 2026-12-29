@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.76',
+    date: 'December 28, 2026',
+    bullets: [
+      'Fixed: a day type (Monday, Saturday, or the day after a holiday) can no longer set its own price off one or two days in your history. It now needs at least 3 days of that type in the pool before your own number is used; until then your estimate uses the pooled all-routes figure for that day type.',
+      'Why: on December 28 the December pool held exactly one Monday, the heaviest day of the season, and that one day added 84 minutes to every Monday estimate. The prediction came in 66 minutes late. With this fix that same day would have been priced about 15 minutes late, inside the usual cushion.',
+      'Nothing else about your numbers changes: your route average, mail volumes, boxholder, and day flags all price the way they did, and a day type with 3 or more days in the pool uses your fitted number exactly as before.',
+    ],
+  },
+  {
     id: '2026.12.75',
     date: 'December 28, 2026',
     bullets: [

@@ -45,6 +45,9 @@ function boxholderCountOf(day) {
  *       street ~ day type (normal / Monday / Saturday / day-after-holiday)
  *              + DPS + (parcels + SPRs combined) + boxholder
  *              + one dummy per LEARNED day flag (see MIN_FLAG_DAYS)
+ *     A day-type dummy whose type has fewer than MIN_DAY_TYPE_DAYS
+ *     days in the pool resolves to its pooled weight instead of the
+ *     route's fitted number (see MIN_DAY_TYPE_DAYS).
  *     Letters and flats get NO street weight: on every route with enough
  *     data they showed no street-time effect (they are office time).
  *     The parcels/SPRs combined term is used for the prediction because
@@ -164,6 +167,24 @@ export const MIN_DAYS_FOR_MODEL = 10;
 // one route's own thing, and borrowing another route's number would be
 // inventing one.
 export const MIN_FLAG_DAYS = 5;
+
+// Day-type effects (Monday / Saturday / day after a holiday) get a
+// minimum-days guard of their own (Dana, Dec 28, 2026). Shrinkage
+// blends every slope toward the pooled weights by the TOTAL pool
+// size, so a day type with only a day or two in the pool still spoke
+// at nearly its fitted strength: on Dec 28, 2026 the December pool
+// (15 clean days) held exactly ONE Monday — Dec 21, the heaviest day
+// of the season — and that one day set a +84-minute Monday line and
+// 66 minutes of a 66-minute prediction miss. Below MIN_DAY_TYPE_DAYS
+// raw days of that type in the fit pool, the term does not use the
+// route's fitted number at all: it takes its pooled all-routes
+// weight, the same fallback the other slopes shrink toward. Unlike a
+// flag (above), a day type HAS a pooled weight, so there is always an
+// honest number to fall back to. At or above the minimum, the fitted
+// weight and the usual shrinkage run unchanged. The count is per fit,
+// judged the way the flag gate judges per pool: the December fit and
+// the previous-months fit are counted separately.
+export const MIN_DAY_TYPE_DAYS = 3;
 
 // Safe morning number (Dana, Dec 16, 2026): the headline estimate given to
 // supervisors is biased late on purpose — point prediction + the 80th
@@ -481,6 +502,11 @@ function weightedMean(values, weights) {
  * nothing. Flag coefficients are used as fitted — there is no pooled
  * weight to shrink them toward (see MIN_FLAG_DAYS).
  *
+ * Day-type terms are guarded the same spirit, differently shaped
+ * (see MIN_DAY_TYPE_DAYS): a type with fewer than MIN_DAY_TYPE_DAYS
+ * raw days in THIS pool resolves to its pooled weight instead of the
+ * fitted/shrunk route value.
+ *
  * `targetDateStr`, when given, recency-weights the fit (see
  * RECENCY_HALF_LIFE_DAYS): the pool averages and the OLS are weighted
  * by each day's age relative to the day being predicted. Shrinkage
@@ -613,13 +639,27 @@ export function fitRouteModel(days, flagDefs = [], targetDateStr = null) {
   const blend = (fitted, pooled) =>
     fitted == null || !Number.isFinite(fitted) ? pooled : w * fitted + (1 - w) * pooled;
 
+  // Day-type guard (MIN_DAY_TYPE_DAYS): the blend above keys on the
+  // total pool size, so it cannot see that one TYPE inside the pool
+  // may rest on a single day. Count each type's raw days in THIS
+  // pool (raw, like the flag gate — not recency weight); a type below
+  // the minimum resolves to its pooled weight outright, and a type at
+  // or above it blends exactly as before.
+  const countType = (t) => days.reduce((s, d) => s + (d.dayType === t ? 1 : 0), 0);
+  const blendDayType = (fitted, pooled, count) =>
+    count >= MIN_DAY_TYPE_DAYS ? blend(fitted, pooled) : pooled;
+
   const weights = {
     dpsPer100: blend(coef?.dpsPer100, POOLED_WEIGHTS.dpsPer100),
     piecesPerPiece: blend(coef?.piecesPerPiece, POOLED_WEIGHTS.piecesPerPiece),
     boxholderMin: blend(coef?.boxholderMin, POOLED_WEIGHTS.boxholderMin),
-    mondayMin: blend(coef?.mondayMin, POOLED_WEIGHTS.mondayMin),
-    saturdayMin: blend(coef?.saturdayMin, POOLED_WEIGHTS.saturdayMin),
-    dayAfterHolidayMin: blend(coef?.dayAfterHolidayMin, POOLED_WEIGHTS.dayAfterHolidayMin),
+    mondayMin: blendDayType(coef?.mondayMin, POOLED_WEIGHTS.mondayMin, countType('monday')),
+    saturdayMin: blendDayType(coef?.saturdayMin, POOLED_WEIGHTS.saturdayMin, countType('saturday')),
+    dayAfterHolidayMin: blendDayType(
+      coef?.dayAfterHolidayMin,
+      POOLED_WEIGHTS.dayAfterHolidayMin,
+      countType('day-after-holiday')
+    ),
     parcelsPer: splitCoef ? blend(splitCoef.parcelsPer, POOLED_WEIGHTS.parcelsPer) : null,
     sprsPer: splitCoef ? blend(splitCoef.sprsPer, POOLED_WEIGHTS.sprsPer) : null,
   };
