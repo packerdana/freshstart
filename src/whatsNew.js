@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.79',
+    date: 'December 29, 2026',
+    bullets: [
+      'The "About (live) expected times" sign on the Street screen now goes away on its own. Once you complete your first real stop, the schedule is adjusting, which is all the sign says, so it disappears instead of taking up space until you tap Hide.',
+      'It still shows at the start of a fresh day, before your first stop, and the Hide link still works if you want it gone sooner.',
+      'Nothing else on the Street screen changes: your stops, your expected times, and the End of Tour card all work the way they did.',
+    ],
+  },
+  {
     id: '2026.12.78',
     date: 'December 28, 2026',
     bullets: [

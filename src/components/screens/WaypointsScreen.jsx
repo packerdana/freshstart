@@ -176,6 +176,16 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
 
   const routeConfig = getCurrentRouteConfig();
 
+  // The "(live)" explainer card has done its job once the first real
+  // stop (#1) is completed: the schedule is adjusting now, which is
+  // all the card says. It disappears on its own at that point instead
+  // of sitting on the screen until the carrier taps Hide (Dana,
+  // Dec 29, 2026; build .79). Derived from today's stops, so it stays
+  // gone for the rest of the day and a fresh day starts with it back.
+  const firstDeliveryDone = (waypoints || []).some(
+    (w) => Number(w.sequence_number) >= 1 && w.status === 'completed'
+  );
+
   // Sideways mode (board meeting Dec 23, 2026; Dana's placement call
   // the same night: the control lives HERE, on the screen the carrier
   // is looking at when a day goes sideways mid-route). The marker
@@ -1617,7 +1627,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         </Card>
       )}
 
-      {viewMode === 'today' && !sidewaysOn && showLiveHelp && (
+      {viewMode === 'today' && !sidewaysOn && showLiveHelp && !firstDeliveryDone && (
         <Card className="mb-4 border border-blue-200 bg-blue-50">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-2">
