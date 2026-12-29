@@ -186,6 +186,20 @@ export const MIN_FLAG_DAYS = 5;
 // the previous-months fit are counted separately.
 export const MIN_DAY_TYPE_DAYS = 3;
 
+// December exception for the day after a holiday (Dana, Dec 28, 2026,
+// later the same evening): Christmas is December's only federal
+// holiday, so a December pool gains at most ONE day-after-holiday
+// day per year, and the pool spans years to collect them. At the
+// general minimum of 3, a carrier's own fitted day-after-Christmas
+// weight would first price in their FOURTH December on the app —
+// three Decembers of riding the pooled weight for the day type that
+// defines the season. So in the December fit only, the day-after-
+// holiday term earns its fitted weight at 2 pool days: two Decembers
+// logged. One day still takes the pooled weight. Monday and
+// Saturday keep 3 in both fits, and day after a holiday keeps 3 in
+// the previous-months fit, where the type occurs all year long.
+export const MIN_DECEMBER_DAY_AFTER_HOLIDAY_DAYS = 2;
+
 // Safe morning number (Dana, Dec 16, 2026): the headline estimate given to
 // supervisors is biased late on purpose — point prediction + the 80th
 // percentile of the model's in-sample residuals (actual − predicted) on
@@ -505,7 +519,9 @@ function weightedMean(values, weights) {
  * Day-type terms are guarded the same spirit, differently shaped
  * (see MIN_DAY_TYPE_DAYS): a type with fewer than MIN_DAY_TYPE_DAYS
  * raw days in THIS pool resolves to its pooled weight instead of the
- * fitted/shrunk route value.
+ * fitted/shrunk route value. One scoped exception: in a December
+ * pool the day-after-holiday term's minimum is
+ * MIN_DECEMBER_DAY_AFTER_HOLIDAY_DAYS (see that constant).
  *
  * `targetDateStr`, when given, recency-weights the fit (see
  * RECENCY_HALF_LIFE_DAYS): the pool averages and the OLS are weighted
@@ -646,8 +662,21 @@ export function fitRouteModel(days, flagDefs = [], targetDateStr = null) {
   // the minimum resolves to its pooled weight outright, and a type at
   // or above it blends exactly as before.
   const countType = (t) => days.reduce((s, d) => s + (d.dayType === t ? 1 : 0), 0);
-  const blendDayType = (fitted, pooled, count) =>
-    count >= MIN_DAY_TYPE_DAYS ? blend(fitted, pooled) : pooled;
+  const blendDayType = (fitted, pooled, count, minDays = MIN_DAY_TYPE_DAYS) =>
+    count >= minDays ? blend(fitted, pooled) : pooled;
+
+  // The December-fit exception (MIN_DECEMBER_DAY_AFTER_HOLIDAY_DAYS):
+  // this fit IS the December fit when its pool is all December days —
+  // the same per-day test selectDecemberPool applies. Callers fit the
+  // December pool and the previous-months pool separately, so the
+  // pool itself says which fit this is; only the day-after-holiday
+  // minimum drops, and only here.
+  const isDecemberPool =
+    days.length > 0 &&
+    days.every((d) => (d.isDecember != null ? !!d.isDecember : isDecemberDate(d.date)));
+  const dayAfterHolidayMinDays = isDecemberPool
+    ? MIN_DECEMBER_DAY_AFTER_HOLIDAY_DAYS
+    : MIN_DAY_TYPE_DAYS;
 
   const weights = {
     dpsPer100: blend(coef?.dpsPer100, POOLED_WEIGHTS.dpsPer100),
@@ -658,7 +687,8 @@ export function fitRouteModel(days, flagDefs = [], targetDateStr = null) {
     dayAfterHolidayMin: blendDayType(
       coef?.dayAfterHolidayMin,
       POOLED_WEIGHTS.dayAfterHolidayMin,
-      countType('day-after-holiday')
+      countType('day-after-holiday'),
+      dayAfterHolidayMinDays
     ),
     parcelsPer: splitCoef ? blend(splitCoef.parcelsPer, POOLED_WEIGHTS.parcelsPer) : null,
     sprsPer: splitCoef ? blend(splitCoef.sprsPer, POOLED_WEIGHTS.sprsPer) : null,

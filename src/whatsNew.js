@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.77',
+    date: 'December 28, 2026',
+    bullets: [
+      'Adjusted: in December, the day after Christmas now earns your own fitted price sooner. It needs 2 of those days in your December pool instead of 3, so once you have logged two Decembers, the day after Christmas prices off your own route history.',
+      'Why: Christmas is December\'s only federal holiday, so your December pool gains just one of those days a year. At 3, your own number would not have priced until your fourth December in the app. One logged day still uses the pooled all-routes figure.',
+      'Nothing else moves: Monday and Saturday still need 3 days in the pool in every month, and the day after a holiday still needs 3 outside December.',
+    ],
+  },
+  {
     id: '2026.12.76',
     date: 'December 28, 2026',
     bullets: [

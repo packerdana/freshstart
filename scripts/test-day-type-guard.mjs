@@ -27,6 +27,24 @@
 //  - Flag behavior unchanged (the full flag suite is
 //    test-day-flags.mjs; one threshold pin here so this file states
 //    the guard did not move the flag gate).
+//
+// Build .77 (Dana, Dec 28, 2026, later the same evening; checklist
+// item 69): one scoped exception. Christmas is December's only
+// federal holiday, so a December pool gains at most one
+// day-after-holiday day per year; at a minimum of 3 the fitted
+// day-after-Christmas weight would first price in a carrier's fourth
+// December. In the December fit only, that term's minimum is 2
+// (MIN_DECEMBER_DAY_AFTER_HOLIDAY_DAYS). Covered below:
+//  - December fit, DAH count 2 -> fitted/shrunk; count 1 -> pooled.
+//  - December fit, Monday count 2 -> still pooled (exception is
+//    day-after-holiday only).
+//  - Previous-months fit, DAH count 2 -> still pooled (the existing
+//    DAH pins above run on non-December pools and state exactly
+//    this; count 3 -> fitted, also above).
+//  - End to end: a December history spanning three Decembers with
+//    the day after Christmas logged in two of them prices the
+//    day-after-holiday term off the route's own fitted weight;
+//    dropping one of those days returns it to the pooled weight.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -39,6 +57,7 @@ import {
   fitRouteModel,
   selectDecemberPool,
   MIN_DAY_TYPE_DAYS,
+  MIN_DECEMBER_DAY_AFTER_HOLIDAY_DAYS,
   POOLED_WEIGHTS,
 } from '../src/services/perRouteModelService.js';
 import { RELEASES } from '../src/whatsNew.js';
@@ -255,6 +274,101 @@ const decemberHistory = [
   );
 }
 
+// ── The .77 December exception ───────────────────────────────────────
+// December-dated fixtures: fitRouteModel reads the pool itself to
+// tell a December fit from a previous-months fit (the same per-day
+// December test selectDecemberPool applies).
+const decNormals = (count, street = 500) =>
+  Array.from({ length: count }, (_, i) => fitDay(`2026-12-${String(1 + i).padStart(2, '0')}`, 'normal', street));
+const decTyped = (type, count, street) =>
+  Array.from({ length: count }, (_, i) => fitDay(`2026-12-${String(15 + i).padStart(2, '0')}`, type, street));
+
+assert.equal(MIN_DECEMBER_DAY_AFTER_HOLIDAY_DAYS, 2, "Dana's lowered December DAH minimum is 2 days");
+
+{
+  // DAH count 2 in a December pool -> fitted/shrunk (same numbers as
+  // the count-3 pin above: fitted 100, w = 12/42 -> ~59.21).
+  const two = fitRouteModel([...decNormals(10), ...decTyped('day-after-holiday', 2, 600)]);
+  assert.notEqual(
+    two.weights.dayAfterHolidayMin,
+    POOLED_WEIGHTS.dayAfterHolidayMin,
+    'December DAH count 2 uses the route value under the exception'
+  );
+  assert.ok(
+    Math.abs(two.weights.dayAfterHolidayMin - 59.21) < 1.5,
+    `December DAH count 2 shrinks the fitted 100 as usual: got ${two.weights.dayAfterHolidayMin}, want ~59.21`
+  );
+  // DAH count 1 in a December pool -> pooled, exactly.
+  const one = fitRouteModel([...decNormals(11), ...decTyped('day-after-holiday', 1, 600)]);
+  assert.equal(
+    one.weights.dayAfterHolidayMin,
+    POOLED_WEIGHTS.dayAfterHolidayMin,
+    'December DAH count 1 -> pooled (one December logged is not enough)'
+  );
+  // Monday count 2 in a December pool -> still pooled: the exception
+  // belongs to the day-after-holiday term only.
+  const mon = fitRouteModel([...decNormals(10), ...decTyped('monday', 2, 700)]);
+  assert.equal(
+    mon.weights.mondayMin,
+    POOLED_WEIGHTS.mondayMin,
+    'December Monday count 2 -> pooled (Monday keeps the minimum of 3)'
+  );
+  // Saturday count 2 in a December pool -> still pooled, same reason.
+  const sat = fitRouteModel([...decNormals(10), ...decTyped('saturday', 2, 580)]);
+  assert.equal(
+    sat.weights.saturdayMin,
+    POOLED_WEIGHTS.saturdayMin,
+    'December Saturday count 2 -> pooled (Saturday keeps the minimum of 3)'
+  );
+}
+
+// ── The .77 exception end to end: two Decembers logged ───────────────
+// December history spanning three Decembers (the pool spans years),
+// with the day after Christmas logged in two of them, each running
+// +100 the volume formula cannot explain. A Dec 26, 2026 prediction
+// must price the day-after-holiday term off the route's own fitted
+// weight; drop one logged day after Christmas and the same
+// prediction falls back to the pooled weight.
+{
+  const dahHistory = [
+    mk('2024-12-02', 1200, 65, 85, false),
+    mk('2024-12-03', 1300, 80, 95, false),
+    mk('2024-12-04', 1150, 60, 80, false),
+    mk('2024-12-26', 1250, 70, 90, false, 100),
+    mk('2025-12-01', 1220, 62, 86, false),
+    mk('2025-12-02', 1330, 82, 93, false),
+    mk('2025-12-03', 1190, 64, 88, false),
+    mk('2025-12-26', 1280, 80, 100, false, 100),
+    mk('2026-12-01', 1200, 65, 85, false),
+    mk('2026-12-02', 1300, 80, 95, false),
+    mk('2026-12-03', 1150, 60, 80, false),
+    mk('2026-12-04', 1300, 75, 100, false),
+  ];
+  const pool = selectDecemberPool(cleanHistoryForModel(dahHistory), '2026-12-26');
+  const dahCount = pool.daysUsed.filter((d) => d.dayType === 'day-after-holiday').length;
+  assert.equal(dahCount, 2, 'fixture December pool holds two day-after-Christmas days across years');
+
+  const todayMail = { dps: 1200, parcels: 70, sprs: 95, hasBoxholder: false };
+  const pred = calculatePerRouteModelPrediction(todayMail, dahHistory, '2026-12-26');
+  assert.notEqual(
+    pred.modelWeights.dayAfterHolidayMin,
+    POOLED_WEIGHTS.dayAfterHolidayMin,
+    'two Decembers logged: the December fit uses its own fitted day-after-holiday weight'
+  );
+  assert.ok(
+    pred.modelWeights.dayAfterHolidayMin > POOLED_WEIGHTS.dayAfterHolidayMin,
+    `fitted DAH sits above the pooled ${POOLED_WEIGHTS.dayAfterHolidayMin}: got ${pred.modelWeights.dayAfterHolidayMin}`
+  );
+
+  const oneDecember = dahHistory.filter((d) => d.date !== '2024-12-26');
+  const predOne = calculatePerRouteModelPrediction(todayMail, oneDecember, '2026-12-26');
+  assert.equal(
+    predOne.modelWeights.dayAfterHolidayMin,
+    POOLED_WEIGHTS.dayAfterHolidayMin,
+    'one December logged: the December fit still takes the pooled day-after-holiday weight'
+  );
+}
+
 // ── Flag gate unmoved ────────────────────────────────────────────────
 {
   const defs = [{ id: 'fx', name: 'FX' }];
@@ -275,10 +389,17 @@ const decemberHistory = [
 {
   const src = readFileSync(join(here, '../src/services/perRouteModelService.js'), 'utf8');
   assert.ok(src.includes('export const MIN_DAY_TYPE_DAYS = 3'), 'guard constant exported at 3');
+  assert.ok(
+    src.includes('export const MIN_DECEMBER_DAY_AFTER_HOLIDAY_DAYS = 2'),
+    'December DAH exception constant exported at 2'
+  );
   assert.ok(src.includes("countType('monday')"), 'Monday term resolves through the guard');
   assert.ok(src.includes("countType('saturday')"), 'Saturday term resolves through the guard');
   assert.ok(src.includes("countType('day-after-holiday')"), 'DAH term resolves through the guard');
-  assert.equal(RELEASES[0].id, '2026.12.76', "What's New entry for this build is on top");
+  assert.equal(RELEASES[0].id, '2026.12.77', "What's New entry for this build is on top");
 }
 
-console.log('day-type-guard ok: MIN_DAY_TYPE_DAYS =', MIN_DAY_TYPE_DAYS);
+console.log(
+  'day-type-guard ok: MIN_DAY_TYPE_DAYS =', MIN_DAY_TYPE_DAYS,
+  '| MIN_DECEMBER_DAY_AFTER_HOLIDAY_DAYS =', MIN_DECEMBER_DAY_AFTER_HOLIDAY_DAYS
+);
