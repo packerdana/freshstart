@@ -17,6 +17,7 @@ import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCap
 import { buildStartRouteSnapshot } from '../../utils/startRouteSnapshot';
 import { resolveCompletionClockOut } from '../../utils/completionClockOut';
 import { applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
+import { eodReviewPauseSlots } from '../../utils/endOfTour';
 import useRouteStore from '../../stores/routeStore';
 import { upsertTodayVolumes } from '../../services/todayVolumesService';
 import { getTodayRouteHistory } from '../../services/routeHistoryService';
@@ -1347,6 +1348,14 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
 
   const handleCompleteRouteClick = async () => {
     try {
+      // Auto-close an open package pickup (build .71): a forgotten
+      // pickup timer ends at the End Tour moment, capped there, so
+      // its interval never runs past the return and the day's
+      // record carries the pickup like any ended one.
+      if (useBreakStore.getState().pickupActive) {
+        await useBreakStore.getState().endPickup(null, Date.now());
+      }
+
       // ✅ NEW: Auto-end any active off-route timers first
       const activeOffRoute = await offRouteService.getActiveOffRouteSession();
       if (activeOffRoute) {
@@ -1993,41 +2002,38 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // --- 30-Second End-of-Day Review (display only) ---
   // Everything below is read from the same state the End Tour save
   // already uses; nothing is computed for the save and no total here
-  // feeds handleCompleteRoute. Break/lunch minutes come from the
-  // recorded breakEvents (the single event each break/lunch writes,
-  // timer or check-off), falling back to the recorded start/end span
-  // on the slot when an event has no seconds.
-  const recordedEventMinutes = (matches) => {
-    const secs = (breakEvents || [])
-      .filter(matches)
-      .reduce((sum, ev) => sum + (Number(ev?.seconds) || 0), 0);
-    return secs > 0 ? Math.round(secs / 60) : null;
-  };
-  const recordedSpanMinutes = (start, end) =>
-    start && end && end > start ? Math.round((end - start) / 60000) : null;
-  const slotMatches = (slot) => (ev) =>
-    ev?.kind === slot || (ev?.kind === 'break' && ev?.allocation === slot);
+  // feeds handleCompleteRoute. The break/lunch lines come from
+  // eodReviewPauseSlots (utils/endOfTour): recorded state first and
+  // unchanged (timer or check-off; the recorded minutes win), and
+  // since .73 a usual pause whose marked stop is already completed
+  // also shows as taken, at its standard minutes (break 10, lunch
+  // 30) — the same anchor credit .72 gave the End of Tour card's
+  // times and status line, which this older screen never got. The
+  // route's usual pauses and today's stops come from the same
+  // sources the prediction-card path uses (route config + route
+  // store). Display only: the break store's taken flags are read
+  // here, never written.
+  const reviewPauses = eodReviewPauseSlots({
+    breakEvents,
+    taken: { break1: break1Taken, break2: break2Taken, lunch: lunchTaken },
+    spans: {
+      break1: { start: break1StartTime, end: break1EndTime },
+      break2: { start: break2StartTime, end: break2EndTime },
+      lunch: { start: lunchStartTime, end: lunchEndTime },
+    },
+    usualPauses: getCurrentRouteConfig()?.usualPauses ?? null,
+    waypoints,
+  });
   const endOfDayReview = {
     parcels: todayInputs.parcels || 0,
     // The same total handed to the End Tour dialog as
     // calculatedStreetTime (recovered/ended 721 segments included).
     streetMinutes: completedStreetTimeMinutes,
     breaks: [
-      {
-        label: 'Break #1',
-        taken: !!break1Taken,
-        minutes: recordedEventMinutes(slotMatches('break1')) ?? recordedSpanMinutes(break1StartTime, break1EndTime),
-      },
-      {
-        label: 'Break #2',
-        taken: !!break2Taken,
-        minutes: recordedEventMinutes(slotMatches('break2')) ?? recordedSpanMinutes(break2StartTime, break2EndTime),
-      },
+      { label: 'Break #1', ...reviewPauses.break1 },
+      { label: 'Break #2', ...reviewPauses.break2 },
     ],
-    lunch: {
-      taken: !!lunchTaken,
-      minutes: recordedEventMinutes((ev) => ev?.kind === 'lunch') ?? recordedSpanMinutes(lunchStartTime, lunchEndTime),
-    },
+    lunch: reviewPauses.lunch,
     stuckFlags: todayStuckFlags,
   };
 

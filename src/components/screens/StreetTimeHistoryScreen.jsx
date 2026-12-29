@@ -14,7 +14,7 @@ import { useDayDeletion } from '../../hooks/useDayDeletion';
 import { formatMinutesAsTime } from '../../utils/time';
 import { VOLUME_FIELDS, formatVolume, hasRecordedVolumes } from '../../utils/historySummary';
 import { helpAdjustedStreetMinutes } from '../../utils/assistance';
-import { helpingSegmentLabel } from '../../utils/offRoute';
+import { helpingSegmentLabel, pickupSegmentLabel } from '../../utils/offRoute';
 import { format, parseISO, differenceInDays } from 'date-fns';
 import { DayNotesBlock, NotesTimelineView } from '../shared/DayNotes';
 import { listDayNotes } from '../../services/dayNotesService';
@@ -834,6 +834,16 @@ export default function StreetTimeHistoryScreen() {
                                       {helpingSegmentLabel(code) && (
                                         <div className="text-xs font-semibold text-gray-700 mt-0.5">
                                           {helpingSegmentLabel(code)}
+                                        </div>
+                                      )}
+                                      {/* Package pickup, named (build .71): a PKUP
+                                          segment says which stop it was picked
+                                          up at, captured when the timer started,
+                                          so the record answers "what were you
+                                          doing there that long" by itself. */}
+                                      {pickupSegmentLabel(code) && (
+                                        <div className="text-xs font-semibold text-gray-700 mt-0.5">
+                                          {pickupSegmentLabel(code)}
                                         </div>
                                       )}
                                     </div>

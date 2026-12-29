@@ -36,6 +36,38 @@ export default function BreaksScreen() {
   const cancelBreak = useBreakStore((state) => state.cancelBreak);
   const startLoadTruck = useBreakStore((state) => state.startLoadTruck);
   const endLoadTruck = useBreakStore((state) => state.endLoadTruck);
+
+  // Package pickup timer (build .71): the same startPickup /
+  // endPickup the Street bar toggle calls, on a card here so the
+  // pickup can be run from either screen. While one runs, the
+  // card shows its elapsed minutes and the stop it captured.
+  const pickupActive = useBreakStore((state) => state.pickupActive);
+  const pickupStartTime = useBreakStore((state) => state.pickupStartTime);
+  const pickupStopName = useBreakStore((state) => state.pickupStopName);
+  const startPickup = useBreakStore((state) => state.startPickup);
+  const endPickup = useBreakStore((state) => state.endPickup);
+  const [pickupNow, setPickupNow] = useState(Date.now());
+  useEffect(() => {
+    if (!pickupActive) return undefined;
+    setPickupNow(Date.now());
+    const t = setInterval(() => setPickupNow(Date.now()), 20000);
+    return () => clearInterval(t);
+  }, [pickupActive, pickupStartTime]);
+  const pickupElapsedMinutes = pickupActive && pickupStartTime
+    ? Math.max(0, Math.floor((pickupNow - pickupStartTime) / 60000))
+    : 0;
+
+  const handleEndPickup = async () => {
+    // A forgotten pickup timer gets the same correction the
+    // count-up break timers get: confirm the actual minutes.
+    // Cancelling the prompt leaves the timer running.
+    const input = prompt(
+      `How many minutes was the package pickup?\n\n(Default: ${pickupElapsedMinutes} min)`,
+      String(pickupElapsedMinutes)
+    );
+    if (input === null) return;
+    await endPickup(Math.max(0, Math.round(Number(input) || 0)));
+  };
   const getExpectedLoadTimeInfo = useBreakStore((state) => state.getExpectedLoadTimeInfo);
   const loadSmartLoadHistory = useBreakStore((state) => state.loadSmartLoadHistory);
 
@@ -386,6 +418,36 @@ export default function BreaksScreen() {
           </div>
         </Card>
       )}
+
+      {/* Package Pickup Timer (build .71): a big pickup's own
+          timer. Its minutes stay in street time (721); they come
+          out of the segment the pickup fell inside, and the ended
+          pickup shows in Today's Breaks below and in the day's
+          record with the stop's name. */}
+      <Card className="mb-4">
+        <div className="flex items-center gap-3 mb-3">
+          <div className="text-3xl">📦</div>
+          <div className="flex-1">
+            <h3 className="font-bold text-gray-900">Package Pickup Timer</h3>
+            <p className="text-sm text-gray-600">Time a big pickup on its own</p>
+            <p className="text-xs text-gray-500">Waypoint timer pauses for the pickup; street time keeps counting</p>
+          </div>
+        </div>
+        {pickupActive ? (
+          <div className="space-y-3">
+            <p className="text-sm font-semibold text-gray-700">
+              Pickup running: {pickupElapsedMinutes}m{pickupStopName ? ` at ${pickupStopName}` : ''}
+            </p>
+            <Button onClick={handleEndPickup} className="w-full bg-orange-600 hover:bg-orange-700">
+              📦 End Pickup
+            </Button>
+          </div>
+        ) : (
+          <Button onClick={() => startPickup()} className="w-full bg-orange-600 hover:bg-orange-700">
+            📦 Start Pickup Timer
+          </Button>
+        )}
+      </Card>
 
       {/* USPS Break Allocations (30-min lunch + two 10-min breaks) */}
       <Card className="mb-6">

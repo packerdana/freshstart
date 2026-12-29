@@ -2,7 +2,7 @@ import { supabase } from '../lib/supabase';
 import { fetchRestJSON, getAccessTokenFromStorage, withTimeout } from './supabaseRestFallback';
 import { toLocalDateKey } from '../utils/dateKey';
 import { getDayType, getDayTypeLabel, isSameDecemberPool } from '../utils/holidays';
-import { offRouteByDate, offRouteOverlapMinutes, OFF_ROUTE_CODES } from '../utils/offRoute';
+import { carveOutByDate, offRouteOverlapMinutes, OFF_ROUTE_CODES, PICKUP_CODES } from '../utils/offRoute';
 import { trimStopName } from './similarWaypointService';
 import { isNoEstimateForgot } from '../utils/forgotLearning';
 import { isTossedSegment, segmentSampleExcluded } from '../utils/segmentToss';
@@ -56,15 +56,22 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
     }
 
     // Work off route between two marks is not this route's segment
-    // time (Dana, Dec 18 2026). Best-effort: no rows = old behavior.
+    // time (Dana, Dec 18 2026). Package pickup time (build .71) is
+    // not segment time either: a timed pickup's overlap comes out
+    // of the segment it fell inside, or twelve minutes loading a
+    // pickup would teach the model the drive takes twelve minutes
+    // longer. carveOutByDate merges both code sets for THIS
+    // derivation only; the pickup minutes stay in the day's street
+    // time, pay, and accuracy, which never read this map.
+    // Best-effort: no rows = old behavior.
     let offRouteMap = {};
     try {
       let oq = supabase.from('operation_codes')
         .select('date, code, start_time, end_time, duration_minutes')
-        .eq('route_id', routeId).in('code', OFF_ROUTE_CODES);
+        .eq('route_id', routeId).in('code', [...OFF_ROUTE_CODES, ...PICKUP_CODES]);
       oq = usingFilter ? oq.in('date', dateFilter) : oq.gte('date', cutoffDateStr);
       const { data: offRows } = await withTimeout(oq, 5000, 'off-route lookup');
-      offRouteMap = offRouteByDate(offRows || []);
+      offRouteMap = carveOutByDate(offRows || []);
     } catch { /* keep {} */ }
 
     let query = supabase

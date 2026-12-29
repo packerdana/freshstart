@@ -64,6 +64,12 @@ export const saveBreakState = async (breakState) => {
         loadTruckTime: breakState.loadTruckTime || 0,
         loadTruckStartTime: breakState.loadTruckStartTime || null,
         loadTruckPackageCount: breakState.loadTruckPackageCount || 0,
+        // Package pickup timer (build .71): the open pickup and the
+        // stop captured at its start, so it survives a minimize.
+        pickupActive: breakState.pickupActive || false,
+        pickupStartTime: breakState.pickupStartTime || null,
+        pickupStopName: breakState.pickupStopName || null,
+        pickupStopSequence: breakState.pickupStopSequence ?? null,
         // Accumulated paused seconds for waypoint predictions (lunch + breaks only)
         waypointPausedSeconds: breakState.waypointPausedSeconds || 0,
         // Detailed events so we can adjust expected times per waypoint

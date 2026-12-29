@@ -7,6 +7,15 @@ import { supabase } from '../lib/supabase';
 import { getLocalDateString } from '../utils/time';
 import { comfortStopCode, comfortStopIcon, comfortBreakEvent } from '../utils/fuelStop';
 import { mergeLoadSession } from '../utils/loadDay';
+import {
+  PICKUP_CODE,
+  nextPendingPickupStop,
+  resolvePickupEnd,
+  pickupBreakEvent,
+  pickupTodaysBreaksEntry,
+  pickupOpCodeName,
+  pickupMetadata,
+} from '../utils/pickupTimer';
 
 // ADDED: Auto-save interval (save state every 30 seconds while timer is active)
 let autoSaveInterval = null;
@@ -159,7 +168,7 @@ const startAutoSave = (getState) => {
   autoSaveInterval = setInterval(() => {
     try {
       const state = getState();
-      if (state.lunchActive || state.breakActive || state.loadTruckActive) {
+      if (state.lunchActive || state.breakActive || state.loadTruckActive || state.pickupActive) {
         saveBreakState(state);
       }
     } catch (e) {
@@ -221,6 +230,19 @@ const useBreakStore = create(
   // new TOTAL count and its minutes add to the day's.
   loadDay: null,
 
+  // Package pickup timer (build .71, Dana, Dec 28, 2026): one open
+  // pickup at a time. pickupStopName/pickupStopSequence are the
+  // next pending stop captured automatically at start, so the
+  // day's record names the place with zero typing. Pickup seconds
+  // NEVER enter waypointPausedSeconds below: the pickup minutes
+  // are work inside a segment, already inside the actuals once the
+  // stop completes, and the pause accumulator is lunch + breaks
+  // only (see utils/pickupTimer.js).
+  pickupActive: false,
+  pickupStartTime: null,
+  pickupStopName: null,
+  pickupStopSequence: null,
+
   todaysBreaks: [],
   todaysBreaksDate: getLocalDateString(),
 
@@ -265,6 +287,10 @@ const useBreakStore = create(
         waypointPauseDate: today,
         breakNudgeSnoozedUntil: null,
         loadTruckNudgeSnoozedUntil: null,
+        pickupActive: false,      // An open pickup never crosses midnight
+        pickupStartTime: null,
+        pickupStopName: null,
+        pickupStopSequence: null,
         lastBreakResetDate: today,
       });
     }
@@ -346,6 +372,17 @@ const useBreakStore = create(
           loadTruckTime: elapsed,
           loadTruckStartTime: savedState.loadTruckStartTime,
           loadTruckPackageCount: savedState.loadTruckPackageCount || 0,
+        });
+        startAutoSave(get);
+      }
+
+      // Restore an open package pickup (build .71)
+      if (savedState.pickupActive && savedState.pickupStartTime) {
+        set({
+          pickupActive: true,
+          pickupStartTime: savedState.pickupStartTime,
+          pickupStopName: savedState.pickupStopName || null,
+          pickupStopSequence: savedState.pickupStopSequence ?? null,
         });
         startAutoSave(get);
       }
@@ -975,6 +1012,97 @@ const useBreakStore = create(
     stopAutoSave(); // ADDED: Stop auto-save
   },
 
+  // === PACKAGE PICKUP TIMER (build .71, Dana, Dec 28, 2026) ===
+  // A big pickup gets its own timer so its minutes stop teaching
+  // the segment it fell inside, and the day's record can answer a
+  // supervisor's "what were you doing there that long" with the
+  // actual pickup time. Full design in utils/pickupTimer.js.
+
+  startPickup: async () => {
+    stopAlarm(set);
+    if (get().pickupActive) return false;
+
+    // The place names itself: the next pending stop, captured now.
+    let stop = null;
+    try {
+      stop = nextPendingPickupStop(useRouteStore.getState().waypoints || []);
+    } catch { /* no route loaded: the pickup still times, unnamed */ }
+
+    const state = {
+      pickupActive: true,
+      pickupStartTime: Date.now(),
+      pickupStopName: stop?.name || null,
+      pickupStopSequence: stop?.sequence ?? null,
+    };
+    set(state);
+    await saveBreakState({ ...get(), ...state });
+    startAutoSave(get);
+    return true;
+  },
+
+  endPickup: async (overrideMinutes = null, capEndTimeMs = null) => {
+    const { pickupActive, pickupStartTime, pickupStopName, pickupStopSequence, todaysBreaks, breakEvents } = get();
+    if (!pickupActive || !pickupStartTime) return;
+
+    const pickup = { stopName: pickupStopName, stopSequence: pickupStopSequence };
+    const resolved = resolvePickupEnd({
+      startTime: pickupStartTime,
+      now: Date.now(),
+      overrideMinutes,
+      capEndTime: capEndTimeMs,
+    });
+
+    set({
+      pickupActive: false,
+      pickupStartTime: null,
+      pickupStopName: null,
+      pickupStopSequence: null,
+      // The pickup event drops its segment from the live pace
+      // evidence (computeLivePace break overlap). waypointPausedSeconds
+      // is deliberately NOT touched: pickup minutes are street work,
+      // already inside the actuals, and the pause accumulator and
+      // the chain's pauseMs are recorded breaks and lunch only.
+      breakEvents: [
+        ...(breakEvents || []),
+        pickupBreakEvent(pickup, resolved),
+      ],
+      todaysBreaksDate: getLocalDateString(),
+      todaysBreaks: [
+        ...todaysBreaks,
+        pickupTodaysBreaksEntry(resolved),
+      ],
+    });
+
+    // The durable record: a PKUP operation_codes row. Its overlap
+    // is subtracted from the segment's learned duration at history
+    // derivation (carveOutByDate), while the minutes themselves
+    // stay in the day's 721 street time, pay, and accuracy.
+    try {
+      const routeId = useRouteStore.getState().currentRouteId;
+      if (routeId) {
+        const { data: { user } } = await supabase.auth.getUser();
+        const sessionId = `pickup_${Date.now()}_${user?.email?.split('@')[0] || user?.id || 'user'}`;
+        await supabase
+          .from('operation_codes')
+          .insert({
+            session_id: sessionId,
+            date: getLocalDateString(),
+            code: PICKUP_CODE,
+            code_name: pickupOpCodeName(),
+            start_time: new Date(resolved.startTime).toISOString(),
+            end_time: new Date(resolved.endTime).toISOString(),
+            duration_minutes: resolved.minutes,
+            route_id: routeId,
+            metadata: pickupMetadata(pickup),
+          });
+      }
+    } catch (e) {
+      console.warn('[breakStore] Failed to write pickup operation_code (non-fatal):', e?.message || e);
+    }
+
+    await saveBreakState(get());
+  },
+
   tickLoadTruck: async () => {
     const { loadTruckActive, loadTruckStartTime, loadTruckPackageCount } = get();
     if (!loadTruckActive || !loadTruckStartTime) return;
@@ -1462,6 +1590,11 @@ const useBreakStore = create(
       loadTruckWarning: false,
       loadDay: null,
 
+      pickupActive: false,
+      pickupStartTime: null,
+      pickupStopName: null,
+      pickupStopSequence: null,
+
       todaysBreaks: [],
       todaysBreaksDate: getLocalDateString(),
       breakEvents: [],
@@ -1515,6 +1648,11 @@ const useBreakStore = create(
     loadTruckStartTime: state.loadTruckStartTime,
     loadTruckPackageCount: state.loadTruckPackageCount,
     loadDay: state.loadDay,
+
+    pickupActive: state.pickupActive,
+    pickupStartTime: state.pickupStartTime,
+    pickupStopName: state.pickupStopName,
+    pickupStopSequence: state.pickupStopSequence,
 
     waypointPausedSeconds: state.waypointPausedSeconds,
     waypointPauseDate: state.waypointPauseDate,
@@ -1604,6 +1742,17 @@ const useBreakStore = create(
       if (Array.isArray(state.comfortStops) && state.comfortStops.length > 0) {
         state.comfortStops = state.comfortStops.filter(stop => isFromToday(stop.startTime));
       }
+
+      // An open pickup from a previous day is not today's pickup.
+      if (state.pickupStartTime && !isFromToday(state.pickupStartTime)) {
+        state.pickupActive = false;
+        state.pickupStartTime = null;
+        state.pickupStopName = null;
+        state.pickupStopSequence = null;
+      }
+      if (state.pickupActive == null) state.pickupActive = false;
+      if (state.pickupStopName === undefined) state.pickupStopName = null;
+      if (state.pickupStopSequence === undefined) state.pickupStopSequence = null;
 
       // Also keep pause accumulators scoped to the current day.
       // Otherwise old breaks can make waypoint ETAs wildly late.

@@ -10,6 +10,36 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.73',
+    date: 'December 28, 2026',
+    bullets: [
+      'Fixed: the 30-Second Review at End Tour now counts your usual breaks and lunch, the way the End of Tour card already did. A usual break or lunch shows as taken once you have passed the stop it sits after, even when you never ran a timer for it.',
+      'Before this fix, the review only believed a timer or a manual check-off, so a usual lunch taken at its usual stop still read Not taken at the end of the day.',
+      'A break or lunch you did record still shows the minutes you recorded. One that counts from its usual mark shows the standard minutes: 10 for a break, 30 for lunch.',
+      'The review is still just a check before you end the tour. Nothing about the day that gets saved changes.',
+    ],
+  },
+  {
+    id: '2026.12.72',
+    date: 'December 28, 2026',
+    bullets: [
+      'Fixed: your usual breaks and lunch now count in the End of Tour late time once you have passed the stop they sit after, even when you never ran a timer for them.',
+      'Before this fix, a usual break you had already taken stayed in the late number all day, so the late end ran long by that break: a first break taken before the first stop now drops the late end by its 10 minutes as soon as you leave the post office, and lunch drops it by 30 once you pass the lunch stop.',
+      'The break and lunch status on the End of Tour card now shows a usual break or lunch as done once you have passed its stop.',
+      'The early end of the range does not change: your usual pauses were already inside it.',
+    ],
+  },
+  {
+    id: '2026.12.71',
+    date: 'December 28, 2026',
+    bullets: [
+      'New: a Package Pickup timer for big pickups. Tap Pickup on the Street bar or the Breaks tab when a pickup will take a while, and tap End Pickup when it is loaded.',
+      'While it runs, the waypoint timer pauses for that stretch and your street time keeps counting, so a 12 minute pickup no longer makes the drive to that stop look 12 minutes longer.',
+      'The pickup lands in your day\'s breaks and your day\'s record with its minutes and the stop\'s name, so if a supervisor asks what you were doing at that place for that long, the answer is right there.',
+      'Two pickups in a day are two entries, each with its own time. Forget to end one and End Tour closes it for you.',
+    ],
+  },
+  {
     id: '2026.12.70',
     date: 'December 28, 2026',
     bullets: [

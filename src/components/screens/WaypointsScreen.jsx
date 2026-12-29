@@ -119,6 +119,16 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   const comfortStops = useBreakStore((state) => state.comfortStops || []);
   const logComfortStop = useBreakStore((state) => state.logComfortStop);
   const endComfortStop = useBreakStore((state) => state.endComfortStop);
+  // Package pickup timer (build .71): its own start/end toggle
+  // beside Fuel on the street bar. NOT a comfort stop: pickup
+  // minutes are street work, so they never enter the waypoint
+  // pause accumulator; the pickup event and its PKUP row take the
+  // time out of the segment's pace evidence and learned duration
+  // instead (utils/pickupTimer.js).
+  const pickupActive = useBreakStore((state) => state.pickupActive);
+  const pickupStartTime = useBreakStore((state) => state.pickupStartTime);
+  const startPickup = useBreakStore((state) => state.startPickup);
+  const endPickup = useBreakStore((state) => state.endPickup);
 
   const formatTimer = (seconds) => {
     const s = Math.max(0, Math.round(seconds || 0));
@@ -446,9 +456,15 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
       computeEndOfTourTimes(
         endOfTourPrediction,
         departureTimeStr || routeConfig?.startTime || '07:30',
-        breakEvents
+        breakEvents,
+        // Usual-pause credit (.72): same anchor picture the End of
+        // Tour card uses, so the two numbers never disagree.
+        {
+          usualPauses: routeConfig?.usualPauses ?? null,
+          waypoints,
+        }
       ),
-    [endOfTourPrediction, departureTimeStr, routeConfig, breakEvents]
+    [endOfTourPrediction, departureTimeStr, routeConfig, breakEvents, waypoints]
   );
 
   // Next Stop Card (Dana, Dec 22, 2026): the big card at the top of
@@ -1357,16 +1373,19 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   const [barNow, setBarNow] = useState(Date.now());
   const [bathroomNudgeDismissedFor, setBathroomNudgeDismissedFor] = useState(null);
   useEffect(() => {
-    if (!openBathroom && !openFuel) return undefined;
+    if (!openBathroom && !openFuel && !pickupActive) return undefined;
     setBarNow(Date.now());
     const t = setInterval(() => setBarNow(Date.now()), 20000);
     return () => clearInterval(t);
-  }, [openBathroom?.startTime, openFuel?.startTime]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [openBathroom?.startTime, openFuel?.startTime, pickupActive, pickupStartTime]); // eslint-disable-line react-hooks/exhaustive-deps
   const bathroomElapsedMinutes = openBathroom
     ? Math.max(0, Math.floor((barNow - openBathroom.startTime) / 60000))
     : 0;
   const fuelElapsedMinutes = openFuel
     ? Math.max(0, Math.floor((barNow - openFuel.startTime) / 60000))
+    : 0;
+  const pickupElapsedMinutes = pickupActive && pickupStartTime
+    ? Math.max(0, Math.floor((barNow - pickupStartTime) / 60000))
     : 0;
   const showBathroomNudge = !!openBathroom
     && bathroomElapsedMinutes >= 15
@@ -2148,7 +2167,13 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
             Card's I'm here button and the tap on a stop's list card
             (all three call handleMarkCompleted), while fueling had no
             home at all and silently inflated the segment it fell in.
-            No forgotten-fuel nudge in v1. In sideways mode the Leave
+            No forgotten-fuel nudge in v1.
+          - Pickup (build .71): the package pickup timer's own
+            toggle (see the pickup selectors above), a fifth slot
+            added beside Fuel. Not a comfort stop: its minutes are
+            street work and never pause the accumulator; its event
+            and PKUP row take the time out of the segment instead.
+            No forgotten-pickup nudge in v1. In sideways mode the Leave
             Office / Return to PO anchors are marked from their list
             cards now; handleMarkCompleted still gates marking to
             those two while the mode is on. */}
@@ -2245,6 +2270,28 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
                 className="flex-1 px-1 py-3.5 rounded-lg border border-teal-300 bg-teal-50 text-teal-700 text-sm font-bold text-center active:bg-teal-100"
               >
                 ⛽ Fuel
+              </button>
+            )}
+            {/* Package Pickup (build .71): a big pickup's own
+                timer, one tap on and one tap off. While it runs,
+                the waypoint timer is paused for that stretch and
+                the street timer keeps counting; the ended pickup
+                lands in Today's Breaks and the day's record with
+                its minutes and the stop's name. No forgotten-pickup
+                nudge in v1, deliberately, same as Fuel. */}
+            {pickupActive ? (
+              <button
+                onClick={() => endPickup()}
+                className="flex-1 px-1 py-3.5 rounded-lg bg-orange-600 text-white text-sm font-bold text-center active:bg-orange-700 tabular-nums"
+              >
+                📦 End Pickup ({pickupElapsedMinutes}m)
+              </button>
+            ) : (
+              <button
+                onClick={() => startPickup()}
+                className="flex-1 px-1 py-3.5 rounded-lg border border-orange-300 bg-orange-50 text-orange-700 text-sm font-bold text-center active:bg-orange-100"
+              >
+                📦 Pickup
               </button>
             )}
           </div>
