@@ -172,8 +172,9 @@ console.log('lunch void button: store replay ok');
 /* ---- What's New ---------------------------------------------- */
 
 const { RELEASES } = await import('../src/whatsNew.js');
-assert.equal(RELEASES[0].id, '2026.12.107', "What's New entry for the current build is on top");
-const own = RELEASES[0];
+assert.equal(RELEASES[0].id, '2026.12.108', "What's New entry for the current build is on top");
+const own = RELEASES.find((r) => r.id === '2026.12.107');
+assert.ok(own, 'the .107 entry is still in the list');
 assert.ok(own.bullets.length >= 3 && own.bullets.length <= 5, 'the .107 entry carries 3-5 bullets');
 assert.ok(!JSON.stringify(own).includes('—'), 'the .107 entry has no em dashes');
 assert.ok(/void/i.test(`${own.title} ${own.bullets.join(' ')}`), 'the .107 entry is about voiding the lunch');

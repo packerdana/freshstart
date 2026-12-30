@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.108',
+    date: 'December 30, 2026',
+    title: 'Tapped your last stop by mistake? You can back out now',
+    bullets: [
+      'The screen that comes up when you tap your last stop now has a fourth choice: That tap was a mistake.',
+      'Tap it and confirm, and the stop goes back to not delivered, with its time taken off. You land back on the Street screen and carry on with your route.',
+      'The other three choices work the way they always did: Sent back out, Start 744, and End Tour.',
+    ],
+  },
+  {
     id: '2026.12.107',
     date: 'December 30, 2026',
     title: 'Started lunch by mistake? Now you can void it',

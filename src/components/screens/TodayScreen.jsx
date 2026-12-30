@@ -15,7 +15,8 @@ import { confidenceToMinutes } from '../../utils/predictionConfidence';
 import { createLatestRunGuard } from '../../utils/latestRunGuard';
 import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCapture';
 import { finalStopCompleted, finishForkVisible } from '../../utils/finishCard';
-import { getWaypointsForRoute } from '../../services/waypointsService';
+import { finalStopOf } from '../../utils/finishCard';
+import { getWaypointsForRoute, markWaypointPending, updateWaypoint } from '../../services/waypointsService';
 import { buildStartRouteSnapshot } from '../../utils/startRouteSnapshot';
 import { streetAccumulatedSeconds, streetDisplaySeconds } from '../../utils/streetClock';
 import LoadForkModal from '../shared/LoadForkModal';
@@ -161,6 +162,12 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // rule). No per-day memory anywhere.
   const [finalStopDone, setFinalStopDone] = useState(false);
   const [daySaved, setDaySaved] = useState(false);
+  // Finish fork, build .108 (checklist item 111): the fork's
+  // fourth door undoes the final stop's tap, so this screen
+  // holds the stop itself (utils/finishCard's finalStopOf, read
+  // from the same landing rows as the boolean above), not just
+  // whether it stands completed.
+  const [finalStop, setFinalStop] = useState(null);
   // Finish fork, build .99 (checklist item 101): the fork's End
   // Tour button no longer saves on the first tap. It swaps the
   // fork to its "Are you sure?" face, and only the Yes there runs
@@ -169,6 +176,11 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // before. Device-side state only, reset whenever a door is
   // chosen, so the confirm can never linger into a later showing.
   const [finishForkConfirmEndTour, setFinishForkConfirmEndTour] = useState(false);
+  // Finish fork, build .108 (checklist item 111): the fourth
+  // door's undo is async; this guards it the way the Street
+  // screen's undoBusyId guards the toggle undo there, so a
+  // double tap cannot run the undo twice.
+  const [finishForkUndoBusy, setFinishForkUndoBusy] = useState(false);
 
   // Expected time sanity: if the predicted return time appears to be "yesterday" (common after midnight),
   // roll it forward by +24h in the UI. Banner offers a one-tap reset to the raw route prediction.
@@ -465,13 +477,17 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     let cancelled = false;
     if (!currentRouteId) {
       setFinalStopDone(false);
+      setFinalStop(null);
       setDaySaved(false);
       return;
     }
     (async () => {
       try {
         const rows = await getWaypointsForRoute(currentRouteId, today);
-        if (!cancelled) setFinalStopDone(finalStopCompleted(rows));
+        if (!cancelled) {
+          setFinalStopDone(finalStopCompleted(rows));
+          setFinalStop(finalStopOf(rows));
+        }
       } catch (e) {
         console.warn('[TodayScreen] Finish fork stop lookup failed:', e?.message || e);
       }
@@ -526,6 +542,56 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   const handleFinishForkEndTourConfirmed = () => {
     setFinishForkConfirmEndTour(false);
     handleCompleteRouteClick({ pmOfficePreAnsweredNone: true });
+  };
+
+  // The fork's fourth door (build .108, checklist item 111):
+  // "That tap was a mistake." The fork is a full-screen overlay
+  // above the tab bar, so a carrier who tapped the final stop
+  // by accident (Dana, live, Dec 30, 2026: his last two stops
+  // sit side by side) had no way out but a door, and the door
+  // he picked (Start 744) banked his street time mid-route.
+  // This door runs the Street screen's own undo on the final
+  // stop: the toggle's confirm wording verbatim, then
+  // handleMarkPending's two calls in its order
+  // (markWaypointPending, then updateWaypoint with the
+  // "Estimated (Forgot: ...)" tag stripped from the notes).
+  // It then lands the carrier back on the Street tab, the reverse
+  // of the completion handoff's onOpenToday. No new undo
+  // machinery. The fork needs no dismissal: its visibility is
+  // the state rule, so once the stop stands pending the fork
+  // is gone; the two state writes below just record that new
+  // fact on this screen. A failed undo leaves the fork exactly
+  // as it stands and says so, like the Street undo does.
+  const handleFinishForkUndoTap = async () => {
+    if (!finalStop?.id || finishForkUndoBusy) return;
+    const when = finalStop.delivery_time ? format(new Date(finalStop.delivery_time), 'h:mm a') : null;
+    const ok = confirm(
+      `Undo #${finalStop.sequence_number} ${finalStop.address}?` +
+      (when ? `\n\nIts ${when} time comes off and the stop goes back to not delivered.` : '')
+    );
+    if (!ok) return;
+    try {
+      setFinishForkUndoBusy(true);
+      const updated = await markWaypointPending(finalStop.id);
+      // A Forgot? completion left an "Estimated" tag in the notes; take
+      // it back off, or the real tap later would still read Estimated.
+      const notes = typeof finalStop?.notes === 'string'
+        ? finalStop.notes.replace(/\s*•?\s*Estimated \(Forgot: [^)]+\)/g, '').trim() || null
+        : finalStop?.notes ?? null;
+      await updateWaypoint(finalStop.id, {
+        status: updated.status,
+        delivery_time: updated.delivery_time,
+        notes,
+      });
+      setFinalStopDone(false);
+      setFinalStop(null);
+      if (onOpenWaypoints) onOpenWaypoints();
+    } catch (error) {
+      console.error('Failed to undo waypoint:', error);
+      alert('Could not undo that stop. It is still marked done. Check your connection and tap it again.');
+    } finally {
+      setFinishForkUndoBusy(false);
+    }
   };
 
   // Hydrate critical inputs from Supabase in case mobile storage gets wiped mid-day.
@@ -4122,6 +4188,9 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
                   </Button>
                   <Button onClick={handleFinishForkEndTour} variant="secondary" className="w-full py-4 text-lg">
                     End Tour
+                  </Button>
+                  <Button onClick={handleFinishForkUndoTap} variant="secondary" className="w-full py-4 text-lg" disabled={finishForkUndoBusy}>
+                    That tap was a mistake
                   </Button>
                 </div>
               </div>

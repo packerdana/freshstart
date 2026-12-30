@@ -60,6 +60,35 @@
 // open or an off-route session is running, and returns when
 // that work ends, so the carrier who was sent back out meets
 // the fork again on return.
+//
+// Build .108 (checklist item 111, Dana's word, Dec 30, 2026)
+// adds the fork's fourth door: a way back out. Dana hit this
+// live: the final stop sits right next to the second-to-last
+// on his route, he tapped it by accident, and the fork, a
+// full-screen overlay above the tab bar, had no exit but a
+// door, so his escape (Start 744) quietly banked his street
+// time mid-route. The fork's non-confirm face now carries a
+// fourth button, "That tap was a mistake", which runs the
+// Street screen's own undo (the toggle's confirm wording and
+// markWaypointPending path) on the final stop and lands the
+// carrier back on the Street tab. finalStopOf below is the
+// selection half of the final-stop definition, exported so
+// TodayScreen can hold the stop itself, not just the boolean;
+// finalStopCompleted and finishForkVisible are unchanged, and
+// the fork still disappears on its own the moment the stop is
+// pending again, because its visibility is this state rule.
+
+export function finalStopOf(stops) {
+  const dayStops = (stops || []).filter((w) => w?.status !== 'skipped');
+  if (!dayStops.length) return null;
+  const maxSeq = dayStops.reduce(
+    (m, w) => Math.max(m, Number(w.sequence_number || 0)),
+    -Infinity
+  );
+  return (
+    dayStops.find((w) => Number(w.sequence_number || 0) === maxSeq) || null
+  );
+}
 
 export function isFinalStopCompletion(stops, waypointId) {
   const dayStops = (stops || []).filter((w) => w?.status !== 'skipped');
