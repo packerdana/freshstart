@@ -6,6 +6,8 @@ import {
   evidenceSentence,
   isReturnToOfficeWaypoint,
   groupOrphanDays,
+  groupUnsavedStreetDays,
+  hasCompletionSave,
   withRecoveredStamp,
   isRecoveredDay,
   orphanSnoozeKey,
@@ -36,6 +38,13 @@ import { mergeHistoryDays } from '../src/utils/historySummary.js';
  * its honest label, the grouping that finds a past-date orphan
  * and ignores today's open session, the recovered stamp, the
  * snooze decision, and the pay-yes / averages-no split.
+ *
+ * The second branch (2026.12.85, checklist item 81) is pinned
+ * here too: the PM office end leading the evidence, the
+ * completion-save test (a clock-out or a resolution stamp
+ * resolves a day; the volumes autosave's row does not), and the
+ * closed-but-unsaved grouping (Mei's shape surfaces, saved days
+ * and open-branch days never do, no double-surface).
  */
 
 const MIN = 60 * 1000;
@@ -125,6 +134,41 @@ const START = 1_800_000_000_000; // arbitrary epoch ms anchor
   assert.equal(pickEndEvidence({}), null);
 }
 
+{
+  // The second branch's lead evidence (2026.12.85): a PM office
+  // END outranks everything, including the same session's start
+  // and the Return tap. The carrier finished his PM work and
+  // left; nothing on the day speaks later.
+  const picked = pickEndEvidence({
+    streetStartMs: START,
+    pmOfficeEnds: [START + 510 * MIN],
+    pmOfficeStarts: [START + 480 * MIN],
+    returnTapMs: START + 450 * MIN,
+    lastDeliveryMs: START + 420 * MIN,
+  });
+  assert.equal(picked.kind, 'pm-office-end');
+  assert.equal(picked.timeMs, START + 510 * MIN);
+  assert.equal(picked.isFloor, false);
+  assert.equal(
+    evidenceSentence('pm-office-end', '5:12 PM'),
+    'The last sign of that day was PM office work ending at 5:12 PM.'
+  );
+}
+
+{
+  // A PM end at or before the street start is not evidence of
+  // the day's end (a session left over from an earlier shape of
+  // the day); the ranking falls through to the office starts.
+  const picked = pickEndEvidence({
+    streetStartMs: START,
+    pmOfficeEnds: [START - 30 * MIN, START],
+    pmOfficeStarts: [START + 480 * MIN],
+    returnTapMs: START + 450 * MIN,
+  });
+  assert.equal(picked.kind, 'pm-office');
+  assert.equal(picked.timeMs, START + 480 * MIN);
+}
+
 // --- Return to Office finder (strict, the Street screen's) -----------
 
 assert.equal(isReturnToOfficeWaypoint({ sequence_number: 99, address: 'Office' }), true);
@@ -160,6 +204,72 @@ assert.equal(isReturnToOfficeWaypoint(null), false);
   assert.equal(orphans[0].streetStartMs, new Date('2026-12-24T18:05:00.000Z').getTime());
   assert.equal(orphans[1].date, '2026-12-26');
   assert.equal(orphans[1].routeId, 'r1');
+}
+
+// --- The completion-save test (the second branch's filter) -----------
+
+{
+  // A completion save leaves its clock-out, either spelling.
+  assert.equal(hasCompletionSave({ actualClockOut: '17:12' }), true);
+  assert.equal(hasCompletionSave({ actual_clock_out: '17:12' }), true);
+  // A recovered close writes a clock-out too, and its stamp
+  // alone also resolves the day.
+  assert.equal(hasCompletionSave({ dailyLog: { recovered: { evidence: 'pm-office' } } }), true);
+  // A salvaged day is resolved by its stamp: no clock-out, and
+  // detection must never offer it again.
+  assert.equal(hasCompletionSave({ daily_log: { salvaged: { dropped: 'street time' } } }), true);
+  // The volumes autosave's row resolves nothing: it can carry a
+  // daily_log (the morning capture) but never a clock-out.
+  assert.equal(hasCompletionSave({ actual_clock_out: null, daily_log: { morningPrediction: { date: '2026-12-26' } } }), false);
+  assert.equal(hasCompletionSave({ actualClockOut: '' }), false);
+  assert.equal(hasCompletionSave({}), false);
+  assert.equal(hasCompletionSave(null), false);
+}
+
+// --- Second-branch grouping: closed street, never saved ---------------
+
+{
+  const todayKey = '2026-12-27';
+  const openKeys = new Set(['r1|2026-12-24']);
+  const savedKeys = new Set(['r1|2026-12-23', 'r2|2026-12-26']);
+  const rows = [
+    // Mei's shape: street ran, a 744 start ended the 721, the PM
+    // session ended, and no save ever landed. It surfaces.
+    { code: '721', end_time: '2026-12-26T22:32:00.000Z', route_id: 'r1', date: '2026-12-26', start_time: '2026-12-26T13:58:00.000Z' },
+    // A saved day (in savedKeys) never surfaces.
+    { code: '721', end_time: '2026-12-23T22:00:00.000Z', route_id: 'r1', date: '2026-12-23', start_time: '2026-12-23T13:58:00.000Z' },
+    // A day the open-721 branch already owns (a segment still
+    // open that day) never double-surfaces here, even though it
+    // also holds a closed segment.
+    { code: '721', end_time: '2026-12-24T18:00:00.000Z', route_id: 'r1', date: '2026-12-24', start_time: '2026-12-24T13:58:00.000Z' },
+    // Today's closed street is today's business, not an orphan.
+    { code: '721', end_time: '2026-12-27T22:00:00.000Z', route_id: 'r1', date: '2026-12-27', start_time: '2026-12-27T13:58:00.000Z' },
+    // An open row in this branch's input is ignored (it belongs
+    // to the first branch), and a routeless row is skipped.
+    { code: '721', end_time: null, route_id: 'r1', date: '2026-12-25', start_time: '2026-12-25T13:58:00.000Z' },
+    { code: '721', end_time: '2026-12-25T22:00:00.000Z', route_id: null, date: '2026-12-25', start_time: '2026-12-25T13:58:00.000Z' },
+    // A saved day on another route stays out; the same date
+    // unsaved on r1 (above) is a different key and surfaces.
+    { code: '721', end_time: '2026-12-26T22:00:00.000Z', route_id: 'r2', date: '2026-12-26', start_time: '2026-12-26T13:58:00.000Z' },
+    // Two closed segments on one day group into one orphan, and
+    // its street start is the later segment's.
+    { code: '721', end_time: '2026-12-22T17:00:00.000Z', route_id: 'r1', date: '2026-12-22', start_time: '2026-12-22T13:58:00.000Z' },
+    { code: '721', end_time: '2026-12-22T23:00:00.000Z', route_id: 'r1', date: '2026-12-22', start_time: '2026-12-22T19:05:00.000Z' },
+  ];
+  const orphans = groupUnsavedStreetDays(rows, { todayKey, openKeys, savedKeys });
+  assert.equal(orphans.length, 2);
+  // Oldest first.
+  assert.equal(orphans[0].date, '2026-12-22');
+  assert.equal(orphans[0].routeId, 'r1');
+  assert.equal(orphans[0].closedSegments.length, 2);
+  assert.equal(orphans[0].streetStartMs, new Date('2026-12-22T19:05:00.000Z').getTime());
+  assert.equal(orphans[0].firstStreetStartMs, new Date('2026-12-22T13:58:00.000Z').getTime());
+  assert.equal(orphans[0].unsaved, true);
+  assert.equal(orphans[1].date, '2026-12-26');
+  assert.equal(orphans[1].routeId, 'r1');
+  assert.equal(orphans[1].unsaved, true);
+  // A day with no street rows at all produces nothing.
+  assert.equal(groupUnsavedStreetDays([], { todayKey, openKeys, savedKeys }).length, 0);
 }
 
 // --- The recovered stamp ----------------------------------------------
@@ -275,6 +385,19 @@ assert.equal(workweekHours([recovered], today).totalMinutes, 550);
   assert.ok(service.includes(".eq('code', '721')"));
   assert.ok(service.includes(".is('end_time', null)"));
   assert.ok(service.includes(".lt('date', today)"));
+  // Second branch (2026.12.85): closed 721 rows dated before
+  // today, filtered by the completion-save test over
+  // route_history, grouped by the pure second-branch grouper.
+  assert.ok(service.includes(".not('end_time', 'is', null)"));
+  assert.ok(service.includes("from('route_history')"));
+  assert.ok(service.includes('groupUnsavedStreetDays('));
+  assert.ok(service.includes('hasCompletionSave('));
+  // The evidence loader feeds PM office ends to the picker.
+  assert.ok(service.includes('pmOfficeEnds'));
+  // The salvage and delete guards run the shared unfinished
+  // test, so a closed-but-unsaved day can be salvaged or
+  // deleted from its card, not just closed.
+  assert.ok((service.match(/dayStillUnfinished\(rows, existing\)/g) || []).length >= 2);
   // The close runs the normal End of Day save and then sets the
   // exclusion with the recovered reason.
   assert.ok(service.includes('saveRouteHistory('));
@@ -290,6 +413,10 @@ assert.equal(workweekHours([recovered], today).totalMinutes, 550);
   assert.ok(card.includes('Pick a different time'));
   assert.ok(card.includes('Not now'));
   assert.ok(card.includes('previewOrphanClose')); // sanity warnings run before the close
+  // The unsaved shape's own heading and body (2026.12.85).
+  assert.ok(card.includes('Yesterday never got finished.'));
+  assert.ok(card.includes('You came back and ran PM office time, but the day never got saved'));
+  assert.ok(card.includes('orphan?.unsaved'));
 }
 
 console.log('recovered-day ok');

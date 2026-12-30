@@ -32,6 +32,17 @@
  *    would teach the model a lie it repeats every morning. The
  *    weekly accuracy report skips excluded days, so it never grades
  *    a morning prediction against a rebuilt finish either.
+ *
+ * The second detection branch (2026.12.85, checklist item 81, the
+ * End-of-Tour brainstorm's idea 2): the open-721 rule above misses
+ * the carrier who came back and ran PM office time, because
+ * starting 744 ends the 721. Her day has street time recorded and
+ * no completion save, yet left no orphan, so no card ever offered
+ * to close it. groupUnsavedStreetDays below groups those days
+ * (closed 721 rows, no completion save in route_history) and the
+ * Office screen gives them the same card, with the day's PM
+ * office end as the leading evidence: the last sign of that day
+ * is when the PM work stopped, not when it started.
  */
 
 export const RECOVERED_EXCLUSION_REASON = 'recovered';
@@ -71,6 +82,10 @@ export function isReturnToOfficeWaypoint(waypoint) {
  *
  * Inputs (all epoch ms, lists may be empty):
  *  - streetStartMs: the open segment's start.
+ *  - pmOfficeEnds: 744 (PM office) session ends that day. Only a
+ *    day whose street clock already stopped can hold one (a 744
+ *    start is what stops it), so for the open-721 branch this list
+ *    is empty in practice and the ranking below is untouched.
  *  - pmOfficeStarts: 744 (PM office) session starts that day.
  *  - officeRestarts: 722 segment starts that day (the morning 722
  *    starts before street time, so the picker drops it itself).
@@ -80,9 +95,12 @@ export function isReturnToOfficeWaypoint(waypoint) {
  *    out by the caller.
  *  - lastDeliveryMs: the day's last waypoint completion.
  *
- * Ranking: the office evidence leads (the carrier was back at the
- * building and tapped to start office work; when both kinds exist,
- * the later start is the moment street time actually gave way).
+ * Ranking: a PM office end leads when one exists (the carrier
+ * finished his PM work and left; nothing on the day speaks later).
+ * The office evidence leads after that (the carrier was back at
+ * the building and tapped to start office work; when both kinds
+ * exist, the later start is the moment street time actually
+ * gave way).
  * The Return tap is next (a deliberate tap at the office door).
  * A closed timer row's end only counts when it falls after the
  * last delivery: before that it can be a helping row that closed
@@ -95,6 +113,7 @@ export function isReturnToOfficeWaypoint(waypoint) {
  */
 export function pickEndEvidence({
   streetStartMs,
+  pmOfficeEnds = [],
   pmOfficeStarts = [],
   officeRestarts = [],
   returnTapMs = null,
@@ -103,6 +122,11 @@ export function pickEndEvidence({
 } = {}) {
   const start = ms(streetStartMs);
   if (start == null) return null;
+
+  const pmEnd = latestAfter(pmOfficeEnds, start);
+  if (pmEnd != null) {
+    return { kind: 'pm-office-end', timeMs: pmEnd, isFloor: false };
+  }
 
   const pm = latestAfter(pmOfficeStarts, start);
   const office = latestAfter(officeRestarts, start);
@@ -139,6 +163,8 @@ export function pickEndEvidence({
  */
 export function evidenceSentence(kind, timeLabel) {
   switch (kind) {
+    case 'pm-office-end':
+      return `The last sign of that day was PM office work ending at ${timeLabel}.`;
     case 'pm-office':
       return `The last sign of that day was PM office work starting at ${timeLabel}.`;
     case 'back-to-office':
@@ -194,6 +220,75 @@ export function groupOrphanDays(openRows, todayKey) {
 }
 
 const logOf = (day) => day?.dailyLog ?? day?.daily_log ?? null;
+
+/**
+ * True when a route_history row already resolves its day, so
+ * detection must never offer to close it again: a completion
+ * save (End Tour, or a recovered close, which writes one too)
+ * leaves its actual clock-out, and a salvaged day carries its
+ * stamp in the log. The volumes autosave's row has neither: it
+ * can carry a daily_log (the morning capture lives there) but
+ * never a clock-out, which is the same saved test the last-stop
+ * fork reads (checklist item 80). Accepts either field spelling,
+ * the mapped row or the raw one.
+ */
+export function hasCompletionSave(day) {
+  if (!day) return false;
+  const clockOut = day.actualClockOut ?? day.actual_clock_out ?? null;
+  if (clockOut != null && String(clockOut).trim() !== '') return true;
+  return isRecoveredDay(day) || isSalvagedDay(day);
+}
+
+/**
+ * The second detection branch (2026.12.85): group CLOSED 721
+ * rows into unsaved street days, one entry per (route, date),
+ * oldest first. A day lands here when its street time was
+ * recorded (the 721 ended, in practice because a 744 start ended
+ * it) but the day was never saved. Two key sets keep the
+ * branches from ever double-surfacing a day and keep saved days
+ * out entirely:
+ *  - openKeys: "routeId|date" keys the open-721 branch already
+ *    claimed (a day with any segment still open is that
+ *    branch's, whole);
+ *  - savedKeys: keys whose route_history row resolves the day
+ *    (hasCompletionSave).
+ * Rows without an end_time are not this branch's input and are
+ * ignored if passed; today and future rows are left out, and
+ * routeless rows are skipped, exactly as in groupOrphanDays.
+ * The street start semantics mirror the first branch: the
+ * latest segment's start is the evidence floor.
+ */
+export function groupUnsavedStreetDays(closedRows, { todayKey, openKeys, savedKeys } = {}) {
+  const byKey = new Map();
+  for (const row of closedRows || []) {
+    if (!row || row.code !== '721' || !row.end_time) continue;
+    if (!row.route_id || !row.date) continue;
+    if (todayKey && row.date >= todayKey) continue;
+    const key = `${row.route_id}|${row.date}`;
+    if (openKeys?.has(key) || savedKeys?.has(key)) continue;
+    if (!byKey.has(key)) {
+      byKey.set(key, { routeId: row.route_id, date: row.date, closedSegments: [] });
+    }
+    byKey.get(key).closedSegments.push(row);
+  }
+  const orphans = [...byKey.values()].map((orphan) => {
+    const segments = [...orphan.closedSegments].sort(
+      (a, b) => new Date(a.start_time) - new Date(b.start_time)
+    );
+    const last = segments[segments.length - 1];
+    const first = segments[0];
+    return {
+      routeId: orphan.routeId,
+      date: orphan.date,
+      closedSegments: segments,
+      streetStartMs: new Date(last.start_time).getTime(),
+      firstStreetStartMs: new Date(first.start_time).getTime(),
+      unsaved: true,
+    };
+  });
+  orphans.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.streetStartMs - b.streetStartMs));
+  return orphans;
+}
 
 /**
  * A new dailyLog carrying the recovered stamp: what the evidence

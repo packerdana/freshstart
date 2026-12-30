@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.85',
+    date: 'December 29, 2026',
+    bullets: [
+      'The "Close yesterday" card now catches one more kind of forgotten day: you came back, ran your PM office time, and never tapped End Tour. Starting 744 stops your street timer, and that used to hide the day from the card, so it never got offered back to you.',
+      'The card shows the last sign of that day, like your PM office work ending, and one tap closes the day at that time. It counts in your pay and stays out of your averages, same as closing any forgotten day.',
+      'Days you already close are untouched. This only adds the morning question for a kind of day that used to slip by with no way to bring it back.',
+    ],
+  },
+  {
     id: '2026.12.84',
     date: 'December 29, 2026',
     bullets: [

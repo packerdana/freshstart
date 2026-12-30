@@ -41,6 +41,14 @@ import {
  * The same sanity warnings End Tour shows apply to the saved
  * totals: an unusual recovered day asks before it saves.
  *
+ * The second shape (2026.12.85, checklist item 81): a day whose
+ * street timer was stopped (starting 744 stops it) but whose day
+ * was never saved. Detection marks it `unsaved`, and this card
+ * renders it with its own heading and body: the carrier DID come
+ * back and run PM office time, so "you started street time and
+ * never hit End Tour" would be the wrong story. The evidence
+ * sentence, the buttons, and every path below are the same.
+ *
  * The "I don't know" path (Dana's follow-up, Dec 27, 2026,
  * after he used this card live that morning, and the team
  * proposal orphan-delete-salvage-proposal-2026-12-27.md): a
@@ -70,6 +78,7 @@ export default function CloseYesterdayCard({ orphan, routeLabel, onClosed, onDel
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
 
+  const isUnsaved = orphan?.unsaved === true;
   const isYesterday = orphan?.date === getLocalYesterdayKey();
   const dayDate = orphan ? parseLocalDate(orphan.date) : null;
   const longDate = dayDate ? format(dayDate, 'EEEE, MMMM d') : orphan?.date;
@@ -208,15 +217,24 @@ export default function CloseYesterdayCard({ orphan, routeLabel, onClosed, onDel
   return (
     <Card className="border-2 border-amber-500 bg-amber-50 shadow-md">
       <h3 className="text-lg font-bold text-gray-900">
-        {isYesterday ? 'Yesterday is still open' : `${longDate} is still open`}
+        {isUnsaved
+          ? (isYesterday ? 'Yesterday never got finished.' : `${longDate} never got finished.`)
+          : (isYesterday ? 'Yesterday is still open' : `${longDate} is still open`)}
       </h3>
       {routeLabel ? (
         <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mt-0.5">Route {routeLabel}</p>
       ) : null}
-      <p className="text-sm text-gray-800 mt-2">
-        You started street time at {startLabel} {isYesterday ? 'yesterday' : `on ${longDate}`} and never hit
-        End Tour, so {isYesterday ? 'yesterday' : 'that day'} never landed in your history or your pay totals.
-      </p>
+      {isUnsaved ? (
+        <p className="text-sm text-gray-800 mt-2">
+          You came back and ran PM office time, but the day never got saved, so it is not in your history
+          or your pay totals.
+        </p>
+      ) : (
+        <p className="text-sm text-gray-800 mt-2">
+          You started street time at {startLabel} {isYesterday ? 'yesterday' : `on ${longDate}`} and never hit
+          End Tour, so {isYesterday ? 'yesterday' : 'that day'} never landed in your history or your pay totals.
+        </p>
+      )}
       <p className="text-sm text-gray-800 mt-2">
         {evidenceLoaded
           ? evidenceSentence(evidence?.kind, evidence ? formatTimeAMPM(new Date(evidence.timeMs)) : startLabel)
