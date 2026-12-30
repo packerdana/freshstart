@@ -42,22 +42,29 @@
  * Lunch came out of the whole day or not at all; the floor test now
  * sees the whole day on every screen.
  *
- * The one place a total does NOT come from the gross sum is the
- * Daily Timeline's displayed total (Dana, Dec 29, 2026, build .94):
- * the sum only ever sees time a timer row covers, so clock time
- * outside a row (the morning before the 721 starts, on a day whose
- * office time is a flat derivation) silently vanished -- Dana's
- * Dec 29 read 8:06 against a 7:30-to-16:24 clock span. When a
+ * Two places a figure does NOT come from the gross sum, both
+ * anchored on the same clock (Dana, Dec 29, 2026, builds .94
+ * and .95): the Daily Timeline's displayed total, and the paid
+ * minutes an ordinary completed day counts in the pay paths
+ * (utils/routeStats.js). The sum only ever sees time a timer
+ * row covers, so clock time outside a row (the morning before
+ * the 721 starts, on a day whose office time is a flat
+ * derivation) silently vanished -- Dana's Dec 29 read 8:06 on
+ * the timeline and 2 minutes of overtime against a 7:30-to-16:24
+ * clock span the post office paid as 8:24 with 24 minutes of
+ * overtime (verified live against his Virtual Timecard). When a
  * completed day recorded both ends of the clock (the morning
- * capture's frozen start time and the saved actual clock-out), the
- * timeline total is the span between them, lunch out by the same
- * figure the gross path deducts (clockAnchoredTotal below). Gross
- * itself is unchanged and still feeds the lunch floor test, the
- * paid-hours paths, and the End of Day details, which each compute
- * their own figures from the day's fields and never read the
- * timeline total; prediction grading never reads it either. A day
- * missing either end of the clock keeps the gross total, so no day
- * that rendered before goes blank or changes without a clock to
+ * capture's frozen start time and the saved actual clock-out,
+ * read by clockEndsOfDay below), those figures are the span
+ * between them, lunch out by the same figure the gross path
+ * deducts (clockAnchoredTotal below). Gross itself is unchanged
+ * and still feeds the lunch floor test and the special pay
+ * rulings (leave fill, recovered, salvaged, hand-added days in
+ * paidHoursMinutesOfDay), which keep their own figures by their
+ * rulings and never reach the anchor; prediction grading never
+ * reads an anchored figure either. A day missing either end of
+ * the clock keeps its gross/piece figure, so no day that
+ * rendered before goes blank or changes without a clock to
  * answer to.
  *
  * There is deliberately NO leave-balance tracking here. Dana
@@ -157,6 +164,31 @@ export function clockAnchoredTotal({ beginTime, clockOutTime, lunchMinutes } = {
   if (span <= 0) return null;
   const total = span - num(lunchMinutes);
   return total > 0 ? total : null;
+}
+
+/**
+ * The two ends of a day's clock, read the one way every anchored
+ * figure reads them (build .94; shared with the paid paths in
+ * build .95, so no second anchor can drift from the first). The
+ * begin is the morning capture's frozen start time
+ * (daily_log.morningPrediction.inputs.startTime, the effective
+ * start the whole day was figured from: the carrier's per-day
+ * start override when they set one, else the route's start
+ * time); a capture stamped for a different date is stale and is
+ * not this day's begin. The end is the day's saved actual
+ * clock-out. Either end comes back null when the day never
+ * recorded it, and every caller falls back to its gross/piece
+ * figure in that shape. Reads camelCase and snake_case day
+ * shapes alike, the way the rest of this module does.
+ */
+export function clockEndsOfDay(day) {
+  if (!day) return { beginTime: null, clockOutTime: null };
+  const snap = logOf(day)?.morningPrediction;
+  const beginTime = (snap && typeof snap === 'object' && (!snap.date || snap.date === day.date))
+    ? (snap.inputs?.startTime || null)
+    : null;
+  const clockOutTime = day.actualClockOut ?? day.actual_clock_out ?? null;
+  return { beginTime, clockOutTime: clockOutTime || null };
 }
 
 /** A worked day under a straight eight, net of lunch. */

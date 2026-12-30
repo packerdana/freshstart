@@ -1,4 +1,4 @@
-import { isNoLunch, shortDayReasonOf, lunchDeduction, grossDayMinutes, clockAnchoredTotal } from './dayMarks.js';
+import { isNoLunch, shortDayReasonOf, lunchDeduction, grossDayMinutes, clockAnchoredTotal, clockEndsOfDay } from './dayMarks.js';
 import { isSalvagedDay } from './recoveredDay.js';
 import { isManualDay } from './manualDay.js';
 
@@ -110,19 +110,22 @@ export function mergeHistoryDays({ operationCodes = [], routeHistory = [], route
     d.salvaged = isSalvagedDay(r);
     d.manual_day = isManualDay(r);
     d.daily_log = r.daily_log || r.dailyLog || null;
-    // The two ends of the clock (build .94): the saved clock-out,
-    // and the day's begin as the morning capture froze it
-    // (daily_log.morningPrediction.inputs.startTime, the effective
-    // start the whole day was figured from: the carrier's start
-    // override when they set one, else the route's start time).
-    // A capture stamped for a different date is stale and is not
-    // this day's begin. A salvaged day carries the same pair when
-    // its carrier-confirmed save recorded them.
-    d.actual_clock_out = r.actual_clock_out || null;
-    const snap = d.daily_log?.morningPrediction;
-    d.begin_time = (snap && typeof snap === 'object' && (!snap.date || snap.date === r.date))
-      ? (snap.inputs?.startTime || null)
-      : null;
+    // The two ends of the clock (build .94), read by the one
+    // reader every anchored figure shares (utils/dayMarks.js
+    // clockEndsOfDay): the saved clock-out, and the day's begin
+    // as the morning capture froze it (the effective start the
+    // whole day was figured from: the carrier's start override
+    // when they set one, else the route's start time; a capture
+    // stamped for a different date is stale and ignored). A
+    // salvaged day carries the same pair when its
+    // carrier-confirmed save recorded them.
+    const ends = clockEndsOfDay({
+      date: r.date,
+      daily_log: d.daily_log,
+      actual_clock_out: r.actual_clock_out || null,
+    });
+    d.actual_clock_out = ends.clockOutTime;
+    d.begin_time = ends.beginTime;
     d.auxiliary_assistance = !!r.auxiliary_assistance;
     d.assistance_minutes = num(r.assistance_minutes);
     d.volumes = {

@@ -10,6 +10,17 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.95',
+    date: 'December 29, 2026',
+    title: 'Your overtime now matches the clock too',
+    bullets: [
+      'The clock fix from the Daily Timeline now runs through your pay figures too. A finished day is paid from the clock, begin time to clock-out with lunch out, instead of adding up timer rows, and overtime and penalty time come off that same figure.',
+      'The example that proved it: December 29 showed 2 minutes of overtime in the app against 24 on the post office time card. On this build it reads 24, and December 28 reads the same 2 hours of overtime and 25 minutes past ten that the time card shows.',
+      'A day with no begin time or clock-out on record keeps the added-up figures, and days already saved keep the overtime stored with them. Only new saves store the clock figure.',
+      'Leave days, hand-added days, and recovered days keep counting the way they always have.',
+    ],
+  },
+  {
     id: '2026.12.94',
     date: 'December 29, 2026',
     title: 'Your day total now matches the clock',

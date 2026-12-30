@@ -43,7 +43,7 @@ import { withSplitDay, buildTimeline, totalOfficeMinutes, isSplitDay } from '../
 import { deriveOfficeTimeMinutes } from '../../utils/deriveOfficeTime';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate, helpingRoutesOf } from '../../utils/offRoute';
-import { grossDayMinutes } from '../../utils/dayMarks';
+import { grossDayMinutes, clockAnchoredTotal, lunchDeduction, isNoLunch, PAID_DAY_MINUTES } from '../../utils/dayMarks';
 import { casedBoxholderUsesFootage } from '../../utils/casedBoxholder';
 import { effectiveBoxholderCount } from '../../utils/boxholderCounts';
 import { DEFAULT_ROUTE_CONFIG } from '../../utils/constants';
@@ -1979,7 +1979,6 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         amSegments,
       );
       const actualTotalMinutes = officeMinutesFinal + actualStreetTime + pmOfficeTimeMinutes;
-      const actualOvertime = Math.max(0, actualTotalMinutes - tourLengthMinutes);
 
       // The clock-out this completed day records (prediction study
       // recommendation 7, Dec 27, 2026): the time entered in the
@@ -1992,6 +1991,44 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       // always records one; a day that never reaches this save
       // still records none.
       const actualClockOut = resolveCompletionClockOut(completionData.actualClockOut, new Date());
+
+      // The stored overtime answers to the clock (Dana, Dec 29,
+      // 2026, build .95): the same anchor the Daily Timeline
+      // total (.94) and the paid figures (.95) run on -- the
+      // begin as the day was figured from (startTimeStr, the
+      // same start the morning capture freezes), the clock-out
+      // just resolved, lunch out by the one rule on the day's
+      // own gross -- past a paid eight. The old write summed the
+      // timer pieces past the tour length, so the stored figure
+      // carried the same shortfall the timeline showed: Dana's
+      // Dec 29, 2026 stored 2 against the 24 his time card paid.
+      // A day whose clock cannot anchor (an end missing or
+      // unusable) keeps the piece formula, so the write never
+      // invents a figure. Rows already stored keep their values;
+      // only new saves anchor. The lunch floor gross here is the
+      // day's own-route pieces: today's helping rows are fetched
+      // after this save for the review cards, and on any day
+      // whose own pieces cross six hours the figure is the same.
+      const actualOvertime = (() => {
+        const gross = grossDayMinutes({
+          '722': officeMinutesFinal,
+          '721': actualStreetTime,
+          '744': pmOfficeTimeMinutes,
+        });
+        const lunch = lunchDeduction({
+          grossMinutes: gross,
+          lunchMinutes: currentRoute?.lunchDuration ?? 30,
+          noLunch: isNoLunch({ dailyLog: todayInputs.dailyLog }),
+        });
+        const anchored = clockAnchoredTotal({
+          beginTime: startTimeStr,
+          clockOutTime: actualClockOut,
+          lunchMinutes: lunch,
+        });
+        return anchored != null
+          ? Math.max(0, anchored - PAID_DAY_MINUTES)
+          : Math.max(0, actualTotalMinutes - tourLengthMinutes);
+      })();
 
       // Morning capture fallback (Dec 27, 2026, build .62): the
       // capture normally freezes at the Leave Post Office tap on
@@ -2289,20 +2326,42 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         // (utils/dayMarks.js grossDayMinutes): the day as saved
         // (722 + 721 + 744) plus today's recorded helping (732/736),
         // the same gross History computes for this day, so the lunch
-        // call matches on every screen (Dana, Dec 26, 2026). The
-        // lunch is this route's, and the log carries any marks
+        // call matches on every screen (Dana, Dec 26, 2026). Since
+        // build .95 the gross handed down is the day's clock span
+        // when the day recorded both ends of it (see the grossMinutes
+        // computation below), so the card's lunch call and net read
+        // the clock-true day; the piece gross above is its fallback.
+        // The lunch is this route's, and the log carries any marks
         // already set today. The card does the lunch math and the
         // saving.
         dayDetails: {
           routeId: currentRouteId,
           routeLabel: currentRoute?.routeNumber || null,
           date: historyData.date,
-          grossMinutes: grossDayMinutes({
-            '722': historyData.officeTime || 0,
-            '721': historyData.streetTime || 0,
-            '744': historyData.pmOfficeTime || 0,
-            '736': todayOffRoute.minutes || 0,
-          }),
+          // The gross the card reads (build .95): the clock span
+          // when the day recorded both ends of it (the same begin
+          // and clock-out the overtime write above anchors on),
+          // so the card's own lunch rule takes lunch out of the
+          // span and the day details read the same clock-true net
+          // as the Daily Timeline total (.94). The old piece sum
+          // read short by the same minutes the timeline lost.
+          // A day missing an end of the clock keeps the piece
+          // gross, the day as saved plus today's helping, exactly
+          // as before.
+          grossMinutes: (() => {
+            const pieces = grossDayMinutes({
+              '722': historyData.officeTime || 0,
+              '721': historyData.streetTime || 0,
+              '744': historyData.pmOfficeTime || 0,
+              '736': todayOffRoute.minutes || 0,
+            });
+            const span = clockAnchoredTotal({
+              beginTime: startTimeStr,
+              clockOutTime: historyData.actualClockOut,
+              lunchMinutes: 0,
+            });
+            return span != null ? span : pieces;
+          })(),
           lunchMinutes: currentRoute?.lunchDuration ?? 30,
           dailyLog: historyData.dailyLog || null,
         },

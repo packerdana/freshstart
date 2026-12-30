@@ -184,8 +184,15 @@ console.log('clock total excluded day ok');
 {
   const summary = readFileSync(new URL('../src/utils/historySummary.js', import.meta.url), 'utf8');
   assert.ok(summary.includes('clockAnchoredTotal'), 'the merge anchors the total');
-  assert.ok(summary.includes('morningPrediction'), 'the begin comes from the morning capture');
+  assert.ok(summary.includes('clockEndsOfDay'), 'the merge reads the ends by the shared reader');
   assert.ok(summary.includes('actual_clock_out'), 'the merge carries the saved clock-out');
+
+  // The shared reader itself (build .95 put it in dayMarks so
+  // the paid paths read the ends the same one way): the begin
+  // comes from the morning capture's frozen start time.
+  const dayMarks = readFileSync(new URL('../src/utils/dayMarks.js', import.meta.url), 'utf8');
+  assert.ok(dayMarks.includes('morningPrediction'), 'the begin comes from the morning capture');
+  assert.ok(dayMarks.includes('inputs?.startTime'), 'the begin is the capture\'s frozen start time');
 
   const service = readFileSync(new URL('../src/services/streetTimeHistoryService.js', import.meta.url), 'utf8');
   assert.ok(service.includes('actual_clock_out'), 'the timeline query selects the clock-out');

@@ -90,11 +90,38 @@
  *    later gains logged times the stamp gives way and the day
  *    is an ordinary logged day.
  *
+ *  - Clock anchor (Dec 29, 2026, build .95): an ordinary
+ *    completed day that recorded both ends of its clock (the
+ *    morning capture's frozen start time and the saved actual
+ *    clock-out, read by the one reader in utils/dayMarks.js) is
+ *    paid on the span between them, lunch out by the same
+ *    figure the piece path deducts -- the anchor build .94 put
+ *    under the Daily Timeline total, moved into the paid base
+ *    so pay and the timeline read the same day the same way.
+ *    Dana verified the result live against his Virtual
+ *    Timecard: the post office's BT/ET/Work figures for Dec 28
+ *    and 29, 2026 (7:30-18:25 = 10:25; 7:30-16:24 = 8:24)
+ *    match the anchored totals to the minute, where the piece
+ *    sum read 13 and 22 minutes short and the stored overtime
+ *    read 133 and 2 against the post office's 145 and 24 past
+ *    eight. The piece sum remains the fallback for a day
+ *    missing either end of the clock (Dana's Dec 26, 2026,
+ *    whose morning capture is the old shape with no inputs
+ *    object: the 7:15 begin he entered that morning, the one
+ *    the post office's BT 07.25 confirms, was never carried
+ *    into the saved record by that version, so the day has no
+ *    stored begin to anchor on and keeps its piece figures
+ *    exactly), and the special rulings
+ *    above keep their own figures: the leave fill, recovered,
+ *    salvaged, and hand-added branches in
+ *    paidHoursMinutesOfDay never reach the anchor, because
+ *    their minutes are set by their rulings, not by a sum.
+ *
  * Nothing here ranks carriers or scores anyone against a standard.
  * It is one route's own days, counted plainly.
  */
 
-import { lunchDeduction, isNoLunch, grossDayMinutes, shortDayReasonOf, markExcludesFromAverages } from './dayMarks.js';
+import { lunchDeduction, isNoLunch, grossDayMinutes, shortDayReasonOf, markExcludesFromAverages, clockAnchoredTotal, clockEndsOfDay } from './dayMarks.js';
 import { isRecoveredDay, isSalvagedDay, RECOVERED_EXCLUSION_REASON } from './recoveredDay.js';
 import { isManualDay, manualDayPaidMinutes } from './manualDay.js';
 import { isBeforeRouteChange } from './routeChange.js';
@@ -147,6 +174,14 @@ function num(v) {
  * own line at its recorded length and adds it back on top. The
  * day's operation codes are never read here, so a BRK_LUNCH timer
  * row cannot take lunch out a second time.
+ *
+ * Since build .95 the figure itself answers to the clock when
+ * the day recorded both ends of it (the header note has the
+ * ruling): the span between the frozen begin and the saved
+ * clock-out, lunch out by the deduction above, helping taken
+ * back off so the caller's own-line add-back still sums to the
+ * day. The piece figure below is the fallback, kept for every
+ * day missing an end of the clock.
  */
 export function paidMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES, helpingMinutes = 0) {
   if (!day) return null;
@@ -168,7 +203,25 @@ export function paidMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES, helpingMinut
   const own = am722 + street721 + pm744;
   const help = Math.max(0, num(helpingMinutes));
   const gross = grossDayMinutes({ '722': am722, '721': street721, '744': pm744, '736': help });
-  const paid = own - lunchDeduction({ grossMinutes: gross, lunchMinutes, noLunch: isNoLunch(day) });
+  const deduction = lunchDeduction({ grossMinutes: gross, lunchMinutes, noLunch: isNoLunch(day) });
+  // The clock anchor (build .95, see the header note): when the
+  // day recorded both ends of its clock, the paid figure is the
+  // span between them, lunch out by the figure just computed --
+  // the same anchor the Daily Timeline total runs on (build
+  // .94), so the two read the same day the same way. The span
+  // covers the whole day, the carrier's helping time included,
+  // so the helping minutes come off the anchored total here:
+  // the deduction lands on the own-route minutes in the piece
+  // path, and callers add helping back as its own line (the
+  // two-sided split in summarizeWorkweek), so the split still
+  // sums to the day's paid total. A day missing either end of
+  // the clock keeps the piece figure exactly as before. The
+  // plausibility guards above keep their job either way: the
+  // anchor replaces a usable day's arithmetic, never a day's
+  // inclusion, so no average or pool gains or loses a day.
+  const { beginTime, clockOutTime } = clockEndsOfDay(day);
+  const anchored = clockAnchoredTotal({ beginTime, clockOutTime, lunchMinutes: deduction });
+  const paid = anchored != null ? anchored - help : own - deduction;
   if (paid <= 0 || paid > 16 * 60) return null;
   return paid;
 }
@@ -191,6 +244,10 @@ export function paidMinutesOfDay(day, lunchMinutes = LUNCH_MINUTES, helpingMinut
  *    averages, not filling its pay.
  * An UNMARKED day is paidMinutesOfDay exactly: the guards keep
  * their job for unexplained days that look like forgotten timers.
+ * Since build .95 that also means an unmarked day inherits the
+ * clock anchor through paidMinutesOfDay; the marked, recovered,
+ * salvaged, and hand-added branches below and above are the
+ * rulings that keep their own figures instead.
  *
  * The rescue is narrow. It lifts only (a) the under-120-minutes
  * street guard, and (b) the averages exclusion when that exclusion
