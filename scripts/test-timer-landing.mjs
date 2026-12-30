@@ -50,14 +50,25 @@ for (const flag of ['rw-focus-street', 'rw-focus-pm-office', 'rw-focus-end-tour'
 
 const startAt = today.indexOf('const handleStartRoute');
 const startBody = today.slice(startAt, today.indexOf('const handleStartRoutePopupOk', startAt));
-assert.ok(startBody.includes('focusStreetTimer();'), 'a Start Route restart lands on the street timer');
+assert.ok(startBody.includes('landFromStartRoute();'), 'a Start Route restart lands through the landing helper');
 const guardAt = startBody.indexOf('if (todayInputs.streetTimerStartTime)');
-assert.ok(startBody.indexOf('focusStreetTimer();') > guardAt, 'the restart landing sits in the split-day guard branch, past the pop-up path');
+assert.ok(startBody.indexOf('landFromStartRoute();') > guardAt, 'the restart landing sits in the split-day guard branch, past the pop-up path');
 
 const okAt = today.indexOf('const handleStartRoutePopupOk');
 const okBody = today.slice(okAt, today.indexOf('};', okAt));
-assert.ok(okBody.includes('focusStreetTimer();'), 'the pop-up OK lands on the street timer');
+assert.ok(okBody.includes('landFromStartRoute();'), 'the pop-up OK lands through the landing helper');
 assert.ok(!okBody.includes('onOpenWaypoints'), 'the pop-up OK no longer leaves the Office page');
+
+// Build .88 (checklist item 86): the landing helper is where
+// the fork path's scoped exception lives. Unarmed, it is the
+// .86 landing exactly; armed by the Stop Loading fork's
+// street arm, it takes this one start to the Street page and
+// disarms itself, so the exception fires once.
+const landingAt = today.indexOf('const landFromStartRoute');
+const landingBody = today.slice(landingAt, today.indexOf('};', landingAt));
+assert.ok(landingBody.includes('focusStreetTimer();'), 'the landing helper keeps the .86 Office landing as its default');
+assert.ok(landingBody.includes('onOpenWaypoints()'), 'the landing helper takes an armed start to the Street page');
+assert.ok(landingBody.includes('streetLandingArmedRef.current = false'), 'the landing helper disarms itself, so the exception fires once');
 
 /* ---- Start 744 lands on the 744 timer, fork included ---- */
 
@@ -79,7 +90,7 @@ assert.ok(today.includes('const handleCompleteRouteClick = async (opts = {}) => 
 
 /* ---- What's New ---- */
 
-assert.equal(RELEASES[0].id, '2026.12.87', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.88', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.86');
 assert.ok(own, 'the 2026.12.86 release entry is still in the list');
 const text = own.bullets.join(' ');

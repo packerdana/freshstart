@@ -2,6 +2,8 @@ import { Coffee, Clock, Coffee as BreakIcon, Truck } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
+import LoadForkModal from '../shared/LoadForkModal';
+import { FORK_START_ROUTE_FLAG } from '../../utils/loadFork';
 import Input from '../shared/Input';
 import useBreakStore from '../../stores/breakStore';
 import useRouteStore from '../../stores/routeStore';
@@ -10,7 +12,8 @@ import { getLocalDateString } from '../../utils/time';
 import { hasLoadSessionToday } from '../../utils/loadDay';
 import { matchEventForTodaysBreaksEntry } from '../../utils/timerVoid';
 
-export default function BreaksScreen() {
+/** @param {{ onOpenToday?: () => void }} [props] */
+export default function BreaksScreen({ onOpenToday } = {}) {
   const alarmActive = useBreakStore((state) => state.alarmActive);
   const alarmKind = useBreakStore((state) => state.alarmKind);
   const acknowledgeAlarm = useBreakStore((state) => state.acknowledgeAlarm);
@@ -140,6 +143,7 @@ export default function BreaksScreen() {
   const [packageCount, setPackageCount] = useState('');
   const [expectedMins, setExpectedMins] = useState(null);
   const [expectedPool, setExpectedPool] = useState(null);
+  const [showLoadFork, setShowLoadFork] = useState(false);
 
   // ADDED: Initialize break timers from database on mount (restores timers after minimize)
   useEffect(() => {
@@ -187,6 +191,30 @@ export default function BreaksScreen() {
   const handleEndLoadTruck = async () => {
     // ADDED: Pass routeStore so loading time can be saved for 721 street time
     await endLoadTruck(user?.id, useRouteStore);
+    // Stop Loading fork (build .88, checklist item 86): a load
+    // ended by the carrier's own tap, FINISH LOADING or the
+    // Back confirm above, asks what comes next. Paths that
+    // restore a load state never call this handler, so a
+    // recovered load never springs the question.
+    setShowLoadFork(true);
+  };
+
+  // Fork, casing arm: the load end that already happened is
+  // the whole of it. Morning office time is derived, never
+  // sessioned, so nothing starts and nothing navigates.
+  const handleLoadForkCasing = () => {
+    setShowLoadFork(false);
+  };
+
+  // Fork, street arm: hand the start to the Office page,
+  // which owns the Start Route machinery (session, snapshot
+  // pop-up). The flag carries the tap time; the Office page
+  // honors it only while fresh and lands the carrier on the
+  // Street page (Dana's rulings, Dec 29, 2026).
+  const handleLoadForkStreet = () => {
+    setShowLoadFork(false);
+    try { sessionStorage.setItem(FORK_START_ROUTE_FLAG, String(Date.now())); } catch {}
+    if (onOpenToday) onOpenToday();
   };
 
   useEffect(() => {
@@ -255,7 +283,7 @@ export default function BreaksScreen() {
             </div>
             <div className="flex items-center gap-2">
               <span>📝</span>
-              <span>Will backdate 721 start when you click "Start Route"</span>
+              <span>Load time folds into your 721 total; the street clock starts when you tap "Start Route" and head out</span>
             </div>
           </div>
         </Card>
@@ -706,6 +734,13 @@ export default function BreaksScreen() {
           )}
         </Card>
       )}
+
+      {/* Stop Loading fork, Timers door (build .88, item 86). */}
+      <LoadForkModal
+        open={showLoadFork}
+        onBackToCasing={handleLoadForkCasing}
+        onOutToStreet={handleLoadForkStreet}
+      />
     </div>
   );
 }

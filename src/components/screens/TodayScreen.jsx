@@ -17,6 +17,10 @@ import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCap
 import { finalStopCompleted, finishForkVisible } from '../../utils/finishCard';
 import { getWaypointsForRoute } from '../../services/waypointsService';
 import { buildStartRouteSnapshot } from '../../utils/startRouteSnapshot';
+import { streetAccumulatedSeconds, streetDisplaySeconds } from '../../utils/streetClock';
+import LoadForkModal from '../shared/LoadForkModal';
+import { FORK_START_ROUTE_FLAG, FORK_START_ROUTE_MAX_AGE_MS, FOCUS_STREET_STRIP_FLAG } from '../../utils/loadFork';
+import { hasLoadSessionToday } from '../../utils/loadDay';
 import { resolveCompletionClockOut } from '../../utils/completionClockOut';
 import { applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
 import { eodReviewPauseSlots } from '../../utils/endOfTour';
@@ -73,6 +77,17 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // reload can put the in-progress row in history.
   const sprShare = learnedSprShare((history || []).filter((day) => day?.date !== today));
   const waypointPausedSeconds = useBreakStore((state) => state.waypointPausedSeconds);
+  // Load Truck on the Office page (build .88, checklist item
+  // 88): the same breakStore timer the Timers tab runs, read
+  // here so the morning flow has a door to it on this page.
+  const loadTruckActive = useBreakStore((state) => state.loadTruckActive);
+  const loadTruckTime = useBreakStore((state) => state.loadTruckTime);
+  const loadTruckPackageCount = useBreakStore((state) => state.loadTruckPackageCount);
+  const loadDay = useBreakStore((state) => state.loadDay);
+  const startLoadTruck = useBreakStore((state) => state.startLoadTruck);
+  const endLoadTruck = useBreakStore((state) => state.endLoadTruck);
+  const getExpectedLoadTimeInfo = useBreakStore((state) => state.getExpectedLoadTimeInfo);
+  const loadSmartLoadHistory = useBreakStore((state) => state.loadSmartLoadHistory);
   // Break/lunch state as recorded, for the 30-Second End-of-Day Review
   // inside the End Tour dialog (display only; nothing here feeds a save).
   const break1Taken = useBreakStore((state) => state.break1Taken);
@@ -123,6 +138,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // amber ring on the card a Start Route / Start 744 / End Tour
   // tap lands the carrier on, same treatment as highlight744.
   const [highlightStreet, setHighlightStreet] = useState(false);
+  const [officePackageCount, setOfficePackageCount] = useState('');
+  const [officeExpectedMins, setOfficeExpectedMins] = useState(null);
+  const [officeExpectedPool, setOfficeExpectedPool] = useState(null);
+  const [showLoadFork, setShowLoadFork] = useState(false);
   const [highlightPmOffice, setHighlightPmOffice] = useState(false);
   const [highlightEndTour, setHighlightEndTour] = useState(false);
   // Which timer the Work Off Route modal pauses when it starts
@@ -322,6 +341,26 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     }, 350);
     return () => clearTimeout(timer);
   }, []);
+
+  // Stop Loading fork landing (build .88, checklist item 86).
+  // Armed only by the fork's street arm, this one Start Route
+  // lands on the Street page instead of the Office street
+  // timer: Dana's ruling, Dec 29, 2026, making the fork path
+  // the scoped exception to .86's Office-timer landing (every
+  // other Start Route keeps it), with the snapshot pop-up kept
+  // on the fork path too. landFromStartRoute is the single
+  // place that decides, called from the pop-up's OK and from
+  // the restart branch.
+  const streetLandingArmedRef = useRef(false);
+  const landFromStartRoute = () => {
+    if (streetLandingArmedRef.current) {
+      streetLandingArmedRef.current = false;
+      try { sessionStorage.setItem(FOCUS_STREET_STRIP_FLAG, '1'); } catch {}
+      if (onOpenWaypoints) onOpenWaypoints();
+      return;
+    }
+    focusStreetTimer();
+  };
 
   // Timer landing (build .86, checklist item 83; Dana, Dec 29,
   // 2026: "when we hit Start Route or End Tour or Start 744, I
@@ -565,9 +604,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     }
 
     const interval = setInterval(() => {
-      const currentSegmentDuration = streetTimeService.calculateCurrentDuration(streetTimeSession);
-      // Total = accumulated from previous segments + current segment
-     setStreetTime(Math.floor(accumulatedStreetSeconds + currentSegmentDuration)); // ✅ Force to whole seconds
+      // Total = accumulated from previous segments + current
+      // segment, through the shared street-clock math the
+      // Street page's strip reads too (build .88, item 87).
+      setStreetTime(streetDisplaySeconds({ accumulatedSeconds: accumulatedStreetSeconds, session: streetTimeSession, nowMs: Date.now() }));
     }, 1000);
 
     return () => clearInterval(interval);
@@ -646,20 +686,27 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       
       const totalMinutes = await offRouteService.getTotalStreetTimeToday(currentRouteId);
       const preload = Math.max(0, Number(useRouteStore.getState().streetPreloadSeconds || 0) || 0);
-      const totalSeconds = Math.floor(totalMinutes * 60) + preload; // include pre-route load seconds
+      // The accumulation math is shared with the Street page's
+      // strip (utils/streetClock, build .88): banked segments
+      // plus the preload, minus the open segment's elapsed for
+      // the accumulated figure; with no open segment the
+      // accumulated figure is the whole total.
+      setAccumulatedStreetSeconds(streetAccumulatedSeconds({
+        totalMinutes,
+        preloadSeconds: preload,
+        session,
+        nowMs: Date.now(),
+      }));
       
       if (session) {
-        const currentSegmentDuration = streetTimeService.calculateCurrentDuration(session);
-        const accumulated = Math.floor(Math.max(0, totalSeconds - currentSegmentDuration)); // ✅ Force to whole seconds
-        setAccumulatedStreetSeconds(accumulated);
         setRouteStarted(true);
-      } else {
-        // No active session - all time is accumulated.
-        // IMPORTANT: Do NOT auto-end the day just because there is no currently-running timer.
-        // Carriers may stop 721 to run 744, or stop timers briefly, and still need the End Tour flow
-        // (EOD report + assistance prompt).
-        setAccumulatedStreetSeconds(totalSeconds);
       }
+      // No active session: the accumulated figure set above is
+      // the whole total. IMPORTANT: Do NOT auto-end the day
+      // just because there is no currently-running timer.
+      // Carriers may stop 721 to run 744, or stop timers
+      // briefly, and still need the End Tour flow (EOD report
+      // + assistance prompt).
     } catch (error) {
       console.error('Error loading street time session:', error);
     }
@@ -1082,7 +1129,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       // load-truck preload either; it rides the day total all day.
       const carriedPreloadSeconds = Math.max(preloadSeconds, Number(streetPreloadSeconds || 0) || 0);
       setStreetPreloadSeconds(carriedPreloadSeconds);
-      const accumulatedSeconds = Math.max(0, Math.floor(priorStreetMinutes * 60)) + carriedPreloadSeconds;
+      const accumulatedSeconds = streetAccumulatedSeconds({ totalMinutes: priorStreetMinutes, preloadSeconds: carriedPreloadSeconds, session: null, nowMs: Date.now() });
       setAccumulatedStreetSeconds(accumulatedSeconds);
       setStreetTime(accumulatedSeconds);
 
@@ -1103,8 +1150,11 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         }
         // A restart lands on the running street timer too
         // (build .86, checklist item 83); no pop-up on this path,
-        // so the landing happens right here.
-        focusStreetTimer();
+        // so the landing happens right here. (The fork's street
+        // arm never reaches this branch: the load card is gated
+        // to before the first start. landFromStartRoute still
+        // honors an armed Street landing if one is ever set.)
+        landFromStartRoute();
         return;
       }
 
@@ -1174,7 +1224,84 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // right to the timer on the Office page.
   const handleStartRoutePopupOk = () => {
     setStartRoutePopup(null);
-    focusStreetTimer();
+    // .86 landing, or the fork path's Street-page landing when
+    // the Stop Loading fork armed it (build .88, item 86).
+    landFromStartRoute();
+  };
+
+  // Stop Loading fork (build .88, checklist item 86), Office
+  // door: ending a load from the Office card below asks the
+  // fork's question. The casing arm is the load end that
+  // already happened and nothing more (morning office time is
+  // derived; nothing needs to start for casing to count). The
+  // street arm arms the Street-page landing and runs Start
+  // Route whole, snapshot pop-up included (Dana's rulings,
+  // Dec 29, 2026).
+  const handleOfficeEndLoadTruck = async () => {
+    // Pass routeStore so loading time is saved for 721 street time.
+    await endLoadTruck(authUser?.id, useRouteStore);
+    setShowLoadFork(true);
+  };
+
+  const handleLoadForkCasing = () => {
+    setShowLoadFork(false);
+  };
+
+  const handleLoadForkStreet = () => {
+    setShowLoadFork(false);
+    streetLandingArmedRef.current = true;
+    handleStartRoute();
+  };
+
+  // The same fork's street arm, tapped on the Timers tab,
+  // leaves the rw-fork-start-route flag and switches to this
+  // tab; run it here, once, while the flag is fresh. A stale
+  // flag (an app closed mid-handoff) is dropped, never acted
+  // on: a route must not start itself on a later open.
+  const forkStartConsumedRef = useRef(false);
+  useEffect(() => {
+    if (forkStartConsumedRef.current) return;
+    let raw = null;
+    try { raw = sessionStorage.getItem(FORK_START_ROUTE_FLAG); } catch {}
+    if (!raw) return;
+    try { sessionStorage.removeItem(FORK_START_ROUTE_FLAG); } catch {}
+    forkStartConsumedRef.current = true;
+    const tappedAt = Number(raw) || 0;
+    if (!tappedAt || Date.now() - tappedAt > FORK_START_ROUTE_MAX_AGE_MS) return;
+    if (routeStarted) return;
+    streetLandingArmedRef.current = true;
+    handleStartRoute();
+  }, []);
+
+  // Office load card support: the expected-load line reads the
+  // same smart-load history the Timers card reads, and the
+  // running card shows the same December-aware estimate.
+  useEffect(() => {
+    if (authUser?.id) {
+      loadSmartLoadHistory(authUser.id);
+    }
+  }, [authUser?.id, loadSmartLoadHistory]);
+
+  useEffect(() => {
+    if (loadTruckActive && loadTruckPackageCount > 0) {
+      getExpectedLoadTimeInfo(loadTruckPackageCount).then((info) => {
+        setOfficeExpectedMins(Math.floor(info.seconds / 60));
+        setOfficeExpectedPool(info.pool);
+      });
+    }
+  }, [loadTruckActive, loadTruckPackageCount, getExpectedLoadTimeInfo]);
+
+  const formatLoadClock = (seconds) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
+
+  const handleOfficeStartLoadTruck = () => {
+    const count = parseInt(officePackageCount, 10);
+    if (startLoadTruck(count)) {
+      setOfficePackageCount('');
+    }
   };
 
   const handleCancelRoute = async () => {
@@ -3508,6 +3635,72 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         </Card>
       )}
 
+      {/* Load Truck on the Office page (build .88, checklist
+          item 88): the Timers tab card's twin, so the morning
+          flow stays on one page. Same breakStore timer, same
+          package-count entry, same FINISH LOADING, gated to
+          before Start Route exactly as the Timers card is; the
+          Timers-tab card and loading screen stay as they are.
+          Starting it starts the load and only the load: the
+          721 clock starts at Start Route, never here. */}
+      {!routeStarted && (
+        <Card className="mb-4">
+          <div className="flex items-center gap-3 mb-3">
+            <div className="text-3xl">🚚</div>
+            <div className="flex-1">
+              <h3 className="font-bold text-gray-900">Load Truck Timer</h3>
+              <p className="text-sm text-gray-600">Track pre-route loading time</p>
+              <p className="text-xs text-gray-500">Time will be included in 721 street time</p>
+            </div>
+          </div>
+          {loadTruckActive ? (
+            <div className="space-y-3">
+              <div className="text-center py-2">
+                <div className="text-4xl font-bold text-green-600 font-mono tabular-nums">
+                  {formatLoadClock(loadTruckTime)}
+                </div>
+                <p className="text-sm text-gray-600 mt-1">
+                  Loading {loadTruckPackageCount} packages
+                </p>
+                {officeExpectedMins !== null && (
+                  <p className="text-xs text-gray-500">
+                    {officeExpectedPool === 'December'
+                      ? `Load est. (December, ${loadTruckPackageCount} pkgs): ~${officeExpectedMins} minutes`
+                      : `Expected: ~${officeExpectedMins} minutes`}
+                  </p>
+                )}
+              </div>
+              <Button onClick={handleOfficeEndLoadTruck} className="w-full bg-green-600 hover:bg-green-700">
+                ✅ FINISH LOADING
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <Input
+                label="Package Count"
+                type="number"
+                min="1"
+                placeholder="Enter total packages"
+                value={officePackageCount}
+                onChange={(e) => setOfficePackageCount(e.target.value)}
+              />
+              {hasLoadSessionToday(loadDay, getLocalDateString()) && (
+                <p className="text-xs text-gray-500">
+                  Second load today: enter the new TOTAL package count. Load time from both loads counts.
+                </p>
+              )}
+              <Button
+                onClick={handleOfficeStartLoadTruck}
+                className="w-full bg-green-600 hover:bg-green-700"
+                disabled={!officePackageCount || parseInt(officePackageCount, 10) <= 0}
+              >
+                Start Loading Timer
+              </Button>
+            </div>
+          )}
+        </Card>
+      )}
+
       <Card>
         <h3 className="text-lg font-bold text-gray-900 mb-4">
           {routeStarted ? 'Route In Progress' : 'Route Start'}
@@ -3684,6 +3877,13 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           </div>
         </div>
       )}
+
+      {/* Stop Loading fork, Office door (build .88, item 86). */}
+      <LoadForkModal
+        open={showLoadFork}
+        onBackToCasing={handleLoadForkCasing}
+        onOutToStreet={handleLoadForkStreet}
+      />
 
       {showBackToOfficeChoice && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">

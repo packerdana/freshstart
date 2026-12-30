@@ -108,7 +108,7 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
   const okAt = today.indexOf('const handleStartRoutePopupOk');
   const okBody = today.slice(okAt, today.indexOf('};', okAt));
   assert.ok(okBody.includes('setStartRoutePopup(null)'), 'OK closes the pop-up');
-  assert.ok(okBody.includes('focusStreetTimer();'), 'OK lands on the running street timer (build .86)');
+  assert.ok(okBody.includes('landFromStartRoute();'), 'OK lands through the landing helper: the running street timer (build .86), or the Street page on the fork path (build .88)');
   assert.ok(!okBody.includes('onOpenWaypoints'), 'OK no longer jumps to the Street screen (build .86)');
 }
 

@@ -337,7 +337,7 @@ function AppContent() {
       case 'history':
         return <StreetTimeHistoryScreen />;
       case 'timers':
-        return <BreaksScreen />;
+        return <BreaksScreen onOpenToday={() => setActiveTab('today')} />;
       case 'messages':
         return <MessagesScreen onOpenSettings={() => setActiveTab('settings')} />;
       case 'stats':

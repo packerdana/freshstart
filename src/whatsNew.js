@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.88',
+    date: 'December 29, 2026',
+    bullets: [
+      'Done loading? Now the app asks. When you finish loading, you get two choices: back to casing, or out to the street. Out to the street starts your route, snapshot and all, and lands you on the Street page with your street clock running.',
+      'Your street clock shows on the Street page now too. A slim line at the top shows your running 721 time while you are out, and says PAUSED when helping work has it paused. The full timer card stays on the Office page.',
+      'Load Truck starts on the Office page. The same load timer from the Timers tab is on the Office page now, package count and all, so the morning flow stays in one place. The Timers tab card still works too.',
+      'One wording fix: the loading screen used to say your 721 start would be backdated. It never was. Your load time folds into your 721 total, and the street clock starts when you head out.',
+    ],
+  },
+  {
     id: '2026.12.87',
     date: 'December 29, 2026',
     bullets: [
