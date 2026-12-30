@@ -26,7 +26,7 @@
 //     line "Your days on this route.", labels the PM typical and
 //     its average, puts a day count on every figure, and reads
 //     "still learning, N of 10 days" under MIN_DAYS_FOR_MODEL.
-//  3. What's New 2026.12.101 on top.
+//  3. What's New 2026.12.102 on top.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -133,5 +133,5 @@ console.log('route stats panel figures ok');
 console.log('route stats panel wiring ok');
 
 // --- 3. What's New ---------------------------------------------------
-assert.equal(RELEASES[0].id, '2026.12.101', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.102', "What's New entry for the current build is on top");
 console.log('route stats panel whats-new ok');

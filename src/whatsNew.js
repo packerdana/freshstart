@@ -10,6 +10,17 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.102',
+    date: 'December 30, 2026',
+    title: 'The Breaks timers drop two duplicates and gain a train and a road button',
+    bullets: [
+      'The Bathroom button on the Breaks tab timer card is gone. It recorded the same stop as the Comfort Stop button, so now there is one bathroom door: the Comfort Stop button on the Break Allocation card. The Bathroom toggle on the street bar works the same as always.',
+      'The generic Break countdown button on that card is gone too. It started the same ten-minute break as Take Break #1 and Take Break #2, so those two buttons on the Break Allocation card are the doors for your breaks now. The Break button on the street bar is still there.',
+      'Two new buttons took their place: Stop for train and Road blocked. Sitting at a crossing or behind a closed street is not your pace, so tap the button when the wait starts and tap it again when you roll. The minutes count in your day but stay out of the time the app learns for that stretch, the same as a fuel stop.',
+      'Both new stops show in the comfort stop log on the Breaks tab, where you can end one or void one the same day if you tapped it by mistake.',
+    ],
+  },
+  {
     id: '2026.12.101',
     date: 'December 30, 2026',
     title: 'The Stats tab is now History, and it covers every route',

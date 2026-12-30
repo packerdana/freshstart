@@ -5,7 +5,7 @@ import { saveBreakState, loadBreakState, clearBreakState } from '../services/bre
 import useRouteStore from './routeStore';
 import { supabase } from '../lib/supabase';
 import { getLocalDateString } from '../utils/time';
-import { comfortStopCode, comfortStopIcon, comfortBreakEvent } from '../utils/fuelStop';
+import { comfortStopCode, comfortStopIcon, comfortStopLabel, comfortBreakEvent } from '../utils/fuelStop';
 import { mergeLoadSession } from '../utils/loadDay';
 import {
   PICKUP_CODE,
@@ -1784,12 +1784,16 @@ const useBreakStore = create(
     const now = Date.now();
     const { comfortStops } = get();
 
-    // Comfort stops don't have a pre-set duration; mark as TBD
+    // Comfort stops don't have a pre-set duration; mark as TBD.
+    // The label comes from comfortStopLabel: the capitalized type
+    // word it always was for bathroom/fuel/phone, and the button's
+    // own wording for the phrase-named stops (build .102: train
+    // reads "Stop for train", roadblocked reads "Road blocked").
     const newStop = {
-      type: stopType, // 'bathroom', 'phone', 'fuel', 'other'
+      type: stopType, // 'bathroom', 'phone', 'fuel', 'train', 'roadblocked', 'other'
       startTime: now,
       endTime: null,
-      label: stopType.charAt(0).toUpperCase() + stopType.slice(1),
+      label: comfortStopLabel(stopType),
       secondsElapsed: null,
     };
 

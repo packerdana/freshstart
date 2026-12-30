@@ -4,6 +4,13 @@ import Button from '../shared/Button';
 import useBreakStore from '../../stores/breakStore';
 import { getLocalDateString } from '../../utils/time';
 import { matchEventForTodaysBreaksEntry } from '../../utils/timerVoid';
+import {
+  TRAIN_STOP_TYPE,
+  ROAD_STOP_TYPE,
+  comfortStopIcon,
+  comfortStopLabel,
+  openComfortStop,
+} from '../../utils/fuelStop';
 
 // The Breaks tab (build .92, checklist item 93; Dana's sketch
 // on the Dec 29, 2026 night call, team review
@@ -23,6 +30,27 @@ import { matchEventForTodaysBreaksEntry } from '../../utils/timerVoid';
 // keeping that one card). A load or timer started elsewhere
 // keeps running in breakStore while this tab is open; it is
 // finished where it was started.
+//
+// Build .102 (checklist item 105, Dana, Dec 30, 2026): the
+// BREAK TIMERS card loses its two duplicate doors. The
+// Bathroom timer tile is gone: the Comfort Stop button on
+// the allocation card above (and the street bar toggle) is
+// the one bathroom door, on the comfort machinery both
+// always shared. The generic Break countdown tile is gone:
+// Take Break #1 and Take Break #2 above are the only doors
+// on this tab into the two contract breaks (the street
+// bar's Break button is a separate call site running the
+// same countdown machinery, so the finished-timer alarm is
+// untouched). The freed slots went to two comfort toggles
+// on the fuel machinery (utils/fuelStop): Stop for train
+// and Road blocked, the waits that are not the carrier's
+// pace and used to hide inside the Other tile's free text
+// (its example prompt named the train wait; it names a
+// funeral procession now). They start and end right on
+// this card, land in the comfort log above with its End
+// and Void, appear in Today's Breaks when they end, and
+// write BRK_TRAIN / BRK_ROAD operation_codes rows (the
+// allow-list was widened by migration 20261230000000).
 
 export default function BreaksScreen() {
   const alarmActive = useBreakStore((state) => state.alarmActive);
@@ -100,14 +128,33 @@ export default function BreaksScreen() {
     }
   }, [todaysBreaksDate, clearTodaysBreaks]);
 
-  const breakTypes = [
-    { id: 'bathroom', label: 'Bathroom', icon: '🚻', countDown: false },
-    { id: 'vehicle', label: 'Vehicle', icon: '🔧', countDown: false },
-    { id: 'phone', label: 'Phone', icon: '📞', countDown: false },
-    { id: 'customer', label: 'Customer', icon: '🚶', countDown: false },
-    { id: 'break', label: 'Break', icon: '☕', countDown: true, duration: 10 * 60 },
-    { id: 'other', label: 'Other', icon: '⏸️', countDown: false },
+  // The card's tiles in Dana's order (build .102, item 105):
+  // the three count-up timers that live only here, the two
+  // comfort toggles in the slots Bathroom and Break used to
+  // hold, then Other. The count-up tiles start a breakStore
+  // timer (ended on the Street page's running-timer card,
+  // like always); the comfort tiles toggle a comfort stop on
+  // the fuel machinery, started and ended right here.
+  const tiles = [
+    { kind: 'timer', id: 'vehicle', label: 'Vehicle', icon: '🔧' },
+    { kind: 'timer', id: 'phone', label: 'Phone', icon: '📞' },
+    { kind: 'timer', id: 'customer', label: 'Customer', icon: '🚶' },
+    { kind: 'comfort', type: TRAIN_STOP_TYPE },
+    { kind: 'comfort', type: ROAD_STOP_TYPE },
+    { kind: 'timer', id: 'other', label: 'Other', icon: '⏸️' },
   ];
+
+  // Elapsed minutes on an open train/road tile, ticked the
+  // way the street bar ticks its toggles (every 20 seconds,
+  // and only while one of them is open).
+  const [tileNow, setTileNow] = useState(Date.now());
+  const trainOpenStart = openComfortStop(comfortStops, TRAIN_STOP_TYPE).stop?.startTime ?? null;
+  const roadOpenStart = openComfortStop(comfortStops, ROAD_STOP_TYPE).stop?.startTime ?? null;
+  useEffect(() => {
+    if (trainOpenStart == null && roadOpenStart == null) return;
+    const t = setInterval(() => setTileNow(Date.now()), 20000);
+    return () => clearInterval(t);
+  }, [trainOpenStart, roadOpenStart]);
 
   return (
     <div className="p-4 max-w-2xl mx-auto pb-20">
@@ -235,29 +282,51 @@ export default function BreaksScreen() {
           <div className="text-3xl">⏸️</div>
           <div className="flex-1">
             <h3 className="font-bold text-gray-900">BREAK TIMERS</h3>
-            <p className="text-sm text-gray-600">Break: 10 min countdown | Others: count up</p>
+            <p className="text-sm text-gray-600">Count-up timers. Stop for train and Road blocked tap on and off right here.</p>
             <p className="text-xs text-gray-500">Pauses waypoints, route keeps running</p>
           </div>
         </div>
         <div className="grid grid-cols-3 gap-2">
-          {breakTypes.map((type) => (
-            <button
-              key={type.id}
-              onClick={async () => {
-                if (type.id === 'other') {
-                  const label = prompt('Describe this break (required):\n\nExample: Train delay');
-                  if (!label || !String(label).trim()) return;
-                  await startBreak({ ...type, customLabel: String(label).trim() });
-                  return;
-                }
-                await startBreak(type);
-              }}
-              className="flex flex-col items-center justify-center p-3 bg-gray-50 hover:bg-gray-100 rounded-lg transition-colors border border-gray-200"
-            >
-              <span className="text-2xl mb-1">{type.icon}</span>
-              <span className="text-xs font-medium text-gray-700">{type.label}</span>
-            </button>
-          ))}
+          {tiles.map((tile) => {
+            if (tile.kind === 'comfort') {
+              const { stop, index } = openComfortStop(comfortStops, tile.type);
+              const label = comfortStopLabel(tile.type);
+              const minutes = stop ? Math.max(0, Math.floor((tileNow - stop.startTime) / 60000)) : 0;
+              return (
+                <button
+                  key={tile.type}
+                  onClick={() => { if (stop) { endComfortStop(index); } else { logComfortStop(tile.type); } }}
+                  className={stop
+                    ? 'flex flex-col items-center justify-center p-3 bg-green-600 hover:bg-green-700 rounded-lg transition-colors border border-green-700'
+                    : 'flex flex-col items-center justify-center p-3 bg-gray-50 hover:bg-gray-100 rounded-lg transition-colors border border-gray-200'}
+                >
+                  <span className="text-2xl mb-1">{comfortStopIcon(tile.type)}</span>
+                  <span className={`text-xs font-medium ${stop ? 'text-white' : 'text-gray-700'}`}>
+                    {stop ? `End ${label} (${minutes}m)` : label}
+                  </span>
+                </button>
+              );
+            }
+            const type = { id: tile.id, label: tile.label, icon: tile.icon, countDown: false };
+            return (
+              <button
+                key={tile.id}
+                onClick={async () => {
+                  if (tile.id === 'other') {
+                    const label = prompt('Describe this break (required):\n\nExample: Funeral procession');
+                    if (!label || !String(label).trim()) return;
+                    await startBreak({ ...type, customLabel: String(label).trim() });
+                    return;
+                  }
+                  await startBreak(type);
+                }}
+                className="flex flex-col items-center justify-center p-3 bg-gray-50 hover:bg-gray-100 rounded-lg transition-colors border border-gray-200"
+              >
+                <span className="text-2xl mb-1">{tile.icon}</span>
+                <span className="text-xs font-medium text-gray-700">{tile.label}</span>
+              </button>
+            );
+          })}
         </div>
       </Card>
 

@@ -28,20 +28,44 @@
  * BRK_ rows out (breaks are covered elsewhere in the review),
  * exactly like BRK_BATHROOM.
  *
+ * Build .102 (Dec 30, 2026, checklist item 105) adds two more
+ * types on the same machinery, as buttons on the Breaks tab's
+ * BREAK TIMERS card: 'train' (Stop for train, BRK_TRAIN) and
+ * 'roadblocked' (Road blocked, BRK_ROAD). Dana cut the card's
+ * Bathroom timer and its generic Break countdown as duplicates
+ * (the Comfort Stop button is the one bathroom door; Take Break
+ * #1/#2 are the doors for the two contract breaks) and gave the
+ * freed slots to the two waits that are not the carrier's pace
+ * and used to hide inside the Other timer's free text. The type
+ * strings are still free-form in the break state, but the two
+ * new BRK_ codes needed the operation_codes allow-list widened
+ * (migration 20261230000000), the one schema touch fuel never
+ * needed because BRK_FUEL was already on the .74 list.
+ *
  * Deliberate v1 choice: no forgotten-fuel nudge banner. Bathroom
  * asks "Did you forget to end bathroom break?" after 15 minutes;
  * fuel does not, until Dana asks for one.
  */
 
 export const FUEL_STOP_TYPE = 'fuel';
+export const TRAIN_STOP_TYPE = 'train';
+export const ROAD_STOP_TYPE = 'roadblocked';
 
 /** operation_codes code per comfort-stop type. Unknown types fall
- *  back to BRK_OTHER, the same fallback endComfortStop always had. */
+ *  back to BRK_OTHER, the same fallback endComfortStop always had.
+ *  The two label spellings ('stop for train', 'road blocked') are
+ *  accepted as well: utils/timerVoid derives a voided comfort
+ *  event's code from its label when the stop entry itself is
+ *  gone, and these stops' labels are phrases, not the type word. */
 export function comfortStopCode(type) {
-  switch (String(type || '')) {
+  switch (String(type || '').trim().toLowerCase()) {
     case 'bathroom': return 'BRK_BATHROOM';
     case 'phone': return 'BRK_PHONE';
     case 'fuel': return 'BRK_FUEL';
+    case 'train': return 'BRK_TRAIN';
+    case 'stop for train': return 'BRK_TRAIN';
+    case 'roadblocked': return 'BRK_ROAD';
+    case 'road blocked': return 'BRK_ROAD';
     default: return 'BRK_OTHER';
   }
 }
@@ -52,7 +76,26 @@ export function comfortStopIcon(type) {
     case 'bathroom': return '🚽';
     case 'fuel': return '⛽';
     case 'phone': return '📞';
+    case 'train': return '🚂';
+    case 'roadblocked': return '🚧';
     default: return '⏸️';
+  }
+}
+
+/** The stop's display label, per comfort-stop type. Most types
+ *  read as their capitalized type word (the label logComfortStop
+ *  always wrote); the two phrase-named stops from build .102
+ *  carry their button wording, so the comfort log, Today's
+ *  Breaks, the day notes and the operation_codes code_name all
+ *  read the way the carrier tapped them. */
+export function comfortStopLabel(type) {
+  switch (String(type || '')) {
+    case 'train': return 'Stop for train';
+    case 'roadblocked': return 'Road blocked';
+    default: {
+      const t = String(type || '');
+      return t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+    }
   }
 }
 
