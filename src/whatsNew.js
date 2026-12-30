@@ -10,6 +10,17 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.106',
+    date: 'December 30, 2026',
+    title: 'A finished break moves your times right away',
+    bullets: [
+      'When a break or comfort stop ends, your next stop time and your finish time now move later by the length of that stop, right away. Before, they waited until you tapped your next stop.',
+      'Nothing gets counted twice. Hit the next stop at its new shown time and the finish stays right where it is.',
+      'Void a break you started by mistake and the times move back, the same way the break itself unwinds.',
+      'Your pace still works the way it did. Running ahead or behind between stops does not move the finish on its own; that still lands at your next tap.',
+    ],
+  },
+  {
     id: '2026.12.105',
     date: 'December 30, 2026',
     title: 'Not now means the whole backlog, and there is a way back in',

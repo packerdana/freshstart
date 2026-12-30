@@ -370,12 +370,17 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   // makes the chain's return time read as that finish. The finish
   // was graded at the tap against the chain price the carrier was
   // shown, so hitting the shown time leaves the finish unchanged
-  // and the chain's re-pricing (live pace, pauses) is absorbed here
-  // instead of moving the finish on its own. The formula below is
-  // the fallback for when no stored finish applies (start of day,
-  // a completion the capture never saw): it grades the tap against
-  // the stop's predictedMinutes with recorded pauses subtracted,
-  // the pre-.81 behavior, unchanged.
+  // and the chain's live PACE re-pricing is absorbed here instead
+  // of moving the finish on its own. Recorded PAUSES are no longer
+  // absorbed (build .106; checklist item 109, Dana's ruling Dec 30,
+  // 2026): the offset receives the day's current recorded-pause
+  // total, and any pause recorded after the stored finish was
+  // captured passes through, so the next stop's shown time and the
+  // finish move later by the pause right when the pause ends. The
+  // formula below is the fallback for when no stored finish
+  // applies (start of day, a completion the capture never saw): it
+  // grades the tap against the stop's predictedMinutes with
+  // recorded pauses subtracted, the pre-.81 behavior, unchanged.
   const scheduleOffset = useMemo(() => {
     try {
       if (!waypoints?.length || !waypointPredictions?.length) return { minutes: 0, fromSeq: null };
@@ -391,6 +396,14 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
           date: getLocalDateString(),
           routeId: currentRouteId,
           lastCompletedSeq,
+          // The day's recorded pause right now, in the same whole
+          // minutes the chain's pauseMs is built from (build .106;
+          // item 109): what landed after the stored finish was
+          // captured passes through the offset instead of being
+          // absorbed. This memo already re-runs when
+          // waypointPausedSeconds changes, so the shift lands the
+          // moment a pause ends, and unwinds when one is voided.
+          currentPauseMinutes: Math.round((waypointPausedSeconds || 0) / 60),
         });
         if (lf) return lf;
       }
@@ -600,7 +613,11 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   // effect below only starts its async re-price here), so each fresh
   // completion is graded against the chain price the carrier was
   // actually shown for that stop. The stored finish then holds the
-  // End of Tour steady while the chain re-prices underneath it.
+  // End of Tour steady against the chain's pace re-pricing, while
+  // recorded pauses pass it by (build .106; item 109): each capture
+  // is stamped with the pause total the pre-tap chain was priced
+  // with, so a pause already inside that chain is never counted a
+  // second time when it passes through the offset.
   useEffect(() => {
     if (!currentRouteId || !waypoints?.length || !waypointPredictions?.length) return;
     const date = getLocalDateString();
@@ -631,14 +648,14 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
 
     let next = entry;
     for (const w of fresh) {
-      next = captureLiveFinish({ predictions: waypointPredictions, waypoint: w, entry: next, date, routeId: currentRouteId });
+      next = captureLiveFinish({ predictions: waypointPredictions, waypoint: w, entry: next, date, routeId: currentRouteId, currentPauseMinutes: Math.round((waypointPausedSeconds || 0) / 60) });
     }
     if (next !== entry) {
       liveFinishRef.current = next;
       writeLiveFinish(next);
       setLiveFinish(next);
     }
-  }, [waypoints, waypointPredictions, currentRouteId]);
+  }, [waypoints, waypointPredictions, currentRouteId, waypointPausedSeconds]);
 
   useEffect(() => {
     // Every run takes the next id, including the empty-list run
