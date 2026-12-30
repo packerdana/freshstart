@@ -82,7 +82,7 @@ assert.ok(today.includes('<LoadForkModal'), 'the Office page still mounts the fo
 
 /* ---- What's New ---- */
 
-assert.equal(RELEASES[0].id, '2026.12.93', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.94', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.92');
 assert.ok(own.title.includes('Breaks'), 'the release names the Breaks tab');
 assert.ok(own.bullets.some((b) => b.includes('Vehicle') && b.includes('Other')), 'the release names the kept count-up timers');

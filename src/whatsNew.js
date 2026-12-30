@@ -10,6 +10,17 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.94',
+    date: 'December 29, 2026',
+    title: 'Your day total now matches the clock',
+    bullets: [
+      'The total on your Daily Timeline now comes from the clock: your begin time to your clock-out, with lunch out. Before, it added up timer rows, so time before your street timer started never got counted and the total read short.',
+      'Breaks and pickups inside your street time are inside that span, counted once, the way you worked them.',
+      'A day that never recorded a clock-out keeps the old added-up total, so nothing goes blank.',
+      'Only the timeline total changes. Your pay figures and the grading of your morning number figure themselves the same as before.',
+    ],
+  },
+  {
     id: '2026.12.93',
     date: 'December 29, 2026',
     title: 'Load Truck count now fills the Scanner Total',

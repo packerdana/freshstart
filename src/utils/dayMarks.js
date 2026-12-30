@@ -42,6 +42,24 @@
  * Lunch came out of the whole day or not at all; the floor test now
  * sees the whole day on every screen.
  *
+ * The one place a total does NOT come from the gross sum is the
+ * Daily Timeline's displayed total (Dana, Dec 29, 2026, build .94):
+ * the sum only ever sees time a timer row covers, so clock time
+ * outside a row (the morning before the 721 starts, on a day whose
+ * office time is a flat derivation) silently vanished -- Dana's
+ * Dec 29 read 8:06 against a 7:30-to-16:24 clock span. When a
+ * completed day recorded both ends of the clock (the morning
+ * capture's frozen start time and the saved actual clock-out), the
+ * timeline total is the span between them, lunch out by the same
+ * figure the gross path deducts (clockAnchoredTotal below). Gross
+ * itself is unchanged and still feeds the lunch floor test, the
+ * paid-hours paths, and the End of Day details, which each compute
+ * their own figures from the day's fields and never read the
+ * timeline total; prediction grading never reads it either. A day
+ * missing either end of the clock keeps the gross total, so no day
+ * that rendered before goes blank or changes without a clock to
+ * answer to.
+ *
  * There is deliberately NO leave-balance tracking here. Dana
  * considered and rejected it the same day: balances accrue every pay
  * period, so a running total kept by the app would drift wrong.
@@ -105,6 +123,40 @@ export function grossDayMinutes(codes) {
   return Object.entries(codes)
     .filter(([code]) => !String(code).startsWith('BRK_'))
     .reduce((sum, [, minutes]) => sum + num(minutes), 0);
+}
+
+/** "HH:MM" (or "H:MM") to minutes since midnight, or null. */
+export function hhmmToMinutes(value) {
+  const match = typeof value === 'string' ? value.trim().match(/^(\d{1,2}):(\d{2})/) : null;
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+/**
+ * The worked total when the day answers to the clock (Dana,
+ * Dec 29, 2026, build .94): clock-out minus begin, minus the
+ * lunch figure the gross path already deducted for the day
+ * (pass the day's computed lunch_minutes, never a hardcoded
+ * length). Returns null when either end of the clock is missing
+ * or unusable, when the span is not positive, or when the lunch
+ * would take the total to zero or below -- the caller falls
+ * back to the gross total in every one of those shapes, so the
+ * clock only ever replaces a total it can honestly answer for.
+ * Breaks and pickups inside the street session are inside the
+ * span by construction: counted once, never subtracted, never
+ * doubled.
+ */
+export function clockAnchoredTotal({ beginTime, clockOutTime, lunchMinutes } = {}) {
+  const begin = hhmmToMinutes(beginTime);
+  const out = hhmmToMinutes(clockOutTime);
+  if (begin == null || out == null) return null;
+  const span = out - begin;
+  if (span <= 0) return null;
+  const total = span - num(lunchMinutes);
+  return total > 0 ? total : null;
 }
 
 /** A worked day under a straight eight, net of lunch. */
