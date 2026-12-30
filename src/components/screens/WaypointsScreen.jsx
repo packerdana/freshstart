@@ -129,6 +129,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   const break2Taken = useBreakStore((state) => state.break2Taken);
   const startLunch = useBreakStore((state) => state.startLunch);
   const endLunch = useBreakStore((state) => state.endLunch);
+  const cancelLunch = useBreakStore((state) => state.cancelLunch);
   const startBreak = useBreakStore((state) => state.startBreak);
   const endBreak = useBreakStore((state) => state.endBreak);
   const comfortStops = useBreakStore((state) => state.comfortStops || []);
@@ -151,6 +152,17 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   };
   const anyTimerRunning = lunchActive || breakActive;
   const bothBreaksTaken = break1Taken && break2Taken;
+
+  // Void a lunch started by mistake (build .107, checklist item
+  // 110): the store's discard (cancelLunch, build .82) shipped
+  // unwired, so a running lunch's only way out was End, which
+  // records it as taken. This wires the discard to the orange
+  // timer card below, lunch only; a running break keeps the card
+  // exactly as it was.
+  const handleVoidLunch = async () => {
+    if (!confirm("Void this lunch? It comes out of today's record completely.")) return;
+    await cancelLunch();
+  };
 
   const pausedSecondsBefore = (tsMs) => {
     if (!tsMs || !Number.isFinite(tsMs)) return 0;
@@ -1731,6 +1743,16 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
               </button>
             </div>
           </div>
+          {lunchActive && (
+            <div className="mt-2 flex justify-end">
+              <button
+                onClick={handleVoidLunch}
+                className="px-3 py-2.5 rounded-lg border border-gray-300 bg-white text-gray-600 text-sm font-semibold text-center active:bg-gray-100"
+              >
+                Started by mistake? Void it
+              </button>
+            </div>
+          )}
         </Card>
       )}
 

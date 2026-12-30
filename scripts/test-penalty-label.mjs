@@ -78,5 +78,5 @@ console.log('penalty label wording ok');
 }
 console.log('penalty figure replay ok');
 
-assert.equal(RELEASES[0].id, '2026.12.106', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.107', "What's New entry for the current build is on top");
 console.log('penalty label pins ok');

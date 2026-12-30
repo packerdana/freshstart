@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.107',
+    date: 'December 30, 2026',
+    title: 'Started lunch by mistake? Now you can void it',
+    bullets: [
+      'If you start the lunch timer by accident, the orange timer card on the Street screen now has a Started by mistake? Void it button next to End.',
+      'Voiding throws the running lunch away completely. Nothing is recorded, lunch is not marked taken, and the rest of your day is untouched.',
+      'End still works the way it always did. End the lunch for real and it records the time, just like before.',
+    ],
+  },
+  {
     id: '2026.12.106',
     date: 'December 30, 2026',
     title: 'A finished break moves your times right away',
