@@ -9,8 +9,7 @@ import { readLiveFinish, writeLiveFinish, liveFinishMatches, captureLiveFinish, 
 import { createLatestRunGuard } from '../../utils/latestRunGuard';
 import { isReturnToOfficeWaypoint } from '../../utils/recoveredDay';
 import { computeEndOfTourTimes } from '../../utils/endOfTour';
-import { isFinalStopCompletion, finishCardDue } from '../../utils/finishCard';
-import { readFinishCardDay } from '../../utils/displayPrefs';
+import { isFinalStopCompletion } from '../../utils/finishCard';
 
 function hhmmFromDate(date) {
   const h = String(date.getHours()).padStart(2, '0');
@@ -1249,22 +1248,20 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
       // the Start 744 area: leave the flag TodayScreen checks on mount
       // (same handoff pattern as rw-focus-parcels) and switch tabs.
       // Intermediate stops never do this. The final-stop test itself
-      // lives in utils/finishCard (build .83) so the finish card
-      // below reads off the same definition.
+      // lives in utils/finishCard (build .83) so the finish fork on
+      // the Office side reads off the same definition.
       try {
         if (viewMode === 'today' && onOpenToday) {
           if (isFinalStopCompletion(waypoints, waypointId)) {
             try { sessionStorage.setItem('rw-focus-744', '1'); } catch {}
-            // Finish card (build .83, checklist item 79): the tab
-            // switch alone told the carrier nothing, and the Doug
-            // and Mei studies say carriers read the last stop as
-            // done. Leave a second flag and TodayScreen tops the
-            // landing with the one card that says the day is not
-            // done yet. Once per day: if the card already had its
-            // showing today (the stored day on this phone), no flag.
-            if (finishCardDue({ shownDay: readFinishCardDay(), today: getLocalDateString() })) {
-              try { sessionStorage.setItem('rw-finish-card', '1'); } catch {}
-            }
+            // Finish fork (build .83 as a once-a-day card, revised
+            // to Dana's fork in build .84, checklist item 80): the
+            // tab switch alone told the carrier nothing, and the
+            // Doug and Mei studies say carriers read the last stop
+            // as done. No flag is left for the fork anymore:
+            // TodayScreen reads the state itself on landing (final
+            // stop completed, day unsaved, no 744 running) and the
+            // fork is there whenever that state holds.
             onOpenToday();
           }
         }

@@ -14,8 +14,8 @@ import Reason3996Modal from '../shared/Reason3996Modal';
 import { confidenceToMinutes } from '../../utils/predictionConfidence';
 import { createLatestRunGuard } from '../../utils/latestRunGuard';
 import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCapture';
-import { finishCardDue } from '../../utils/finishCard';
-import { readFinishCardDay, writeFinishCardDay } from '../../utils/displayPrefs';
+import { finalStopCompleted, finishForkVisible } from '../../utils/finishCard';
+import { getWaypointsForRoute } from '../../services/waypointsService';
 import { buildStartRouteSnapshot } from '../../utils/startRouteSnapshot';
 import { resolveCompletionClockOut } from '../../utils/completionClockOut';
 import { applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
@@ -119,12 +119,15 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   const [date, setDate] = useState(new Date());
   const [showCompletionDialog, setShowCompletionDialog] = useState(false);
   const [highlight744, setHighlight744] = useState(false);
-  const [highlightEndTour, setHighlightEndTour] = useState(false);
-  // Finish card (build .83, checklist item 79): completing the last
-  // waypoint leaves an rw-finish-card flag (WaypointsScreen) and
-  // the card tops this landing, once per day. Shown state lives on
-  // the phone (displayPrefs, rw-finish-card-day).
-  const [showFinishCard, setShowFinishCard] = useState(false);
+  // Finish fork (build .83 as a once-a-day card, checklist item 79;
+  // revised to Dana's fork in build .84, checklist item 80): the
+  // fork is a state, not a notification. On every landing this
+  // screen reads today's stops and today's history row: the fork
+  // stands whenever the final stop is completed, the day is not
+  // yet saved, and no 744 is running (utils/finishCard holds the
+  // rule). No per-day memory anywhere.
+  const [finalStopDone, setFinalStopDone] = useState(false);
+  const [daySaved, setDaySaved] = useState(false);
 
   // Expected time sanity: if the predicted return time appears to be "yesterday" (common after midnight),
   // roll it forward by +24h in the UI. Banner offers a one-tap reset to the raw route prediction.
@@ -309,36 +312,51 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     return () => clearTimeout(timer);
   }, []);
 
-  // Finish card (build .83, checklist item 79): WaypointsScreen
-  // leaves rw-finish-card when the final stop is completed, and the
-  // card rides on top of this landing. The showing is claimed for
-  // the day the moment the card opens (the stored day is written
-  // here, on this phone), so it can never repeat that day, however
-  // the carrier answers it. The rw-focus-744 landing above is
-  // untouched; the card's "Take me there" button is the second
-  // focus target, scrolling to the End Tour button area instead.
+  // Finish fork state (build .84, checklist item 80): read the
+  // day's own facts on landing — today's stops (is the final stop
+  // standing completed?) and today's history row (has the day been
+  // saved? a saved day carries its actual clock-out; the volumes
+  // autosave's row does not). The third leg, whether a 744 is
+  // running, is this screen's pmOfficeSession, loaded on the same
+  // landing. A failed lookup just means no fork; the day proceeds.
+  // The rw-focus-744 landing above is untouched.
   useEffect(() => {
-    let wanted = null;
-    try {
-      wanted = sessionStorage.getItem('rw-finish-card');
-    } catch {}
-    if (!wanted) return;
-    try { sessionStorage.removeItem('rw-finish-card'); } catch {}
-    const todayKey = getLocalDateString();
-    if (finishCardDue({ shownDay: readFinishCardDay(), today: todayKey })) {
-      writeFinishCardDay(todayKey);
-      setShowFinishCard(true);
+    let cancelled = false;
+    if (!currentRouteId) {
+      setFinalStopDone(false);
+      setDaySaved(false);
+      return;
     }
-  }, []);
+    (async () => {
+      try {
+        const rows = await getWaypointsForRoute(currentRouteId, today);
+        if (!cancelled) setFinalStopDone(finalStopCompleted(rows));
+      } catch (e) {
+        console.warn('[TodayScreen] Finish fork stop lookup failed:', e?.message || e);
+      }
+      try {
+        const rh = await getTodayRouteHistory(currentRouteId, today);
+        if (!cancelled) setDaySaved(!!rh?.actualClockOut);
+      } catch (e) {
+        console.warn('[TodayScreen] Finish fork save lookup failed:', e?.message || e);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [currentRouteId, today]);
 
-  const handleFinishCardTakeMeThere = () => {
-    setShowFinishCard(false);
-    const el = document.getElementById('today-end-tour');
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      setHighlightEndTour(true);
-      setTimeout(() => setHighlightEndTour(false), 2600);
-    }
+  // The fork's two buttons are the day's only two next steps.
+  // Start 744 runs the plain Start 744 machinery, exactly like the
+  // Route In Progress card's button; the fork then steps aside on
+  // its own because a 744 is running. End Tour opens the normal
+  // completion flow with PM office pre-answered as none recorded
+  // (build .84): 744 is optional, so this path never stops at the
+  // "PM Office (744) missing" modal.
+  const handleFinishForkStart744 = () => {
+    handleStartPmOfficeNormal();
+  };
+
+  const handleFinishForkEndTour = () => {
+    handleCompleteRouteClick({ pmOfficePreAnsweredNone: true });
   };
 
   // Load today's stuck flags for the End-of-Day Review each time the
@@ -1387,7 +1405,17 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  const handleCompleteRouteClick = async () => {
+  const handleCompleteRouteClick = async (opts = {}) => {
+    // Finish fork path only (build .84, checklist item 80): the
+    // fork's End Tour button passes pmOfficePreAnsweredNone, which
+    // pre-answers the PM Office (744) missing check below as none
+    // recorded — the modal's Skip semantics — because 744 is
+    // optional and the fork already offered it. Every other caller
+    // (the PM card's End Tour, the Route In Progress and AM Office
+    // cards' End Tour, the banner) passes nothing or the click
+    // event, and gets the modal exactly as before. The assistance
+    // and Forgot Route detours below run on the fork path too.
+    const pmOfficePreAnsweredNone = opts?.pmOfficePreAnsweredNone === true;
     try {
       // Auto-close an open package pickup (build .71): a forgotten
       // pickup timer ends at the End Tour moment, capped there, so
@@ -1446,9 +1474,16 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       // We only prompt when something is "missing".
       const missingPmOffice = !pmOfficeSession && (pmOfficeTime || 0) <= 0;
       if (missingPmOffice) {
-        setPmOfficeManualMinutes('');
-        setShowPmOfficePrompt(true);
-        return;
+        if (pmOfficePreAnsweredNone) {
+          // Fork path (build .84): PM office is pre-answered as
+          // none recorded, the modal's Skip value, and the flow
+          // continues to the checks below and the review.
+          pmOfficeManualMinutesRef.current = 0;
+        } else {
+          setPmOfficeManualMinutes('');
+          setShowPmOfficePrompt(true);
+          return;
+        }
       }
 
       // Assistance prompt (only when likely missing): if user did 736 today but hasn't flagged assistance yet.
@@ -2036,6 +2071,9 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       setShowCompletionDialog(false);
       setBackToOffice744Flag(false);
       setRouteStarted(false);
+      // Finish fork (build .84): the day is saved, so the fork
+      // never appears again today.
+      setDaySaved(true);
       setStreetPreloadSeconds(0);
       setCompletedStreetTimeMinutes(null);
       setStreetStartTime(null);
@@ -3456,11 +3494,9 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               <Button onClick={handleCancelRoute} variant="secondary" className="w-full">
                 Cancel Route
               </Button>
-              <div id="today-end-tour" className={highlightEndTour ? 'rounded-lg ring-4 ring-amber-400 transition-shadow' : 'rounded-lg'}>
-                <Button onClick={handleCompleteRouteClick} className="w-full">
-                  End Tour
-                </Button>
-              </div>
+              <Button onClick={handleCompleteRouteClick} className="w-full">
+                End Tour
+              </Button>
             </div>
           </div>
         ) : (
@@ -3470,20 +3506,25 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         )}
       </Card>
 
-      {showFinishCard && (
+      {finishForkVisible({
+        finalStopDone,
+        daySaved,
+        pmOfficeRunning: !!pmOfficeSession,
+        flowOpen: showCompletionDialog || showForgotRouteDialog || showAssistancePrompt || showPmOfficePrompt || showEodReport,
+      }) && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
           <div className="bg-white rounded-lg max-w-lg w-full overflow-hidden">
             <div className="p-6">
               <h2 className="text-xl font-bold text-gray-900 mb-4">That's the last stop. You're not done yet.</h2>
               <p className="text-sm text-gray-700 mb-6">
-                When you're back at the office, tap <strong>End Tour</strong>. That one tap saves today into your history and your pay, and it's what gets your morning number graded.
+                Start your PM office time if you have any, or end the tour now. Either way, <strong>End Tour</strong> is the tap that saves today into your history and your pay, and gets your morning number graded. 744 is optional.
               </p>
               <div className="space-y-3">
-                <Button onClick={handleFinishCardTakeMeThere} className="w-full py-4 text-lg">
-                  Take me there when I'm back
+                <Button onClick={handleFinishForkStart744} className="w-full py-4 text-lg">
+                  Start 744
                 </Button>
-                <Button onClick={() => setShowFinishCard(false)} variant="secondary" className="w-full">
-                  Got it
+                <Button onClick={handleFinishForkEndTour} variant="secondary" className="w-full py-4 text-lg">
+                  End Tour
                 </Button>
               </div>
             </div>

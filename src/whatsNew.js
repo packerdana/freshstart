@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.84',
+    date: 'December 29, 2026',
+    bullets: [
+      'The last-stop card is now a choice, not just a note. When you tap your last stop done, the screen that meets you at the office offers the only two things left to do: Start 744, or End Tour.',
+      '744 is optional, same as always. If you had no PM office time, tap End Tour and you go straight to the "Day looks right" review. No PM office pop-up in between.',
+      'If you back out of the review without saving, the choice is waiting when you come back to the Office tab. Once the day is saved, it never shows again.',
+    ],
+  },
+  {
     id: '2026.12.83',
     date: 'December 29, 2026',
     bullets: [
