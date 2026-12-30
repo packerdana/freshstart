@@ -10,6 +10,17 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.100',
+    date: 'December 30, 2026',
+    title: 'Every route now has its own stats',
+    bullets: [
+      'Each route on the Routes tab now has a Stats button beside Edit and Delete. It opens that route\'s own numbers without switching the route your day is running on.',
+      'The screen shows your days on that route: stops, average DPS, average flats, average street time, average office time, average PM office, and average route time, over your last 90 logged days on it.',
+      'Every average says how many days it stands on. A time average with fewer than 10 days behind it reads still learning instead of dressing up a guess as a settled number.',
+      'PM office shows the typical day first, the median, with the plain average beside it, the same way the Average Times card has always shown it.',
+    ],
+  },
+  {
     id: '2026.12.99',
     date: 'December 30, 2026',
     title: 'The last stop now asks what happens next',

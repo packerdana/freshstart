@@ -422,8 +422,15 @@ const MAIL = { dps: 2000, parcels: 100, sprs: 50, hasBoxholder: false };
   const statsScreen = read('../src/components/screens/StatsScreen.jsx');
   assert.ok(statsScreen.includes('getRouteImpactSummary(') && statsScreen.includes('streetResetDate: routeChangeStamp'),
     'Stats passes the stamp to the impact summary');
-  assert.ok(statsScreen.includes('bestPerformanceDay(safeHistory, { streetResetDate: routeChangeStamp })'),
-    'Stats passes the stamp to Best Performance');
+  // Build .100 (checklist item 102) moved the stats summary into
+  // utils/routePanelStats.js, shared with the per-route Stats
+  // panel; the Best Performance stamp pin follows the call there,
+  // and StatsScreen is pinned feeding its stamp into the summary.
+  const panelStats = read('../src/utils/routePanelStats.js');
+  assert.ok(panelStats.includes('bestPerformanceDay(safeHistory, { streetResetDate })'),
+    'the shared stats summary passes the stamp to Best Performance');
+  assert.ok(statsScreen.includes('computeRouteStatsSummary(history, { streetResetDate: routeChangeStamp, tourMinutes })'),
+    'Stats passes the stamp into the shared summary');
   // Item 56 (.63) retired the Stats day cards (Day History, Daily
   // Volume Log), so Stats no longer renders day cards to label; the
   // History pin below is the surviving label check.

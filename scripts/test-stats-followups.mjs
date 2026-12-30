@@ -50,20 +50,35 @@ const read = (p) => readFileSync(join(root, p), 'utf8');
 assert.ok(RELEASES.some((r) => r.id === '2026.12.52'), 'What\'s New carries the 2026.12.52 release');
 
 // --- 1. StatsScreen lunch sites run on the unified gross ---------
+// Build .100 (checklist item 102) moved the average-day composition
+// out of StatsScreen into utils/routePanelStats.js, shared with the
+// per-route Stats panel; StatsScreen calls the shared function.
+// The pins below follow the composition to its new home and pin
+// that StatsScreen still runs on it.
 const statsScreen = read('src/components/screens/StatsScreen.jsx');
-assert.ok(statsScreen.includes('grossDayMinutes'),
-  'StatsScreen imports grossDayMinutes');
+const panelStats = read('src/utils/routePanelStats.js');
+assert.ok(statsScreen.includes('computeAverageTimes } from \'../../utils/routePanelStats\''),
+  'StatsScreen imports the shared composition from routePanelStats');
+assert.ok(statsScreen.includes('computeAverageTimes(history, {'),
+  'StatsScreen runs the shared composition on its history');
+assert.ok(panelStats.includes('grossDayMinutes'), 'routePanelStats imports grossDayMinutes');
 assert.equal(
-  (statsScreen.match(/grossMinutes: grossDayMinutes\(/g) || []).length, 1,
-  'the one remaining StatsScreen lunchDeduction site (the average-day composition) floor-tests grossDayMinutes; the Day History site retired with its card (item 56)');
-assert.ok(statsScreen.includes("'736': Number(offRouteMap?.[d.date]?.minutes || 0) || 0"),
+  (panelStats.match(/grossMinutes: grossDayMinutes\(/g) || []).length, 1,
+  'the one remaining lunchDeduction site (the average-day composition) floor-tests grossDayMinutes; the Day History site retired with its card (item 56)');
+assert.ok(panelStats.includes("'736': Number(offRouteMap?.[d.date]?.minutes || 0) || 0"),
   'the average-day composition feeds recorded helping (736) into the gross');
 assert.ok(!statsScreen.includes('grossMinutes: grossDayMinutes(codes)'),
   'the Day History detail is gone from StatsScreen (item 56); its floor test retired with the card');
+assert.ok(!panelStats.includes('grossMinutes: grossDayMinutes(codes)'),
+  'the Day History floor test did not move into the shared composition');
 assert.ok(!statsScreen.includes('grossMinutes: m722 + m721 + m744'),
   'the own-route-only gross never returned');
+assert.ok(!panelStats.includes('grossMinutes: m722 + m721 + m744'),
+  'the own-route-only gross is not in the shared composition');
 assert.ok(!statsScreen.includes('+ (Number(d.pmOfficeTime ?? d.pm_office_time ?? 0) || 0),\n      lunchMinutes: routeLunch'),
   'the own-route-only gross is gone from the average-day composition');
+assert.ok(!panelStats.includes('+ (Number(d.pmOfficeTime ?? d.pm_office_time ?? 0) || 0),\n      lunchMinutes: routeLunch'),
+  'the own-route-only gross is gone from the shared composition');
 
 // The behavior the wiring buys: 350 own minutes plus 60 helping is
 // a 410-minute worked day, over the six-hour floor, so lunch comes
@@ -113,16 +128,23 @@ const shortDay = (mark) => ({
 console.log('item 2 (3996 card paid path) ok');
 
 // --- 3. The average-day 744 block follows .38 ----------------------
-assert.ok(statsScreen.includes('typicalPmOfficeMinutes(days)'),
+// The block moved with the composition into routePanelStats.js in
+// build .100; the pins follow it, and the P85 cushion label stays
+// pinned where the card renders it, in StatsScreen.
+assert.ok(panelStats.includes('typicalPmOfficeMinutes(days)'),
   'the average-day block reads typicalPmOfficeMinutes');
-assert.ok(statsScreen.includes('typicalPmOfficeMinutes } from \'../../utils/paidCrossings\''),
-  'StatsScreen imports typicalPmOfficeMinutes from paidCrossings');
+assert.ok(panelStats.includes('typicalPmOfficeMinutes } from \'./paidCrossings.js\''),
+  'routePanelStats imports typicalPmOfficeMinutes from paidCrossings');
 assert.ok(!statsScreen.includes('P85 cap'), 'the old P85 cap label is gone');
+assert.ok(!panelStats.includes('P85 cap'), 'the old P85 cap label is not in the shared composition');
 assert.ok(!statsScreen.includes('min(avg 744'), 'the old min(avg, P85) footnote is gone');
+assert.ok(!panelStats.includes('min(avg 744'), 'the old min(avg, P85) footnote is not in the shared composition');
 assert.ok(!statsScreen.includes('Math.ceil(0.85 * sorted.length)'),
   'the inline P85 computation is gone from StatsScreen');
+assert.ok(!panelStats.includes('Math.ceil(0.85 * sorted.length)'),
+  'the inline P85 computation is not in the shared composition');
 assert.ok(statsScreen.includes('P85 cushion'), 'P85 is labeled as the cushion');
-assert.ok(statsScreen.includes('pm744Used: pmTypical.used'),
+assert.ok(panelStats.includes('pm744Used: pmTypical.used'),
   'the composition builds on the median (typicalPmOfficeMinutes used)');
 console.log('item 3 (average-day 744 median) ok');
 
