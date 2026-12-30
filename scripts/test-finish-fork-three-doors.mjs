@@ -190,6 +190,6 @@ assert.ok(
 /* The build has its What's New entry, on top. */
 assert.ok(whatsNew.includes("id: '2026.12.99'"), 'What\'s New 2026.12.99 is present');
 const { RELEASES } = await import('../src/whatsNew.js');
-assert.equal(RELEASES[0].id, '2026.12.108', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.109', "What's New entry for the current build is on top");
 
 console.log('finish-fork-three-doors ok');

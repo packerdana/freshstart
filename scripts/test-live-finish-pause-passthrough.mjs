@@ -314,9 +314,9 @@ assert.ok(
   'the chain still receives its pauseMinutes from the same total'
 );
 
-/* What's New 2026.12.108 is on top; this build's own entry is
+/* What's New 2026.12.109 is on top; this build's own entry is
  * the .106 one below it, read by id (3-5 bullets, no em dashes). */
-assert.equal(RELEASES[0].id, '2026.12.108', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.109', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.106');
 assert.ok(own, 'the .106 entry is still in the list');
 assert.ok(own.bullets.length >= 3 && own.bullets.length <= 5, 'the .106 entry carries 3-5 bullets');

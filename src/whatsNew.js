@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.109',
+    date: 'December 30, 2026',
+    title: 'Break timers now show they are running',
+    bullets: [
+      'The Vehicle, Phone, Customer, and Other tiles on the Breaks tab now turn green while their timer is running, with the minutes counting up on the tile itself.',
+      'Tap the green tile again to end the break, right there on the Breaks tab. It records the same way ending it on the Street screen always did.',
+      'Before, those tiles started a real timer but nothing on the screen changed, so they looked broken.',
+    ],
+  },
+  {
     id: '2026.12.108',
     date: 'December 30, 2026',
     title: 'Tapped your last stop by mistake? You can back out now',

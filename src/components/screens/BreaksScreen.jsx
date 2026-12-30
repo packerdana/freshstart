@@ -51,6 +51,20 @@ import {
 // and Void, appear in Today's Breaks when they end, and
 // write BRK_TRAIN / BRK_ROAD operation_codes rows (the
 // allow-list was widened by migration 20261230000000).
+//
+// Build .109 (checklist item 112, Dana, Dec 30, 2026): the
+// timer tiles looked dead. They started a real breakStore
+// timer, but nothing on this screen said so: the tile never
+// changed and the only running-timer card lived on the
+// Street page, so Dana tapped Vehicle on route, saw nothing
+// happen, and reported the button broken (a 4-minute
+// BRK_VEH row from that afternoon proved the timer had
+// run). The timer tiles now behave like the comfort tiles:
+// the tile whose break is running turns green, reads
+// "End <label> (<elapsed>m)", and tapping it ends the break
+// through the same endBreak the Street card's End button
+// calls. The elapsed tick that already ran for an open
+// comfort stop also runs while a timer break is active.
 
 export default function BreaksScreen() {
   const alarmActive = useBreakStore((state) => state.alarmActive);
@@ -62,6 +76,13 @@ export default function BreaksScreen() {
   const clearTodaysBreaks = useBreakStore((state) => state.clearTodaysBreaks);
 
   const startBreak = useBreakStore((state) => state.startBreak);
+
+  // The running timer break, read so its tile can show it
+  // (build .109, item 112; see the tiles comment below).
+  const breakActive = useBreakStore((state) => state.breakActive);
+  const breakType = useBreakStore((state) => state.breakType);
+  const breakStartTime = useBreakStore((state) => state.breakStartTime);
+  const endBreak = useBreakStore((state) => state.endBreak);
 
   // Timer void (build .82, checklist item 78): a timer started
   // by mistake can be voided and comes out of the day
@@ -132,9 +153,11 @@ export default function BreaksScreen() {
   // the three count-up timers that live only here, the two
   // comfort toggles in the slots Bathroom and Break used to
   // hold, then Other. The count-up tiles start a breakStore
-  // timer (ended on the Street page's running-timer card,
-  // like always); the comfort tiles toggle a comfort stop on
-  // the fuel machinery, started and ended right here.
+  // timer; since build .109 (item 112) the running one shows
+  // itself and ends right here too, through the same endBreak
+  // the Street page's running-timer card calls. The comfort
+  // tiles toggle a comfort stop on the fuel machinery,
+  // started and ended right here.
   const tiles = [
     { kind: 'timer', id: 'vehicle', label: 'Vehicle', icon: '🔧' },
     { kind: 'timer', id: 'phone', label: 'Phone', icon: '📞' },
@@ -144,17 +167,20 @@ export default function BreaksScreen() {
     { kind: 'timer', id: 'other', label: 'Other', icon: '⏸️' },
   ];
 
-  // Elapsed minutes on an open train/road tile, ticked the
-  // way the street bar ticks its toggles (every 20 seconds,
-  // and only while one of them is open).
+  // Elapsed minutes on an open tile, ticked the way the
+  // street bar ticks its toggles (every 20 seconds, and only
+  // while one of them is open). Build .109: a running timer
+  // break keeps the tick going too, so its tile counts up
+  // here the same way the comfort tiles do.
   const [tileNow, setTileNow] = useState(Date.now());
   const trainOpenStart = openComfortStop(comfortStops, TRAIN_STOP_TYPE).stop?.startTime ?? null;
   const roadOpenStart = openComfortStop(comfortStops, ROAD_STOP_TYPE).stop?.startTime ?? null;
+  const timerBreakStart = breakActive ? breakStartTime : null;
   useEffect(() => {
-    if (trainOpenStart == null && roadOpenStart == null) return;
+    if (trainOpenStart == null && roadOpenStart == null && timerBreakStart == null) return;
     const t = setInterval(() => setTileNow(Date.now()), 20000);
     return () => clearInterval(t);
-  }, [trainOpenStart, roadOpenStart]);
+  }, [trainOpenStart, roadOpenStart, timerBreakStart]);
 
   return (
     <div className="p-4 max-w-2xl mx-auto pb-20">
@@ -282,7 +308,7 @@ export default function BreaksScreen() {
           <div className="text-3xl">⏸️</div>
           <div className="flex-1">
             <h3 className="font-bold text-gray-900">BREAK TIMERS</h3>
-            <p className="text-sm text-gray-600">Count-up timers. Stop for train and Road blocked tap on and off right here.</p>
+            <p className="text-sm text-gray-600">Count-up timers. Every tile taps on and off right here.</p>
             <p className="text-xs text-gray-500">Pauses waypoints, route keeps running</p>
           </div>
         </div>
@@ -308,10 +334,24 @@ export default function BreaksScreen() {
               );
             }
             const type = { id: tile.id, label: tile.label, icon: tile.icon, countDown: false };
+            // Build .109 (item 112): the tile whose break is
+            // running shows it and ends it right here, the way
+            // the comfort tiles do. The running label is the
+            // break's own (Other carries the words the carrier
+            // typed at the prompt).
+            const running = breakActive && breakType?.id === tile.id;
+            const runLabel = running ? (breakType.customLabel || tile.label) : tile.label;
+            const minutes = running && breakStartTime
+              ? Math.max(0, Math.floor((tileNow - breakStartTime) / 60000))
+              : 0;
             return (
               <button
                 key={tile.id}
                 onClick={async () => {
+                  if (running) {
+                    await endBreak();
+                    return;
+                  }
                   if (tile.id === 'other') {
                     const label = prompt('Describe this break (required):\n\nExample: Funeral procession');
                     if (!label || !String(label).trim()) return;
@@ -320,10 +360,14 @@ export default function BreaksScreen() {
                   }
                   await startBreak(type);
                 }}
-                className="flex flex-col items-center justify-center p-3 bg-gray-50 hover:bg-gray-100 rounded-lg transition-colors border border-gray-200"
+                className={running
+                  ? 'flex flex-col items-center justify-center p-3 bg-green-600 hover:bg-green-700 rounded-lg transition-colors border border-green-700'
+                  : 'flex flex-col items-center justify-center p-3 bg-gray-50 hover:bg-gray-100 rounded-lg transition-colors border border-gray-200'}
               >
                 <span className="text-2xl mb-1">{tile.icon}</span>
-                <span className="text-xs font-medium text-gray-700">{tile.label}</span>
+                <span className={`text-xs font-medium ${running ? 'text-white' : 'text-gray-700'}`}>
+                  {running ? `End ${runLabel} (${minutes}m)` : tile.label}
+                </span>
               </button>
             );
           })}
