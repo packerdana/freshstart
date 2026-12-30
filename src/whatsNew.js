@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.96',
+    date: 'December 30, 2026',
+    title: 'Penalty time now says Penalty',
+    bullets: [
+      'The fourth figure on the Stats workweek card said Past 10/day. It now says Penalty, the post office\'s own word for that time.',
+      'The number did not change at all. It is still your minutes past 10 paid hours in a day, added up over the days you logged that week.',
+      'The Hours by week list now uses the same word for the same figure.',
+    ],
+  },
+  {
     id: '2026.12.95',
     date: 'December 29, 2026',
     title: 'Your overtime now matches the clock too',

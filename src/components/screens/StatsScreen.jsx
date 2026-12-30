@@ -823,7 +823,7 @@ export default function StatsScreen() {
                 <p className="text-base font-bold text-gray-900">{formatDurationMinutes(weekHours.overtimeMinutes)}</p>
               </div>
               <div className="bg-gray-50 rounded-lg p-2">
-                <p className="text-xs text-gray-600">Past 10/day</p>
+                <p className="text-xs text-gray-600">Penalty</p>
                 <p className="text-base font-bold text-gray-900">{formatDurationMinutes(weekHours.penaltyMinutes)}</p>
               </div>
             </div>
@@ -875,7 +875,7 @@ export default function StatsScreen() {
               {w.daysLogged > 0 && (
                 <p className="text-xs text-gray-600 mt-0.5">
                   {formatDurationMinutes(w.regularMinutes)} regular
-                  {w.penaltyMinutes > 0 ? ` · ${formatDurationMinutes(w.penaltyMinutes)} past 10 a day` : ''}
+                  {w.penaltyMinutes > 0 ? ` · ${formatDurationMinutes(w.penaltyMinutes)} penalty` : ''}
                   {w.offRouteMinutes > 0 ? ` · On your route ${formatDurationMinutes(w.routePaidMinutes)} · Helping other routes ${formatDurationMinutes(w.offRouteMinutes)}` : ''}
                 </p>
               )}
