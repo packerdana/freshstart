@@ -99,7 +99,7 @@ assert.ok(today.includes('const handleCompleteRouteClick = async (opts = {}) => 
 
 /* ---- What's New ---- */
 
-assert.equal(RELEASES[0].id, '2026.12.100', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.101', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.86');
 assert.ok(own, 'the 2026.12.86 release entry is still in the list');
 const text = own.bullets.join(' ');

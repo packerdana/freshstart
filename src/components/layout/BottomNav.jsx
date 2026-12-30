@@ -3,15 +3,18 @@ import { Home, MapPin, BarChart3, Route, Settings, Coffee, MessageCircle } from 
 export default function BottomNav({ activeTab, onTabChange, badges }) {
   // Tab labels in carrier language (Dana, Dec 24, 2026): the day-start
   // screen is Office, the stop list is Street, and they lead the bar in
-  // the order a carrier works the day. History has no tab anymore; it
-  // lives at the top of Stats. Internal tab ids are unchanged.
+  // the order a carrier works the day. The stats tab is labeled History
+  // since 2026.12.101 (checklist item 102, Build 2): the screen is the
+  // carrier's day list across routes plus the pay cards, and the
+  // per-route numbers live behind the Stats button on each route card.
+  // Internal tab ids are unchanged.
   const tabs = [
     { id: 'today', label: 'Office', icon: Home },
     { id: 'waypoints', label: 'Street', icon: MapPin },
     { id: 'routes', label: 'Routes', icon: Route },
     { id: 'timers', label: 'Breaks', icon: Coffee },
     { id: 'messages', label: 'Texts', icon: MessageCircle },
-    { id: 'stats', label: 'Stats', icon: BarChart3 },
+    { id: 'stats', label: 'History', icon: BarChart3 },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 

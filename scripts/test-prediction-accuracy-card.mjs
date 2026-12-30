@@ -126,10 +126,16 @@ const danaOffRoute = { '2026-12-18': { minutes: 32 } };
 }
 
 // --- Pin 5: source — the card reads the util, not the field -----
+// The card moved to the per-route Stats panel in Build 2 of item
+// 102 (2026.12.101); the source pins follow it there, and the
+// History tab is pinned clean of the grading entirely.
 {
+  const panel = read('../src/components/screens/RouteStatsScreen.jsx');
+  assert.ok(panel.includes("from '../../utils/predictionAccuracy'"), 'the panel imports the grading util');
+  assert.ok(panel.includes('predictionAccuracyFromCaptures(rows'), 'the card computation calls the util');
+  assert.ok(!panel.includes('.predictedClockOut'), 'the panel never reads the saved predicted field');
   const stats = read('../src/components/screens/StatsScreen.jsx');
-  assert.ok(stats.includes("from '../../utils/predictionAccuracy'"), 'StatsScreen imports the grading util');
-  assert.ok(stats.includes('predictionAccuracyFromCaptures(history'), 'the card computation calls the util');
+  assert.ok(!stats.includes('predictionAccuracyFromCaptures'), 'the History tab no longer grades predictions');
   assert.ok(!stats.includes('.predictedClockOut'), 'StatsScreen no longer reads the saved predicted field anywhere');
   const util = read('../src/utils/predictionAccuracy.js');
   assert.ok(!util.includes('predictedClockOut ||'), 'the util never falls back to the saved predicted field');

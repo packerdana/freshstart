@@ -8,7 +8,9 @@
 // minutes. Only the words changed, so this pin replays Dana's own card
 // (route 25, from his Dec 30 screenshot) on an engineered history whose
 // fitted weights land on his numbers, and checks the rendered lines word
-// for word, then checks by source read that StatsScreen carries the
+// for word, then checks by source read that the card (on the
+// per-route Stats panel since Build 2 of item 102, 2026.12.101)
+// carries the
 // comparison sentence, the swing sentence, the "Your average day" tiles
 // heading, and the footer with its em dash split into two sentences.
 //
@@ -132,7 +134,7 @@ function danaCardDays() {
 
 // ── The card around the lines, by source read ───────────────────────
 {
-  const stats = readFileSync('src/components/screens/StatsScreen.jsx', 'utf8');
+  const stats = readFileSync('src/components/screens/RouteStatsScreen.jsx', 'utf8');
   const svc = readFileSync('src/services/perRouteModelService.js', 'utf8');
 
   // The headline gains its swing sentence (verb and pronoun follow the
@@ -176,6 +178,6 @@ function danaCardDays() {
 
 // ── What's New on top ───────────────────────────────────────────────
 {
-  assert.equal(RELEASES[0].id, '2026.12.100', "What's New entry for the current build is on top");
-  console.log('OK: What\'s New 2026.12.99 on top');
+  assert.equal(RELEASES[0].id, '2026.12.101', "What's New entry for the current build is on top");
+  console.log('OK: What\'s New 2026.12.101 on top');
 }

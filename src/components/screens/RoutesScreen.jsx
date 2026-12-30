@@ -10,7 +10,7 @@ import DeleteRouteDialog from '../shared/DeleteRouteDialog';
 import RouteStatsScreen from './RouteStatsScreen';
 
 export default function RoutesScreen() {
-  const { routes, currentRouteId, updateRoute, switchToRoute, loadUserRoutes } = useRouteStore();
+  const { routes, currentRouteId, todayInputs, updateRoute, switchToRoute, loadUserRoutes } = useRouteStore();
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [selectedRoute, setSelectedRoute] = useState(null);
@@ -95,6 +95,8 @@ export default function RoutesScreen() {
       <RouteStatsScreen
         route={statsRoute}
         onBack={() => setStatsRoute(null)}
+        todayInputs={statsRoute?.id === currentRouteId ? todayInputs : null}
+        isCurrentRoute={statsRoute?.id === currentRouteId}
       />
     );
   }

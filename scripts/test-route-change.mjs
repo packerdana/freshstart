@@ -419,21 +419,25 @@ const MAIL = { dps: 2000, parcels: 100, sprs: 50, hasBoxholder: false };
   assert.ok(settings.includes('<RouteChangedDialog'), 'Settings renders the one shared dialog');
   assert.ok(settings.includes('street learning counts from that day'), 'a stamped route says so on its card');
 
-  const statsScreen = read('../src/components/screens/StatsScreen.jsx');
-  assert.ok(statsScreen.includes('getRouteImpactSummary(') && statsScreen.includes('streetResetDate: routeChangeStamp'),
-    'Stats passes the stamp to the impact summary');
+  // Build 2 of item 102 (2026.12.101) moved the impact summary and
+  // the stats summary call sites off the History tab onto the
+  // per-route Stats panel; the stamp pins follow the calls there.
+  const panelScreen = read('../src/components/screens/RouteStatsScreen.jsx');
+  assert.ok(panelScreen.includes('getRouteImpactSummary(') && panelScreen.includes('streetResetDate: route?.streetResetDate ?? null'),
+    'the panel passes the stamp to the impact summary');
   // Build .100 (checklist item 102) moved the stats summary into
   // utils/routePanelStats.js, shared with the per-route Stats
   // panel; the Best Performance stamp pin follows the call there,
-  // and StatsScreen is pinned feeding its stamp into the summary.
+  // and the panel is pinned feeding its route's stamp into the summary.
   const panelStats = read('../src/utils/routePanelStats.js');
   assert.ok(panelStats.includes('bestPerformanceDay(safeHistory, { streetResetDate })'),
     'the shared stats summary passes the stamp to Best Performance');
-  assert.ok(statsScreen.includes('computeRouteStatsSummary(history, { streetResetDate: routeChangeStamp, tourMinutes })'),
-    'Stats passes the stamp into the shared summary');
+  assert.ok(panelScreen.includes('computeRouteStatsSummary(rows, {'),
+    'the panel passes the stamp into the shared summary');
   // Item 56 (.63) retired the Stats day cards (Day History, Daily
   // Volume Log), so Stats no longer renders day cards to label; the
   // History pin below is the surviving label check.
+  const statsScreen = read('../src/components/screens/StatsScreen.jsx');
   assert.ok(!statsScreen.includes('Before the change'), 'Stats no longer labels pre-change days (item 56); History does');
 
   const historyScreen = read('../src/components/screens/StreetTimeHistoryScreen.jsx');

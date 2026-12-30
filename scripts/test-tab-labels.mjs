@@ -7,36 +7,45 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 // labeled Office, Waypoints is labeled Street, the bar leads Office,
 // Street, Routes, and History leaves the bar for the top of Stats.
 // Internal tab ids stay the same; this pins the user-facing surface.
+// Build 2 of item 102 (2026.12.101, Dec 30, 2026) reverses the last
+// piece: the stats tab is renamed History, label only, id 'stats'
+// unchanged, and the day list at its top is carrier-level.
 
 const nav = read('../src/components/layout/BottomNav.jsx');
 
 // Labels in bar order: Office, Street, Routes, then the rest.
 // (Build .92, checklist item 93: Timers is renamed Breaks; the
-// internal id stays 'timers'.)
+// internal id stays 'timers'. Build 2 of item 102: Stats is renamed
+// History; the internal id stays 'stats'.)
 const labelOrder = [...nav.matchAll(/label: '([^']+)'/g)].map((m) => m[1]);
 assert.deepEqual(labelOrder.slice(0, 3), ['Office', 'Street', 'Routes']);
-assert.deepEqual(labelOrder, ['Office', 'Street', 'Routes', 'Breaks', 'Texts', 'Stats', 'Settings']);
+assert.deepEqual(labelOrder, ['Office', 'Street', 'Routes', 'Breaks', 'Texts', 'History', 'Settings']);
 assert.ok(nav.includes("{ id: 'timers', label: 'Breaks'"), 'the Breaks tab keeps its internal timers id');
+assert.ok(nav.includes("{ id: 'stats', label: 'History'"), 'the History tab keeps its internal stats id');
 
 // The renamed tabs keep their internal ids, so navigation state,
 // badges, and deep links behave exactly as before.
 assert.ok(nav.includes("{ id: 'today', label: 'Office'"));
 assert.ok(nav.includes("{ id: 'waypoints', label: 'Street'"));
 
-// History is gone from the bottom bar, under its old label or any other.
-assert.ok(!/id: 'history'/.test(nav), 'BottomNav must not carry a history tab');
-assert.ok(!labelOrder.includes('History'), 'BottomNav must not label a tab History');
+// History is a bottom tab again since 2026.12.101, as the renamed
+// stats tab: there is no separate history id, and no tab is labeled
+// Stats anymore.
+assert.ok(!/id: 'history'/.test(nav), 'BottomNav must not carry a separate history tab id');
+assert.ok(labelOrder.includes('History'), 'BottomNav labels the stats tab History');
+assert.ok(!labelOrder.includes('Stats'), 'BottomNav must not label a tab Stats');
 assert.ok(!labelOrder.includes('Today') && !labelOrder.includes('Waypts'), 'old tab labels are gone');
 
-// Stats opens with History as its first section, stats content below.
+// History opens with the day list as its first section, pay content below.
 const stats = read('../src/components/screens/StatsScreen.jsx');
 assert.ok(stats.includes("import StreetTimeHistoryScreen from './StreetTimeHistoryScreen';"));
 const historyAt = stats.indexOf('<StreetTimeHistoryScreen />');
-const performanceAt = stats.indexOf('>Performance</h2>');
+const headingAt = stats.indexOf('>History</h2>');
 assert.ok(historyAt !== -1, 'StatsScreen renders the History screen');
-assert.ok(performanceAt !== -1 && historyAt < performanceAt, 'History renders above the Performance stats content');
-// Every Stats return path (loading, no-data, main) opens with History.
-assert.equal(stats.split('<StreetTimeHistoryScreen />').length - 1, 3, 'all three Stats returns render History first');
+assert.ok(headingAt !== -1 && historyAt < headingAt, 'the day list renders above the History heading content');
+assert.ok(!stats.includes('>Performance</h2>'), 'the Performance heading retired with the rename');
+// Every History return path (loading, error, main) opens with the day list.
+assert.equal(stats.split('<StreetTimeHistoryScreen />').length - 1, 3, 'all three History returns render the day list first');
 
 // App still routes the stats tab to the Stats screen.
 const app = read('../src/App.tsx');
@@ -67,7 +76,7 @@ const settings = read('../src/components/screens/SettingsScreen.jsx');
 assert.ok(settings.includes('on the Office screen, under Projected depart.'));
 assert.ok(settings.includes('when you open the Office screen.'));
 const historyScreen = read('../src/components/screens/StreetTimeHistoryScreen.jsx');
-assert.ok(historyScreen.includes('fix its real time on the Street screen or in Stats.'));
+assert.ok(historyScreen.includes('fix its real time on the Street screen or in History.'));
 const explanation = read('../src/components/shared/PredictionExplanation.jsx');
 assert.ok(explanation.includes('the Office screen is a time this route beats'));
 const diagnostics = read('../src/services/diagnosticService.js');
@@ -150,7 +159,7 @@ assert.ok(
   for (const b of release.bullets) assert.ok(!b.includes('—'), 'no em dashes in 2026.12.59 bullets');
 }
 
-console.log('tab-labels ok: Office, Street, Routes lead the bar; History tops Stats; header Report a problem gone (.57); Leave Office card agrees with itself (.59)');
+console.log('tab-labels ok: Office, Street, Routes lead the bar; the stats tab reads History (.101); header Report a problem gone (.57); Leave Office card agrees with itself (.59)');
 
 // Item 56 (.63, Dana, Dec 27, 2026): the Daily Volume Log and Day
 // History cards retire from Stats; the Daily Timeline in History is
@@ -161,7 +170,13 @@ assert.ok(!stats.includes('Day History'), 'the Day History card is gone from Sta
 assert.ok(!stats.includes('from Supabase'), 'the debugging card header is gone from Stats');
 assert.ok(!stats.includes('Edit this day'), 'Stats no longer carries the Edit this day button');
 assert.ok(!stats.includes('fixDayOpen') && !stats.includes('Fix This Day'), 'Stats no longer contains the Fix Day editor');
-assert.ok(stats.includes('useFixDayStore'), 'the surviving Casing Fix button opens the shared editor through the store');
+assert.ok(stats.includes('useFixDayStore'), 'History keeps the fixDayStore for the missed-day save mark');
+// The Casing Performance Fix buttons moved with their card to the
+// per-route Stats panel (item 102, Build 2), where they open the
+// same shared editor through the store.
+const panel = read('../src/components/screens/RouteStatsScreen.jsx');
+assert.ok(panel.includes('useFixDayStore'), 'the panel opens the shared editor through the store');
+assert.ok(panel.includes('openDay(day.date)'), 'the panel Casing Fix button opens the editor for that day');
 
 const history = read('../src/components/screens/StreetTimeHistoryScreen.jsx');
 assert.ok(history.includes('Edit this day'), 'the Timeline carries the Edit this day button');

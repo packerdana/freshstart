@@ -6,33 +6,21 @@ import StreetTimeHistoryScreen from './StreetTimeHistoryScreen';
 import useRouteStore from '../../stores/routeStore';
 import useFixDayStore from '../../stores/fixDayStore';
 import useBreakStore from '../../stores/breakStore';
-// pmOfficeService removed (744 PM Office Time card removed)
-import { routeProtectionService } from '../../services/routeProtectionService';
 import { formatMinutesAsTime, parseLocalDate, formatTimeAMPM, getLocalDateString } from '../../utils/time';
-import { overEightByWeekday, workweekHours, recentWorkweeks } from '../../utils/routeStats';
-import { helpAdjustedStreetMinutes, meanOfUsable } from '../../utils/assistance';
-import { calculateRecordDays, formatRecordValue, formatRecordDate } from '../../services/recordStatsService';
+import { workweekHours, recentWorkweeks } from '../../utils/routeStats';
 // Office Performance (% to Standard) removed (was confusing/inaccurate)
-// import { calculateAveragePerformance } from '../../utils/percentToStandard';
 import { calculateFullDayPrediction } from '../../services/predictionService';
 import useAuthStore from '../../stores/authStore';
 import { loadSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
-import { getRouteImpactSummary } from '../../services/perRouteModelService';
-import { listDayFlags } from '../../services/dayFlagsService';
-import { activeDayFlags } from '../../utils/dayFlags';
 import { effectiveBoxholderCount } from '../../utils/boxholderCounts';
 import { getRouteHistory } from '../../services/routeHistoryService';
 import { getOperationCodesForDate } from '../../services/streetTimeHistoryService';
 import { formatUtcAsChicago } from '../../utils/timezone';
 import { deriveOfficeTimeMinutes, findFirst721 } from '../../utils/deriveOfficeTime';
-import { isSidewaysDay } from '../../utils/sideways';
-import { formatRouteChangeDate } from '../../utils/routeChange';
-import { computeRouteStatsSummary, computeAverageTimes } from '../../utils/routePanelStats';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate } from '../../utils/offRoute';
-import { Clock, TrendingUp, Package, Timer, Target, Activity, Award, AlertTriangle, Shield, Trophy, DollarSign } from 'lucide-react';
+import { Clock, AlertTriangle, DollarSign } from 'lucide-react';
 import { estimatePaycheckTotals, formatMoney } from '../../utils/payEstimate';
-import { predictionAccuracyFromCaptures } from '../../utils/predictionAccuracy';
 import AddMissedDay from '../shared/AddMissedDay';
 
 function formatDurationMinutes(totalMinutes) {
@@ -44,13 +32,19 @@ function formatDurationMinutes(totalMinutes) {
   return `${h}h ${m}m`;
 }
 
+// The History tab (checklist item 102, Build 2; the tab's internal id
+// stays 'stats', its label is History since 2026.12.101). What lives
+// here: the carrier's day list across every route they have a record
+// for (StreetTimeHistoryScreen, carrier-level since this build), the
+// Today card, and the pay cards. The pay cards' scope is the SELECTED
+// route's days only, exactly as their computation has always been;
+// each card says so on its face, because the day list above them now
+// spans routes and the two scopes must never blur. Every route-level
+// card that used to stack below the pay cards moved to the per-route
+// Stats panel on the Routes tab in this build; that panel is their
+// only home now.
 export default function StatsScreen() {
-  const { history, averages, currentRoute, todayInputs, loading, error, activeRoute, getCurrentRouteConfig, currentRouteId, waypoints, routes, loadRouteHistory } = useRouteStore();
-
-  // Route change (checklist item 52): the route's street_reset_date
-  // stamp, when it has one. Street figures on this screen count
-  // post-change days only; office figures keep the whole history.
-  const routeChangeStamp = getCurrentRouteConfig?.()?.streetResetDate ?? null;
+  const { history, currentRoute, todayInputs, loading, error, getCurrentRouteConfig, currentRouteId, waypoints, routes, loadRouteHistory } = useRouteStore();
 
   const [currentTime, setCurrentTime] = useState(new Date());
   // Recorded 732/736 by date: out of every clock-out accuracy number.
@@ -88,27 +82,16 @@ export default function StatsScreen() {
     return () => { cancelled = true; };
   }, [currentRouteId]);
   const [todayPrediction, setTodayPrediction] = useState(null);
-  // PM Office stats removed
-  const [protectionStatus, setProtectionStatus] = useState(null);
 
   // Today's timeline
   const [todayOps, setTodayOps] = useState([]);
-
-  // TEST BUILD (per-route-model-test): the old stats page stacked ~14 cards.
-  // The redesign leads with what matters in the morning (per-route impacts,
-  // Today) and tucks the rest behind this toggle.
-  const [showMoreStats, setShowMoreStats] = useState(false);
 
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
 
-  useEffect(() => {
-    loadProtectionData();
-  }, [activeRoute?.id]);
-
-  // Ensure history is loaded when visiting Stats (mobile users often jump here first)
+  // Ensure history is loaded when visiting History (mobile users often jump here first)
   useEffect(() => {
     if (!currentRouteId) return;
     if (loading) return;
@@ -156,7 +139,7 @@ export default function StatsScreen() {
           { breakEvents: useBreakStore.getState().breakEvents || [] },
           null,
           // Same office-time basis the carrier picked (Today /
-          // Settings), so Stats never shows a different morning
+          // Settings), so History never shows a different morning
           // number than Today does (Dec 23, 2026).
           { officeTimeBasis: officeTimeBasisOf(loadSetupProfile(useAuthStore.getState().user)) }
         );
@@ -185,65 +168,6 @@ export default function StatsScreen() {
 
     loadTodayOps();
   }, [currentRouteId]);
-
-  // PM office stats section removed
-
-  const loadProtectionData = async () => {
-    if (!activeRoute?.id) return;
-
-    try {
-      const status = await routeProtectionService.getRouteProtectionStatus(activeRoute.id);
-
-      setProtectionStatus(status);
-    } catch (error) {
-      console.error('Error loading protection data:', error);
-    }
-  };
-
-
-  // Day-flag definitions for the active route, so the impact summary
-  // can fit and report each flag's learned cost (or still-learning
-  // count) next to the other drivers.
-  const [statsDayFlags, setStatsDayFlags] = useState([]);
-  useEffect(() => {
-    let cancelled = false;
-    if (!activeRoute?.id) {
-      setStatsDayFlags([]);
-      return;
-    }
-    (async () => {
-      const flags = await listDayFlags(activeRoute.id);
-      if (!cancelled) setStatsDayFlags(flags);
-    })();
-    return () => { cancelled = true; };
-  }, [activeRoute?.id]);
-
-  // TEST BUILD: per-route impact summary from this route's own fitted model.
-  const routeImpact = useMemo(() => {
-    try {
-      return getRouteImpactSummary(
-        history || [],
-        activeDayFlags(statsDayFlags).map((f) => ({ id: f.id, name: f.name })),
-        { streetResetDate: routeChangeStamp }
-      );
-    } catch {
-      return null;
-    }
-  }, [history, statsDayFlags, routeChangeStamp]);
-
-  const hasActiveRoute = useMemo(() => {
-    // Must be boolean; returning a number here can render a stray "0" in React when used like:
-    // {hasActiveRoute && (...)}
-    return !!(
-      todayInputs.dps ||
-      todayInputs.flats ||
-      todayInputs.letters ||
-      todayInputs.parcels ||
-      todayInputs.sprs ||
-      // Some users only enter scanner/package totals.
-      todayInputs.scannerTotal
-    );
-  }, [todayInputs]);
 
   const todayStats = useMemo(() => {
     const predClockOut = todayPrediction?.clockOutTime ? new Date(todayPrediction.clockOutTime) : null;
@@ -292,14 +216,15 @@ export default function StatsScreen() {
     };
   }, [todayPrediction, currentTime, todayInputs, currentRouteId, routes, offRouteMap]);
 
-  // 3996 / workweek cards (Dec 17, 2026): history only in the deps —
+  // The pay cards (Dec 17, 2026): history only in the deps —
   // currentTime ticks every second and these do not need to.
   // Paid hours follow the one lunch rule (utils/dayMarks.js) at this
   // route's own lunch length, same as the History totals (Dec 25, 2026).
   // The off-route map rides into all three cards so the lunch floor
   // test sees the whole worked day, helping included (Dec 26, 2026).
+  // Their inputs did not change in the History rename (item 102,
+  // Build 2): the same deep history, the same lunch, the same map.
   const statsLunchMinutes = Number(getCurrentRouteConfig()?.lunchDuration ?? 30) || 0;
-  const overEight = useMemo(() => overEightByWeekday(history || [], new Date(), undefined, statsLunchMinutes, offRouteMap), [history, statsLunchMinutes, offRouteMap]);
   const weekHours = useMemo(() => workweekHours(hoursHistory || history || [], new Date(), offRouteMap, statsLunchMinutes), [hoursHistory, history, offRouteMap, statsLunchMinutes]);
   const hoursByWeek = useMemo(() => recentWorkweeks(hoursHistory || history || [], new Date(), 10, offRouteMap, statsLunchMinutes), [hoursHistory, history, offRouteMap, statsLunchMinutes]);
 
@@ -316,184 +241,23 @@ export default function StatsScreen() {
     [user, hoursHistory, history, statsLunchMinutes],
   );
 
-  // The stats summary itself lives in utils/routePanelStats.js
-  // (checklist item 102, Build 1): the per-route Stats panel on the
-  // Routes tab runs the identical computation on the route it is
-  // opened for, so the two surfaces can never grow different
-  // averages. This call site keeps the tour lookup it always made.
-  const stats = useMemo(() => {
-    const route = Array.isArray(routes)
-      ? routes.find((r) => r?.id === currentRouteId)
-      : routes?.[currentRouteId];
-    const tourMinutes = Math.round(Number(route?.tourLength ?? route?.tour_length ?? 8.5) * 60);
-    return computeRouteStatsSummary(history, { streetResetDate: routeChangeStamp, tourMinutes });
-  }, [history, routes, currentRouteId, activeRoute?.id, currentRoute?.id, routeChangeStamp]);
+  // The selected route's number, for the pay cards' scope labels:
+  // the day list above spans every route, these cards count this
+  // one, and the label names it so the two scopes cannot blur.
+  const selectedRoute = Array.isArray(routes)
+    ? routes.find((r) => r?.id === currentRouteId)
+    : routes?.[currentRouteId];
+  const selectedRouteNumber = selectedRoute?.routeNumber ?? selectedRoute?.route_number ?? currentRoute?.routeNumber ?? null;
+  const routeScope = selectedRouteNumber ? ` (Route ${selectedRouteNumber})` : '';
 
-  const suspiciousDays = useMemo(() => {
-    const safeHistory = (history || []).filter(Boolean);
-    if (!safeHistory.length) return [];
-
-    const route = Array.isArray(routes)
-      ? routes.find((r) => r?.id === currentRouteId)
-      : routes?.[currentRouteId];
-    const tourMinutes = Math.round(Number(route?.tourLength ?? route?.tour_length ?? 8.5) * 60);
-
-    const out = [];
-    for (const day of safeHistory) {
-      const st = Number(day.streetTimeNormalized ?? day.street_time_normalized ?? day.streetTime ?? day.street_time ?? 0) || 0;
-      const am = Number(day.officeTime ?? day.office_time ?? 0) || 0;
-      const pm = Number(day.pmOfficeTime ?? day.pm_office_time ?? 0) || 0;
-      const total = st + am + pm;
-
-      const flags = [];
-      if (st > 0 && st < 120) flags.push(`721 low (${st}m)`);
-      if (st > 720) flags.push(`721 high (${st}m)`);
-      if (am > 240) flags.push(`722 high (${am}m)`);
-      if (pm > 120) flags.push(`744 high (${pm}m)`);
-      if (total > 14 * 60) flags.push(`total high (${total}m)`);
-      if (tourMinutes && (total - tourMinutes) > 240) flags.push(`OT huge (+${total - tourMinutes}m)`);
-
-      if (flags.length) {
-        out.push({
-          date: day.date,
-          flags,
-        });
-      }
-    }
-
-    return out.slice(0, 10);
-  }, [history, routes, currentRouteId]);
-
-  const performanceMetrics = useMemo(() => {
-    if (!stats || !history || history.length < 5) return null;
-
-    // Help-adjusted, gate referenced to the whole history, then sliced.
-    const adjusted = helpAdjustedStreetMinutes(history);
-    const recentAvg = meanOfUsable(adjusted.slice(0, 5));
-    const olderAvg = meanOfUsable(adjusted.slice(5, 10));
-    if (!recentAvg || !olderAvg) return null;
-
-    const improvement = olderAvg - recentAvg;
-    const improvementPercent = ((improvement / olderAvg) * 100).toFixed(1);
-
-    return {
-      improving: improvement > 0,
-      improvement,
-      improvementPercent,
-    };
-  }, [stats, history]);
-
-  const recentHistory = useMemo(() => {
-    if (!history) return [];
-    return history.slice(0, 10);
-  }, [history]);
-
-  const recordDays = useMemo(() => {
-    return calculateRecordDays(history);
-  }, [history]);
-
-  const casingStats = useMemo(() => {
-    if (!history || history.length === 0) return null;
-
-    const daysWithLeaveTimesData = history.filter(day =>
-      day.predicted_leave_time && day.actual_leave_time
-    );
-
-    if (daysWithLeaveTimesData.length === 0) return null;
-
-    const parseTimeToMinutes = (timeStr) => {
-      if (!timeStr) return null;
-      const [hours, minutes] = timeStr.split(':').map(Number);
-      return hours * 60 + minutes;
-    };
-
-    let totalVariance = 0;
-    let earlyCount = 0;
-    let lateCount = 0;
-    let onTimeCount = 0;
-
-    const detailedDays = daysWithLeaveTimesData.map(day => {
-      const predictedMins = parseTimeToMinutes(day.predicted_leave_time);
-      const actualMins = parseTimeToMinutes(day.actual_leave_time);
-
-      if (predictedMins === null || actualMins === null) return null;
-
-      const variance = actualMins - predictedMins;
-      totalVariance += variance;
-
-      if (variance < -5) earlyCount++;
-      else if (variance > 5) lateCount++;
-      else onTimeCount++;
-
-      return {
-        id: day.id,
-        date: day.date,
-        predictedTime: day.predicted_leave_time,
-        actualTime: day.actual_leave_time,
-        variance,
-        predictedOfficeTime: day.predicted_office_time,
-        actualOfficeTime: day.actual_office_time,
-      };
-    }).filter(Boolean);
-
-    const avgVariance = totalVariance / detailedDays.length;
-
-    return {
-      totalDays: detailedDays.length,
-      avgVariance: Math.round(avgVariance),
-      earlyCount,
-      lateCount,
-      onTimeCount,
-      accuracy: ((onTimeCount / detailedDays.length) * 100).toFixed(0),
-      recentDays: detailedDays.slice(0, 5)
-    };
-  }, [history]);
-
-  // Office Performance (% to Standard) removed (was confusing/inaccurate)
-  // const officePerformanceStats = useMemo(() => {
-  //   if (!history || history.length === 0) return null;
-  //
-  //   return calculateAveragePerformance(history);
-  // }, [history]);
-
-  // The Average Times composition lives in utils/routePanelStats.js
-  // (checklist item 102, Build 1), shared with the per-route Stats
-  // panel; this call site feeds it the selected route's history, its
-  // street-reset stamp, its recorded helping by date, and its own
-  // lunch length, exactly as the inline memo did.
-  const averageTimes = useMemo(
-    () => computeAverageTimes(history, {
-      streetResetDate: routeChangeStamp,
-      offRouteMap,
-      lunchMinutes: Number(getCurrentRouteConfig()?.lunchDuration ?? 30) || 0,
-    }),
-    [history, routeChangeStamp, offRouteMap]
-  );
-
-  // Prediction Accuracy (build .78, Dec 28, 2026): graded against
-  // the frozen morning capture, never the saved predicted_clock_out
-  // (the completion save overwrites that field at End Tour with the
-  // last live estimate, so grading it graded an end-of-day number).
-  // Only days carrying a capture are graded, so the count on the
-  // card is the honest graded count. The grading itself lives in
-  // utils/predictionAccuracy.js, beside the scoreboard it matches.
-  const predictionAccuracy = useMemo(
-    () => predictionAccuracyFromCaptures(history || [], offRouteMap),
-    [history, offRouteMap],
-  );
-
-  // % to Standard uses total 722 time, so no extra setup data is required.
-  const hasCasingWithdrawalData = true;
-
-  // History lives at the top of Stats now (Dana, Dec 24, 2026): the
-  // History tab left the bottom bar, and this screen opens with the
-  // full History screen as its first section, stats content below it.
+  // The day list leads the tab on every return path, as it has
+  // since it moved to the top of this screen on Dec 24, 2026.
   if (loading) {
     return (
       <>
         <StreetTimeHistoryScreen />
         <div className="p-4 max-w-2xl mx-auto">
-          <h2 className="text-2xl font-bold text-gray-900 mb-6">Performance</h2>
+          <h2 className="text-2xl font-bold text-gray-900 mb-6">History</h2>
           <Card>
             <p className="text-center text-gray-600">Loading statistics...</p>
           </Card>
@@ -502,22 +266,21 @@ export default function StatsScreen() {
     );
   }
 
-  if (!stats) {
+  if (error && !(history && history.length > 0)) {
     return (
       <>
         <StreetTimeHistoryScreen />
         <div className="p-4 max-w-2xl mx-auto">
         <div className="mb-6">
-          <h2 className="text-2xl font-bold text-gray-900">Performance</h2>
+          <h2 className="text-2xl font-bold text-gray-900">History</h2>
           <p className="text-sm text-gray-500">{format(currentTime, 'h:mm:ss a')}</p>
         </div>
 
-        {error ? (
           <Card className="bg-red-50 border-2 border-red-300">
             <div className="flex items-start gap-3">
               <AlertTriangle className="w-6 h-6 text-red-700 mt-0.5" />
               <div className="flex-1">
-                <h3 className="text-lg font-bold text-red-900">Stats couldn’t load</h3>
+                <h3 className="text-lg font-bold text-red-900">History couldn’t load</h3>
                 <p className="text-sm text-red-800 mt-1 break-words">{String(error)}</p>
                 <Button className="mt-4" onClick={() => currentRouteId && loadRouteHistory?.(currentRouteId)}>
                   Retry
@@ -525,16 +288,6 @@ export default function StatsScreen() {
               </div>
             </div>
           </Card>
-        ) : (
-          <Card className="bg-gradient-to-br from-blue-50 to-sky-50 border-2 border-blue-200">
-            <div className="text-center py-8">
-              <Package className="w-16 h-16 text-blue-500 mx-auto mb-4" />
-              <h3 className="text-lg font-bold text-gray-900 mb-2">No Data Yet</h3>
-              <p className="text-gray-700 mb-4">Complete your first route to start seeing statistics and insights.</p>
-              <p className="text-sm text-gray-600">Your route averages and predictions will improve with each completed day.</p>
-            </div>
-          </Card>
-        )}
         </div>
       </>
     );
@@ -545,115 +298,26 @@ export default function StatsScreen() {
       <StreetTimeHistoryScreen />
       <div className="p-4 max-w-2xl mx-auto pb-20">
       <div className="mb-6">
-        <h2 className="text-2xl font-bold text-gray-900">Performance</h2>
+        <h2 className="text-2xl font-bold text-gray-900">History</h2>
         <div className="flex items-center justify-between">
           <p className="text-sm text-gray-500">{format(currentTime, 'EEEE, MMMM d')}</p>
           <p className="text-sm font-mono text-gray-700">{format(currentTime, 'h:mm:ss a')}</p>
         </div>
       </div>
 
-      {/* TEST BUILD: what moves street time on THIS route — plain language,
-          computed from this route's own history by the per-route model. */}
-      <Card className="mb-4 bg-gradient-to-br from-indigo-50 to-blue-50 border-2 border-indigo-300">
-        <div className="flex items-center justify-between mb-2">
-          <h3 className="text-lg font-bold text-gray-900">What moves your street time</h3>
-        </div>
-        {routeImpact && !routeImpact.insufficient ? (
-          <>
-            <p className="text-base font-semibold text-indigo-900 mb-2">
-              On this route, {routeImpact.biggestDriver.label}{' '}
-              {routeImpact.biggestDriver.key === 'dps' ? 'moves' : 'move'} street time the most.{' '}
-              {routeImpact.biggestDriver.key === 'dps' ? 'Its' : 'Their'} count swings the most from
-              day to day.
-            </p>
-            <p className="text-sm text-gray-600 mb-3">
-              Everything below compares with your average day, shown at the bottom of this card.
-            </p>
-            <div className="space-y-1.5 mb-4">
-              {routeImpact.lines.map((l) => (
-                <p key={l.key} className="text-sm text-gray-800 bg-white/70 rounded-lg px-3 py-2">{l.text}</p>
-              ))}
-              {routeImpact.lines.length === 0 && (
-                <p className="text-sm text-gray-700">No single factor stands out yet on this route. Most days run close to its average.</p>
-              )}
-            </div>
-            <p className="text-sm font-semibold text-gray-700 mb-2">Your average day</p>
-            <div className="grid grid-cols-4 gap-2 text-center">
-              <div className="bg-white/70 rounded-lg p-2">
-                <p className="text-xs text-gray-600">Average DPS</p>
-                <p className="text-base font-bold text-gray-900">{routeImpact.averages.dps}</p>
-              </div>
-              <div className="bg-white/70 rounded-lg p-2">
-                <p className="text-xs text-gray-600">Average parcels</p>
-                <p className="text-base font-bold text-gray-900">{routeImpact.averages.parcels}</p>
-              </div>
-              <div className="bg-white/70 rounded-lg p-2">
-                <p className="text-xs text-gray-600">Average SPRs</p>
-                <p className="text-base font-bold text-gray-900">{routeImpact.averages.sprs}</p>
-              </div>
-              <div className="bg-white/70 rounded-lg p-2">
-                <p className="text-xs text-gray-600">Average street</p>
-                <p className="text-base font-bold text-gray-900">{formatMinutesAsTime(routeImpact.averages.streetTime)}</p>
-              </div>
-            </div>
-            <p className="text-sm text-gray-500 mt-3">
-              From {routeImpact.cleanDays} days of this route's own history, help days included help-adjusted (assistance minutes added back at 1.15×).
-              Letters and flats don't move street time on any route with enough data. They're office time.
-            </p>
-            {routeImpact.streetResetDate ? (
-              <p className="text-sm text-gray-500 mt-1">
-                Counted since the route changed on {formatRouteChangeDate(routeImpact.streetResetDate)}: street
-                learning restarted that day, so only days since then are in these numbers.
-              </p>
-            ) : null}
-          </>
-        ) : (
-          <p className="text-sm text-gray-700">
-            The test model is still learning this route — it needs {routeImpact?.daysNeeded ?? 15} clean
-            days of history and has {routeImpact?.cleanDays ?? 0} so far. The numbers below still work as before.
-            {routeImpact?.streetResetDate ? (
-              <> Those are days since the route changed on {formatRouteChangeDate(routeImpact.streetResetDate)}.</>
-            ) : null}
-          </p>
-        )}
-      </Card>
-
-      {/* 3996 card + workweek hours (Dana, Dec 17, 2026). This route's
-          own logged days only, definitions stated on the cards; math
-          in utils/routeStats. No pay period: no anchor date exists in
-          the data, and guessing one would put wrong hours on screen. */}
-      {overEight.rows.length > 0 && (
-        <Card className="mb-4">
-          <h3 className="text-lg font-bold text-gray-900 mb-1">How often this route goes over 8</h3>
-          <p className="text-sm text-gray-600 mb-3">
-            Last {overEight.last30.days} logged days: over 8 paid hours on {overEight.last30.overDays}
-            {overEight.last30.overDays > 0 ? `, by ${overEight.last30.avgMinutesOver} min on average` : ''}.
-          </p>
-          <div className="space-y-1.5">
-            {overEight.rows.map((r) => (
-              <p key={r.weekday} className="text-sm text-gray-800 bg-gray-50 rounded-lg px-3 py-2">
-                <span className="font-semibold">{r.label}:</span>{' '}
-                {r.overDays > 0
-                  ? `over 8 on ${r.overDays} of the last ${r.days}, avg ${r.avgMinutesOver} min over`
-                  : `inside 8 on the last ${r.days}`}
-                {' '}(avg day {formatDurationMinutes(r.avgPaidMinutes)})
-              </p>
-            ))}
-          </div>
-          <p className="text-xs text-gray-500 mt-3">
-            Paid time = 722 + 721 + 744 minus lunch, from your logged timers. Lunch comes out
-            only on days over six hours, and not at all on a day marked No lunch taken.
-            {overEight.assistanceLeftOut > 0 ? ` ${overEight.assistanceLeftOut} assistance day(s) left out of this paid-hours count — this card is hours you actually worked; the model and street averages include those days help-adjusted.` : ''}
-            {' '}Your route's days only; nobody is being scored.
-          </p>
-        </Card>
-      )}
-
+      {/* Pay cards (Dana, Dec 17, 2026). This route's own logged days
+          only, definitions stated on the cards; math in
+          utils/routeStats and utils/payEstimate. No pay period total
+          is guessed on the workweek card: no anchor date exists in
+          the data. The History rename (item 102, Build 2) changed
+          none of the math; it made each card's this-route scope
+          name the route, because the day list above now spans
+          every route the carrier has a record for. */}
       <Card className="mb-4">
         <h3 className="text-lg font-bold text-gray-900 mb-1">This workweek so far</h3>
         <p className="text-sm text-gray-600 mb-3">
           {format(weekHours.weekStart, 'EEE MMM d')} – {format(weekHours.weekEnd, 'EEE MMM d')} (Sat–Fri service week),
-          {' '}{weekHours.daysLogged} day(s) logged on this route
+          {' '}{weekHours.daysLogged} day(s) logged on this route{routeScope}
         </p>
         {weekHours.daysLogged > 0 ? (
           <>
@@ -712,7 +376,7 @@ export default function StatsScreen() {
 
       <Card className="mb-4">
         <h3 className="text-lg font-bold text-gray-900 mb-1">Hours by week</h3>
-        <p className="text-sm text-gray-600 mb-3">Last 10 Sat–Fri service weeks, newest first.</p>
+        <p className="text-sm text-gray-600 mb-3">Last 10 Sat–Fri service weeks on this route{routeScope}, newest first.</p>
         <div className="space-y-1.5">
           {hoursByWeek.map((w) => (
             <div key={w.startKey} className="bg-gray-50 rounded-lg px-3 py-2">
@@ -759,6 +423,7 @@ export default function StatsScreen() {
             Estimated gross pay at {formatMoney(paycheck.rate)} an hour ({paycheck.summaryLabel}).
             Pay periods run Saturday through the second Friday, and the dates below are the
             periods being counted, so you can check them against your pay stub.
+            Counted from days logged on this route{routeScope} only.
           </p>
           <div className="space-y-2">
             <div className="bg-white/70 rounded-lg px-3 py-2">
@@ -928,621 +593,6 @@ export default function StatsScreen() {
         </div>
       </Card>
 
-      <Card className={`mb-4 bg-gradient-to-br from-emerald-50 to-teal-50 border-2 border-emerald-200 ${showMoreStats ? '' : 'hidden'}`}>
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-2">
-            <Target className="w-5 h-5 text-emerald-700" />
-            <h3 className="font-bold text-gray-900">Prediction Accuracy</h3>
-          </div>
-          {predictionAccuracy ? (
-            <span className="text-sm text-gray-700">last {predictionAccuracy.rows.length} days</span>
-          ) : (
-            <span className="text-sm text-gray-700">not enough data yet</span>
-          )}
-        </div>
-
-        {!predictionAccuracy ? (
-          <div className="bg-white/70 rounded-lg p-4">
-            <p className="text-sm font-semibold text-gray-900 mb-1">Complete a day to start tracking accuracy</p>
-            <p className="text-sm text-gray-700">
-              RouteWise freezes your prediction when you leave the office in the morning and saves your actual clock-out when you finish.
-              After that, this chart will show how close the morning number was.
-            </p>
-          </div>
-        ) : (
-          <>
-            <div className="grid grid-cols-2 gap-3 mb-3">
-            <div className="bg-white/70 rounded-lg p-4">
-              <p className="text-sm text-gray-600 mb-1">Avg Error (abs)</p>
-              <p className="text-xl font-bold text-gray-900">{predictionAccuracy.avgAbsError}m</p>
-              <p className="text-sm text-gray-600 mt-1">Within 5m: {predictionAccuracy.within5}/{predictionAccuracy.rows.length}</p>
-            </div>
-            <div className="bg-white/70 rounded-lg p-4">
-              <p className="text-sm text-gray-600 mb-1">What this is</p>
-              <p className="text-sm text-gray-700">
-                Your morning prediction, frozen when you left the office, vs route-only clock-out. Recorded work off route (helping another route / collections) is taken out.
-              </p>
-            </div>
-          </div>
-
-          <div className="bg-white/70 rounded-lg p-4">
-            <svg viewBox="0 0 360 140" className="w-full h-36">
-              {(() => {
-                const rows = predictionAccuracy.rows;
-                const minY = predictionAccuracy.minY;
-                const maxY = predictionAccuracy.maxY;
-                const padL = 26;
-                const padR = 10;
-                const padT = 10;
-                const padB = 22;
-                const W = 360;
-                const H = 140;
-                const innerW = W - padL - padR;
-                const innerH = H - padT - padB;
-                const span = Math.max(1, maxY - minY);
-
-                const x = (i) => padL + (rows.length === 1 ? innerW / 2 : (i * innerW) / (rows.length - 1));
-                const y = (mins) => padT + innerH - ((mins - minY) / span) * innerH;
-
-                const pathFor = (key) =>
-                  rows
-                    .map((r, i) => `${i === 0 ? 'M' : 'L'} ${x(i).toFixed(1)} ${y(r[key]).toFixed(1)}`)
-                    .join(' ');
-
-                const fmt = (mins) => {
-                  const h = Math.floor(mins / 60) % 24;
-                  const m = mins % 60;
-                  const hh = String(h).padStart(2, '0');
-                  const mm = String(m).padStart(2, '0');
-                  return `${hh}:${mm}`;
-                };
-
-                return (
-                  <>
-                    {/* axes */}
-                    <line x1={padL} y1={padT} x2={padL} y2={H - padB} stroke="#9CA3AF" strokeWidth="1" />
-                    <line x1={padL} y1={H - padB} x2={W - padR} y2={H - padB} stroke="#9CA3AF" strokeWidth="1" />
-
-                    {/* y labels */}
-                    <text x={0} y={padT + 10} fontSize="10" fill="#6B7280">{fmt(maxY)}</text>
-                    <text x={0} y={H - padB} fontSize="10" fill="#6B7280">{fmt(minY)}</text>
-
-                    {/* predicted line */}
-                    <path d={pathFor('predicted')} fill="none" stroke="#2563EB" strokeWidth="2" />
-                    {/* actual line */}
-                    <path d={pathFor('actual')} fill="none" stroke="#16A34A" strokeWidth="2" />
-
-                    {/* points */}
-                    {rows.map((r, i) => (
-                      <g key={r.date || i}>
-                        <circle cx={x(i)} cy={y(r.predicted)} r="3" fill="#2563EB" />
-                        <circle cx={x(i)} cy={y(r.actual)} r="3" fill="#16A34A" />
-                      </g>
-                    ))}
-
-                    {/* x labels (first + last) */}
-                    <text x={padL} y={H - 6} fontSize="10" fill="#6B7280">{rows[0]?.date || ''}</text>
-                    <text x={W - padR} y={H - 6} fontSize="10" fill="#6B7280" textAnchor="end">{rows[rows.length - 1]?.date || ''}</text>
-
-                    {/* legend */}
-                    <rect x={padL} y={padT} width="8" height="8" fill="#2563EB" />
-                    <text x={padL + 12} y={padT + 8} fontSize="10" fill="#374151">Predicted</text>
-                    <rect x={padL + 80} y={padT} width="8" height="8" fill="#16A34A" />
-                    <text x={padL + 92} y={padT + 8} fontSize="10" fill="#374151">Actual</text>
-                  </>
-                );
-              })()}
-            </svg>
-          </div>
-          </>
-        )}
-      </Card>
-
-      {protectionStatus?.needsAttention && (
-        <Card className={`mb-4 bg-gradient-to-br from-orange-50 to-red-50 border-2 border-orange-300 ${showMoreStats ? '' : 'hidden'}`}>
-          <div className="flex items-start gap-3">
-            <AlertTriangle className="w-6 h-6 text-orange-600 flex-shrink-0 mt-1" />
-            <div className="flex-1">
-              <h3 className="font-bold text-gray-900 mb-1">Route Protection Alert</h3>
-              <p className="text-sm text-gray-700 mb-3">{protectionStatus.summary}</p>
-              {protectionStatus.rule3of5.qualifies && (
-                <div className="bg-white rounded p-2 mb-2 text-sm">
-                  <p className="font-semibold text-red-700">3/5 Rule: {protectionStatus.rule3of5.message}</p>
-                </div>
-              )}
-              {protectionStatus.overburdened.isOverburdened && (
-                <div className="bg-white rounded-lg p-3 text-sm">
-                  <p className="font-semibold text-red-700">
-                    Route overburdened by {protectionStatus.overburdened.variance.toFixed(0)} minutes
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-        </Card>
-      )}
-
-      {averageTimes && (
-        <Card className={`mb-4 bg-gradient-to-br from-slate-50 to-indigo-50 border-2 border-slate-200 ${showMoreStats ? '' : 'hidden'}`}>
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-2">
-              <Timer className="w-5 h-5 text-indigo-600" />
-              <h3 className="font-bold text-gray-900">Average Times</h3>
-            </div>
-            <span className="text-sm text-gray-600">{averageTimes.days} days</span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="bg-white/70 rounded-lg p-4">
-              <p className="text-sm text-gray-600 mb-1">722 AM Office</p>
-              <p className="text-xl font-bold text-gray-900">{averageTimes.am722}m</p>
-            </div>
-            <div className="bg-white/70 rounded-lg p-4">
-              <p className="text-sm text-gray-600 mb-1">721 Street (minus lunch)</p>
-              {averageTimes.street721 != null ? (
-                <>
-                  <p className="text-xl font-bold text-gray-900">{averageTimes.street721}m</p>
-                  <p className="text-sm text-gray-500 mt-1">Help-adjusted: {averageTimes.street721Raw}m</p>
-                </>
-              ) : (
-                <p className="text-sm font-semibold text-gray-700">No street days since the change yet</p>
-              )}
-            </div>
-            <div className="bg-white/70 rounded-lg p-4">
-              <p className="text-sm text-gray-600 mb-1">744 PM Office</p>
-              <p className="text-xl font-bold text-gray-900">{averageTimes.pm744Used}m</p>
-              <p className="text-sm text-gray-500 mt-1">Typical day (median). Average: {averageTimes.pm744}m</p>
-              {averageTimes.pm744P85 ? (
-                <p className="text-sm text-gray-500 mt-1">P85 cushion: {averageTimes.pm744P85}m</p>
-              ) : null}
-            </div>
-            <div className="bg-white/70 rounded-lg p-4 border border-indigo-200">
-              <p className="text-sm text-gray-600 mb-1">Average Route Time</p>
-              <p className="text-xl font-bold text-indigo-700">{averageTimes.total != null ? formatMinutesAsTime(averageTimes.total) : '—'}</p>
-              <p className="text-sm text-gray-500 mt-1">(722 + 721 − 30 + 744)</p>
-              {averageTimes.pm744P85 ? (
-                <p className="text-sm text-gray-500 mt-1">Your prediction figures the return with this typical 744. The safe headline adds the P85 cushion on top.</p>
-              ) : null}
-            </div>
-          </div>
-          {averageTimes.streetResetDate ? (
-            <p className="text-xs text-gray-600 mt-3">
-              Street average counts your {averageTimes.streetDays} {averageTimes.streetDays === 1 ? 'day' : 'days'} since
-              the route changed on {formatRouteChangeDate(averageTimes.streetResetDate)}. Office averages still use
-              all your days: the change did not touch your office work.
-            </p>
-          ) : null}
-        </Card>
-      )}
-
-      {/* TEST BUILD: everything that used to stack up on this page —
-          prediction accuracy, averages, workweek, trends —
-          now lives behind this one toggle. */}
-      <button
-        type="button"
-        onClick={() => setShowMoreStats((v) => !v)}
-        className="mb-4 w-full rounded-xl border-2 border-dashed border-gray-300 bg-white px-4 py-3 text-sm font-semibold text-gray-700"
-      >
-        {showMoreStats ? 'Hide the extra numbers ↑' : 'Show more numbers (averages, workweek, accuracy…) ↓'}
-      </button>
-
-
-
-      {hasActiveRoute && (
-        <Card className={`bg-gradient-to-br from-green-50 to-emerald-50 border-2 border-green-200 ${showMoreStats ? '' : 'hidden'}`}>
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-lg font-bold text-gray-900">Today's Route Active</h3>
-            <Activity className="w-6 h-6 text-green-600 animate-pulse" />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            {todayInputs.dps > 0 && (
-              <div className="bg-white/70 rounded-lg p-4">
-                <p className="text-sm text-gray-600 mb-1">DPS</p>
-                <p className="text-xl font-bold text-gray-900">{todayInputs.dps}</p>
-              </div>
-            )}
-            {todayInputs.flats > 0 && (
-              <div className="bg-white/70 rounded-lg p-4">
-                <p className="text-sm text-gray-600 mb-1">Flats</p>
-                <p className="text-xl font-bold text-gray-900">{todayInputs.flats.toFixed(1)} ft</p>
-              </div>
-            )}
-            {todayInputs.letters > 0 && (
-              <div className="bg-white/70 rounded-lg p-4">
-                <p className="text-sm text-gray-600 mb-1">Letters</p>
-                <p className="text-xl font-bold text-gray-900">{todayInputs.letters.toFixed(1)} ft</p>
-              </div>
-            )}
-            {todayInputs.parcels > 0 && (
-              <div className="bg-white/70 rounded-lg p-4">
-                <p className="text-sm text-gray-600 mb-1">Parcels</p>
-                <p className="text-xl font-bold text-gray-900">{todayInputs.parcels}</p>
-              </div>
-            )}
-          </div>
-        </Card>
-      )}
-
-      {/* 744 PM Office Time removed */}
-
-      {casingStats && (
-        <Card className={`bg-gradient-to-br from-violet-50 to-purple-50 border-2 border-violet-200 ${showMoreStats ? '' : 'hidden'}`}>
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-                <Timer className="w-5 h-5 text-violet-600" />
-                Casing Performance
-              </h3>
-              <p className="text-sm text-gray-600 mt-1">Predicted vs Actual Leave Times</p>
-            </div>
-            <span className="text-2xl">📦</span>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3 mb-4">
-            <div className="bg-white/70 rounded-lg p-4 text-center">
-              <p className="text-sm text-gray-600 mb-1">Days Tracked</p>
-              <p className="text-2xl font-bold text-violet-600">{casingStats.totalDays}</p>
-            </div>
-            <div className="bg-white/70 rounded-lg p-4 text-center">
-              <p className="text-sm text-gray-600 mb-1">Avg Variance</p>
-              <p className={`text-2xl font-bold ${
-                Math.abs(casingStats.avgVariance) <= 5 ? 'text-green-600' :
-                casingStats.avgVariance > 0 ? 'text-red-600' : 'text-blue-600'
-              }`}>
-                {casingStats.avgVariance > 0 ? '+' : ''}{casingStats.avgVariance}m
-              </p>
-            </div>
-            <div className="bg-white/70 rounded-lg p-4 text-center">
-              <p className="text-sm text-gray-600 mb-1">Accuracy</p>
-              <p className="text-2xl font-bold text-violet-600">{casingStats.accuracy}%</p>
-              <p className="text-sm text-gray-500">±5 min</p>
-            </div>
-          </div>
-
-          <div className="bg-white/70 rounded-lg p-4 mb-3">
-            <div className="grid grid-cols-3 gap-2 text-center text-sm">
-              <div>
-                <p className="text-green-600 font-bold text-lg">{casingStats.earlyCount}</p>
-                <p className="text-sm text-gray-600">Left Early</p>
-              </div>
-              <div>
-                <p className="text-blue-600 font-bold text-lg">{casingStats.onTimeCount}</p>
-                <p className="text-sm text-gray-600">On Time</p>
-              </div>
-              <div>
-                <p className="text-red-600 font-bold text-lg">{casingStats.lateCount}</p>
-                <p className="text-sm text-gray-600">Left Late</p>
-              </div>
-            </div>
-          </div>
-
-          {casingStats.recentDays && casingStats.recentDays.length > 0 && (
-            <div>
-              <h4 className="text-sm font-semibold text-gray-700 mb-2">Recent Days</h4>
-              <div className="space-y-2">
-                {casingStats.recentDays.map((day, index) => (
-                  <div key={index} className="bg-white/70 rounded-lg p-3 text-sm">
-                    <div className="flex justify-between items-center gap-2">
-                      <span className="font-medium text-gray-700">
-                        {format(parseLocalDate(day.date), 'MMM d')}
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <span className={`font-bold ${
-                          Math.abs(day.variance) <= 5 ? 'text-green-600' :
-                          day.variance > 0 ? 'text-red-600' : 'text-blue-600'
-                        }`}>
-                          {day.variance > 0 ? '+' : ''}{day.variance}m
-                        </span>
-                        <button
-                          className="text-xs font-semibold text-blue-700 underline"
-                          onClick={() => { void useFixDayStore.getState().openDay(day.date); }}
-                        >
-                          Fix
-                        </button>
-                      </div>
-                    </div>
-                    <div className="flex justify-between text-gray-600 mt-1">
-                      <span>Predicted: {day.predictedTime}</span>
-                      <span>Actual: {day.actualTime}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </Card>
-      )}
-
-      {/* Office Performance (% to Standard) removed (was confusing/inaccurate) */}
-
-      {performanceMetrics && (
-        <Card className={`bg-gradient-to-br ${
-          performanceMetrics.improving
-            ? 'from-green-50 to-emerald-50 border-2 border-green-200'
-            : 'from-orange-50 to-amber-50 border-2 border-orange-200'
-        } ${showMoreStats ? '' : 'hidden'}`}>
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-              <TrendingUp className={`w-5 h-5 ${performanceMetrics.improving ? 'text-green-600' : 'text-orange-600'}`} />
-              Performance Trend
-            </h3>
-            <span className="text-2xl">{performanceMetrics.improving ? '📈' : '📊'}</span>
-          </div>
-          <div className="bg-white/70 rounded-lg p-4 text-center">
-            <p className="text-sm text-gray-600 mb-2">Last 5 routes vs previous 5</p>
-            <p className={`text-3xl font-bold ${performanceMetrics.improving ? 'text-green-600' : 'text-orange-600'}`}>
-              {performanceMetrics.improving ? '-' : '+'}{Math.abs(Math.round(performanceMetrics.improvement))} min
-            </p>
-            <p className="text-sm text-gray-600 mt-1">
-              {performanceMetrics.improving ? 'Faster' : 'Slower'} by {Math.abs(performanceMetrics.improvementPercent)}%
-            </p>
-          </div>
-        </Card>
-      )}
-
-      {stats.bestDay && (
-        <Card className={`bg-gradient-to-br from-amber-50 to-yellow-50 border-2 border-amber-200 ${showMoreStats ? '' : 'hidden'}`}>
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
-              <Award className="w-5 h-5 text-amber-600" />
-              Best Performance
-            </h3>
-            <span className="text-2xl">🏆</span>
-          </div>
-          <div className="bg-white/70 rounded-lg p-4">
-            <div className="flex justify-between items-center">
-              <div>
-                <p className="text-sm text-gray-600">
-                  {format(parseLocalDate(stats.bestDay.date), 'EEEE, MMM d')}
-                </p>
-                <p className="text-sm text-gray-500 mt-1">
-                  {stats.bestDay.dps} DPS • {stats.bestDay.flats} flats • {stats.bestDay.parcels} parcels
-                </p>
-              </div>
-              <div className="text-right">
-                <p className="text-2xl font-bold text-amber-600">
-                  {formatMinutesAsTime(stats.bestDay.streetTime || stats.bestDay.street_time || 0)}
-                </p>
-                <p className="text-sm text-gray-600">street time</p>
-              </div>
-            </div>
-          </div>
-        </Card>
-      )}
-
-      <Card className={`bg-gradient-to-br from-blue-50 to-sky-50 border-2 border-blue-200 ${showMoreStats ? '' : 'hidden'}`}>
-        <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
-          <Clock className="w-5 h-5 text-blue-600" />
-          Average Times
-        </h3>
-        <div className="space-y-3">
-          <div className="bg-white/70 rounded-lg p-4">
-            <div className="flex justify-between items-center">
-              <span className="text-sm font-semibold text-gray-700">Street Time (help-adjusted)</span>
-              <span className="text-xl font-bold text-blue-600">
-                {formatMinutesAsTime(stats.avgStreetTime)}
-              </span>
-            </div>
-          </div>
-          {stats.avgLast7Street > 0 && (
-            <div className="bg-white/70 rounded-lg p-4">
-              <div className="flex justify-between items-center">
-                <span className="text-sm font-semibold text-gray-700">Last 7 Days</span>
-                <span className="text-xl font-bold text-blue-600">
-                  {formatMinutesAsTime(stats.avgLast7Street)}
-                </span>
-              </div>
-            </div>
-          )}
-          {averages.normal && (
-            <div className="bg-white/70 rounded-lg p-4">
-              <div className="flex justify-between items-center">
-                <span className="text-sm font-semibold text-gray-700">Normal Day</span>
-                <span className="text-xl font-bold text-blue-600">
-                  {formatMinutesAsTime(averages.normal)}
-                </span>
-              </div>
-            </div>
-          )}
-          {averages.monday && (
-            <div className="bg-white/70 rounded-lg p-4">
-              <div className="flex justify-between items-center">
-                <span className="text-sm font-semibold text-gray-700">Monday</span>
-                <span className="text-xl font-bold text-blue-600">
-                  {formatMinutesAsTime(averages.monday)}
-                </span>
-              </div>
-            </div>
-          )}
-        </div>
-      </Card>
-
-      <Card className={showMoreStats ? '' : 'hidden'}>
-        <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
-          <Target className="w-5 h-5" />
-          Overview
-        </h3>
-        <div className="grid grid-cols-2 gap-4">
-          <div className="bg-gray-50 rounded-lg p-4">
-            <p className="text-sm text-gray-600 mb-1">Total Days Tracked</p>
-            <p className="text-2xl font-bold text-gray-900">{stats.totalDays}</p>
-          </div>
-          <div className="bg-gray-50 rounded-lg p-4">
-            <p className="text-sm text-gray-600 mb-1">Last 30 Days</p>
-            <p className="text-2xl font-bold text-gray-900">{stats.last30Days}</p>
-          </div>
-          <div className="bg-gray-50 rounded-lg p-4">
-            <p className="text-sm text-gray-600 mb-1">Avg Overtime</p>
-            <p className={`text-xl font-bold ${stats.avgOvertime > 0 ? 'text-red-600' : 'text-green-600'}`}>
-              {stats.avgOvertime > 0 ? `+${formatMinutesAsTime(stats.avgOvertime)}` : 'None'}
-            </p>
-          </div>
-          <div className="bg-gray-50 rounded-lg p-4">
-            <p className="text-sm text-gray-600 mb-1">Total Overtime</p>
-            <p className={`text-xl font-bold ${stats.totalOvertime > 0 ? 'text-red-600' : 'text-green-600'}`}>
-              {stats.totalOvertime > 0 ? `+${formatMinutesAsTime(stats.totalOvertime)}` : 'None'}
-            </p>
-          </div>
-        </div>
-      </Card>
-
-      {suspiciousDays.length > 0 && (
-        <Card className={`bg-gradient-to-br from-amber-50 to-yellow-50 border-2 border-amber-200 ${showMoreStats ? '' : 'hidden'}`}>
-          <h3 className="text-lg font-bold text-gray-900 mb-2 flex items-center gap-2">
-            <AlertTriangle className="w-5 h-5 text-amber-700" />
-            Data Quality
-          </h3>
-          <p className="text-sm text-amber-800 mb-3">
-            These days have unusual time values and can hurt prediction accuracy.
-          </p>
-          <div className="space-y-2">
-            {suspiciousDays.slice(0, 5).map((d) => {
-              let label = String(d.date || '');
-              try {
-                if (d.date && /^\d{4}-\d{2}-\d{2}$/.test(String(d.date))) {
-                  label = format(parseLocalDate(d.date), 'EEE, MMM d');
-                }
-              } catch {}
-
-              return (
-                <div key={String(d.date || Math.random())} className="bg-white/70 rounded-lg p-4 border border-amber-200">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="text-sm font-semibold text-gray-800">{label}</div>
-                    <div className="text-sm text-amber-800">{d.flags.join(' • ')}</div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-          <p className="text-xs text-amber-700 mt-3">
-            Tip: If one of these was a bad/partial day, delete it so it doesn’t poison your averages.
-          </p>
-        </Card>
-      )}
-
-      <Card className={showMoreStats ? '' : 'hidden'}>
-        <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
-          <Package className="w-5 h-5" />
-          Average Mail Volume
-        </h3>
-        <div className="grid grid-cols-3 gap-3">
-          <div className="bg-gray-50 rounded-lg p-4 text-center">
-            <p className="text-sm text-gray-600 mb-1">DPS</p>
-            <p className="text-xl font-bold text-gray-900">{stats.avgDPS}</p>
-          </div>
-          <div className="bg-gray-50 rounded-lg p-4 text-center">
-            <p className="text-sm text-gray-600 mb-1">Flats</p>
-            <p className="text-xl font-bold text-gray-900">{stats.avgFlats.toFixed(1)}</p>
-          </div>
-          <div className="bg-gray-50 rounded-lg p-4 text-center">
-            <p className="text-sm text-gray-600 mb-1">Parcels</p>
-            <p className="text-xl font-bold text-gray-900">{stats.avgParcels}</p>
-          </div>
-        </div>
-      </Card>
-
-      {recordDays && (
-        <Card className={`bg-gradient-to-br from-purple-50 to-pink-50 border-2 border-purple-200 ${showMoreStats ? '' : 'hidden'}`}>
-          <h3 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
-            <Trophy className="w-5 h-5 text-purple-600" />
-            Record Day Performance
-          </h3>
-          <div className="space-y-3">
-            {recordDays.dps.value > 0 && (
-              <div className="bg-white/70 rounded-lg p-4">
-                <div className="flex justify-between items-start">
-                  <div className="flex-1">
-                    <p className="text-sm font-semibold text-gray-700 mb-1">DPS</p>
-                    <p className="text-sm text-gray-600">
-                      {formatRecordDate(recordDays.dps.date)}
-                    </p>
-                  </div>
-                  <p className="text-xl font-bold text-purple-600">
-                    {formatRecordValue(recordDays.dps.value, 'dps')}
-                  </p>
-                </div>
-              </div>
-            )}
-            {recordDays.letters.value > 0 && (
-              <div className="bg-white/70 rounded-lg p-4">
-                <div className="flex justify-between items-start">
-                  <div className="flex-1">
-                    <p className="text-sm font-semibold text-gray-700 mb-1">Letters</p>
-                    <p className="text-sm text-gray-600">
-                      {formatRecordDate(recordDays.letters.date)}
-                    </p>
-                  </div>
-                  <p className="text-xl font-bold text-purple-600">
-                    {formatRecordValue(recordDays.letters.value, 'letters')}
-                  </p>
-                </div>
-              </div>
-            )}
-            {recordDays.flats.value > 0 && (
-              <div className="bg-white/70 rounded-lg p-4">
-                <div className="flex justify-between items-start">
-                  <div className="flex-1">
-                    <p className="text-sm font-semibold text-gray-700 mb-1">Flats</p>
-                    <p className="text-sm text-gray-600">
-                      {formatRecordDate(recordDays.flats.date)}
-                    </p>
-                  </div>
-                  <p className="text-xl font-bold text-purple-600">
-                    {formatRecordValue(recordDays.flats.value, 'flats')}
-                  </p>
-                </div>
-              </div>
-            )}
-            {recordDays.packages.value > 0 && (
-              <div className="bg-white/70 rounded-lg p-4">
-                <div className="flex justify-between items-start">
-                  <div className="flex-1">
-                    <p className="text-sm font-semibold text-gray-700 mb-1">Packages</p>
-                    <p className="text-sm text-gray-600">
-                      {formatRecordDate(recordDays.packages.date)}
-                    </p>
-                  </div>
-                  <p className="text-xl font-bold text-purple-600">
-                    {formatRecordValue(recordDays.packages.value, 'packages')}
-                  </p>
-                </div>
-              </div>
-            )}
-            {recordDays.parcels.value > 0 && (
-              <div className="bg-white/70 rounded-lg p-4">
-                <div className="flex justify-between items-start">
-                  <div className="flex-1">
-                    <p className="text-sm font-semibold text-gray-700 mb-1">Parcels</p>
-                    <p className="text-sm text-gray-600">
-                      {formatRecordDate(recordDays.parcels.date)}
-                    </p>
-                  </div>
-                  <p className="text-xl font-bold text-purple-600">
-                    {formatRecordValue(recordDays.parcels.value, 'parcels')}
-                  </p>
-                </div>
-              </div>
-            )}
-            {recordDays.spurs.value > 0 && (
-              <div className="bg-white/70 rounded-lg p-4">
-                <div className="flex justify-between items-start">
-                  <div className="flex-1">
-                    <p className="text-sm font-semibold text-gray-700 mb-1">SPRs</p>
-                    <p className="text-sm text-gray-600">
-                      {formatRecordDate(recordDays.spurs.date)}
-                    </p>
-                  </div>
-                  <p className="text-xl font-bold text-purple-600">
-                    {formatRecordValue(recordDays.spurs.value, 'spurs')}
-                  </p>
-                </div>
-              </div>
-            )}
-          </div>
-        </Card>
-      )}
-
-      {/* Recent History removed */}
       </div>
     </>
   );

@@ -2,16 +2,19 @@
 // Pins for the per-route Stats panel (checklist item 102, Build 1,
 // build .100). Team memo: team-review-route-stats-and-history-tab-
 // 2026-12-30.md. Dana's word Dec 30, 2026: "On the route stat in
-// history idea, yeah, let's start building." Build 1 only: a Stats
+// history idea, yeah, let's start building." Build 1: a Stats
 // button on every route card opening that route's own stats screen
-// WITHOUT switching the active route. The History rename (Build 2)
-// is not in this build and nothing here touches the Stats tab's
-// structure or any pay computation.
+// WITHOUT switching the active route.
+// Build 2 (2026.12.101) then made this panel the ONLY home of the
+// route-level cards: the History tab (the renamed Stats tab) no
+// longer runs the shared summary or composition at all, so the
+// panel-to-tab agreement Build 1 pinned is now guaranteed by there
+// being exactly one surface that computes them.
 //
 // What is pinned:
-//  1. The panel's figures ARE the Stats tab's computations. The two
-//     computations moved into utils/routePanelStats.js and both
-//     surfaces call them; a pinned 12-day history replays the
+//  1. The panel's figures ARE the established computations. The two
+//     computations live in utils/routePanelStats.js; a pinned
+//     12-day history replays the
 //     figures by hand (722 mean, help-adjusted street with the
 //     day's lunch out, 744 median as the typical with the plain
 //     mean beside it, and the composition total as their sum).
@@ -19,11 +22,11 @@
 //     route card beside Edit/Delete and opens the panel from local
 //     state; the panel never touches the route store (no
 //     switchToRoute, no store history load), loads the route's
-//     latest 90 rows the same way Stats does, carries the standing
+//     latest 90 rows, carries the standing
 //     line "Your days on this route.", labels the PM typical and
 //     its average, puts a day count on every figure, and reads
 //     "still learning, N of 10 days" under MIN_DAYS_FOR_MODEL.
-//  3. What's New 2026.12.100 on top.
+//  3. What's New 2026.12.101 on top.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -101,7 +104,7 @@ console.log('route stats panel figures ok');
   assert.ok(!panel.includes('switchToRoute'), 'the panel cannot switch the active route');
   assert.ok(!panel.includes('loadRouteHistory'), 'the panel never runs the store history load');
   assert.ok(panel.includes('getRouteHistory(route.id, 90)'),
-    'the panel loads the route\'s latest 90 rows, the identical load Stats uses');
+    'the panel loads the route\'s latest 90 rows, the established load');
   assert.ok(panel.includes('computeRouteStatsSummary(rows, {'),
     'the panel runs the shared stats summary');
   assert.ok(panel.includes('computeAverageTimes(rows, {'),
@@ -122,13 +125,13 @@ console.log('route stats panel figures ok');
     'item 100\'s landing spot under Average Route Time is marked, and none of it is built');
 
   const statsScreen = read('src/components/screens/StatsScreen.jsx');
-  assert.ok(statsScreen.includes('computeRouteStatsSummary(history, {'),
-    'the Stats tab runs the same shared summary on its history');
-  assert.ok(statsScreen.includes('computeAverageTimes(history, {'),
-    'the Stats tab runs the same shared composition on its history');
+  assert.ok(!statsScreen.includes('computeRouteStatsSummary'),
+    'the History tab no longer runs the shared summary (Build 2: the panel is its only home)');
+  assert.ok(!statsScreen.includes('computeAverageTimes'),
+    'the History tab no longer runs the shared composition (Build 2)');
 }
 console.log('route stats panel wiring ok');
 
 // --- 3. What's New ---------------------------------------------------
-assert.equal(RELEASES[0].id, '2026.12.100', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.101', "What's New entry for the current build is on top");
 console.log('route stats panel whats-new ok');

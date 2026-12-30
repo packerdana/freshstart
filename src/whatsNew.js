@@ -10,6 +10,18 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.101',
+    date: 'December 30, 2026',
+    title: 'The Stats tab is now History, and it covers every route',
+    bullets: [
+      'The bottom tab that said Stats now says History. Same place, same tab, new name, because what lives there is your days.',
+      'History now shows every logged day on every route you have a record for, in one list, and each day shows its own route number. Work route 25 on Monday and route 30 on Tuesday and both days sit in the same list, labeled.',
+      'The pay cards are still on History: This workweek so far, Hours by week, and Paycheck. They still count the days logged on the route you have selected, and each card now names that route so the scope is plain. The pay math did not change.',
+      'The route numbers moved. What moves your street time, Average Times, Prediction Accuracy, how often a route goes over 8, and the rest now live on the Stats button on each route card on the Routes tab, one panel per route.',
+      'One card is gone for good: the second card that was also titled Average Times, with different math behind it. Its street times by day type now sit with the route\'s own street numbers on that route\'s panel.',
+    ],
+  },
+  {
     id: '2026.12.100',
     date: 'December 30, 2026',
     title: 'Every route now has its own stats',

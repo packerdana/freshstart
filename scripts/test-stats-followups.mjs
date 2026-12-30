@@ -52,15 +52,19 @@ assert.ok(RELEASES.some((r) => r.id === '2026.12.52'), 'What\'s New carries the 
 // --- 1. StatsScreen lunch sites run on the unified gross ---------
 // Build .100 (checklist item 102) moved the average-day composition
 // out of StatsScreen into utils/routePanelStats.js, shared with the
-// per-route Stats panel; StatsScreen calls the shared function.
-// The pins below follow the composition to its new home and pin
-// that StatsScreen still runs on it.
+// per-route Stats panel. Build 2 (2026.12.101) moved the call site
+// itself: the History tab no longer runs the composition at all,
+// and the panel runs it on the route it is opened for. The pins
+// below follow the composition to its one remaining home.
 const statsScreen = read('src/components/screens/StatsScreen.jsx');
+const panelScreen = read('src/components/screens/RouteStatsScreen.jsx');
 const panelStats = read('src/utils/routePanelStats.js');
-assert.ok(statsScreen.includes('computeAverageTimes } from \'../../utils/routePanelStats\''),
-  'StatsScreen imports the shared composition from routePanelStats');
-assert.ok(statsScreen.includes('computeAverageTimes(history, {'),
-  'StatsScreen runs the shared composition on its history');
+assert.ok(panelScreen.includes('computeAverageTimes } from \'../../utils/routePanelStats\''),
+  'the panel imports the shared composition from routePanelStats');
+assert.ok(panelScreen.includes('computeAverageTimes(rows, {'),
+  'the panel runs the shared composition on its route rows');
+assert.ok(!statsScreen.includes('computeAverageTimes'),
+  'the History tab no longer runs the composition (Build 2)');
 assert.ok(panelStats.includes('grossDayMinutes'), 'routePanelStats imports grossDayMinutes');
 assert.equal(
   (panelStats.match(/grossMinutes: grossDayMinutes\(/g) || []).length, 1,
@@ -130,7 +134,8 @@ console.log('item 2 (3996 card paid path) ok');
 // --- 3. The average-day 744 block follows .38 ----------------------
 // The block moved with the composition into routePanelStats.js in
 // build .100; the pins follow it, and the P85 cushion label stays
-// pinned where the card renders it, in StatsScreen.
+// pinned where the card renders it, on the per-route Stats panel
+// since Build 2 (2026.12.101).
 assert.ok(panelStats.includes('typicalPmOfficeMinutes(days)'),
   'the average-day block reads typicalPmOfficeMinutes');
 assert.ok(panelStats.includes('typicalPmOfficeMinutes } from \'./paidCrossings.js\''),
@@ -143,7 +148,7 @@ assert.ok(!statsScreen.includes('Math.ceil(0.85 * sorted.length)'),
   'the inline P85 computation is gone from StatsScreen');
 assert.ok(!panelStats.includes('Math.ceil(0.85 * sorted.length)'),
   'the inline P85 computation is not in the shared composition');
-assert.ok(statsScreen.includes('P85 cushion'), 'P85 is labeled as the cushion');
+assert.ok(panelScreen.includes('P85 cushion'), 'P85 is labeled as the cushion');
 assert.ok(panelStats.includes('pm744Used: pmTypical.used'),
   'the composition builds on the median (typicalPmOfficeMinutes used)');
 console.log('item 3 (average-day 744 median) ok');
@@ -230,11 +235,11 @@ console.log('item 4 (accuracy report capture grading) ok');
   const recordService = read('src/services/recordStatsService.js');
   assert.ok(recordService.includes('day.exclude_from_averages || day.excludeFromAverages'),
     'calculateRecordDays skips excluded days under both flag spellings');
-  const pkgIdx = statsScreen.indexOf('recordDays.packages');
-  const parcelsIdx = statsScreen.indexOf('recordDays.parcels');
+  const pkgIdx = panelScreen.indexOf('recordDays.packages');
+  const parcelsIdx = panelScreen.indexOf('recordDays.parcels');
   assert.ok(pkgIdx > -1, 'the Record Day card renders the Packages line');
   assert.ok(pkgIdx < parcelsIdx, 'the Packages line sits before the Parcels line');
-  assert.ok(statsScreen.includes("formatRecordValue(recordDays.packages.value, 'packages')"),
+  assert.ok(panelScreen.includes("formatRecordValue(recordDays.packages.value, 'packages')"),
     'the Packages line formats through the packages category');
 
   // What's New 2026.12.64 pinned, no em dashes.
