@@ -20,7 +20,7 @@ import { buildStartRouteSnapshot } from '../../utils/startRouteSnapshot';
 import { streetAccumulatedSeconds, streetDisplaySeconds } from '../../utils/streetClock';
 import LoadForkModal from '../shared/LoadForkModal';
 import { FORK_START_ROUTE_FLAG, FORK_START_ROUTE_MAX_AGE_MS, FOCUS_STREET_STRIP_FLAG } from '../../utils/loadFork';
-import { hasLoadSessionToday } from '../../utils/loadDay';
+import { hasLoadSessionToday, loadCountPrefill } from '../../utils/loadDay';
 import { resolveCompletionClockOut } from '../../utils/completionClockOut';
 import { applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
 import { eodReviewPauseSlots } from '../../utils/endOfTour';
@@ -63,7 +63,7 @@ import { findOrphanedStreetDays } from '../../services/recoveredDayService';
 import { orphanSnoozeKey, isOrphanSnoozed } from '../../utils/recoveredDay';
 import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { activeDayFlags, applyFlagToggle, canAddDayFlag, isUsuallyOn, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX } from '../../utils/dayFlags';
-import { learnedSprShare, autoSplitPackages, normalizeSprHandling, splitSourceFor, parcelsPatchForLoadCount } from '../../utils/sprSplit';
+import { learnedSprShare, autoSplitPackages, normalizeSprHandling, splitSourceFor, scannerTotalPatchForValue } from '../../utils/sprSplit';
 
 /** @param {{ onOpenWaypoints?: () => void }} [props] */
 export default function TodayScreen({ onOpenWaypoints } = {}) {
@@ -140,6 +140,11 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // tap lands the carrier on, same treatment as highlight744.
   const [highlightStreet, setHighlightStreet] = useState(false);
   const [officePackageCount, setOfficePackageCount] = useState('');
+  // Build .93 (checklist item 94): until the carrier types
+  // in the Office load card's count box, the box shows a
+  // prefill (see officeCountShown below); this flag marks
+  // that the shown number is now the carrier's own typing.
+  const [officeCountEdited, setOfficeCountEdited] = useState(false);
   const [officeExpectedMins, setOfficeExpectedMins] = useState(null);
   const [officeExpectedPool, setOfficeExpectedPool] = useState(null);
   const [showLoadFork, setShowLoadFork] = useState(false);
@@ -1298,26 +1303,51 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
+  // The Office load card's count-box prefill (build .93,
+  // checklist item 94, the other half of Dana's "either one
+  // should update"): the latest load count entered today
+  // wins when there is one (the .69 latest-total rule: a
+  // second load starts from the day's standing total);
+  // otherwise today's scanner total, when one is entered,
+  // so a total typed into Morning Inputs is already sitting
+  // in the box. The carrier can always type over it, and
+  // starting the load uses the number the box shows.
+  const officeCountPrefill = loadCountPrefill(loadDay, getLocalDateString(), todayInputs.scannerTotal);
+  const officeCountShown = officeCountEdited
+    ? officePackageCount
+    : officeCountPrefill > 0
+      ? String(officeCountPrefill)
+      : '';
+
   const handleOfficeStartLoadTruck = async () => {
-    const count = parseInt(officePackageCount, 10);
+    const count = parseInt(officeCountShown, 10);
     if (await startLoadTruck(count)) {
       setOfficePackageCount('');
-      // Load count -> Morning Inputs parcels (build .90,
-      // checklist item 90, Dana, Dec 29, 2026): the count
-      // typed at the truck is the Parcels number under
-      // Morning Inputs, so starting a load writes it there
-      // too, one entry instead of two. The patch is the
-      // Parcels field's own patch (utils/sprSplit) and it
-      // rides the field's own save path, updateTodayInputs
-      // plus the volumes autosave, so the day's row, the
-      // frozen-capture inputs, and the street model's
-      // parcel volume all read the one number. A second
-      // load replaces it with the new total (the .69 rule).
-      // The Timers door does the same from its own start
-      // handler. Nothing writes back the other way: a hand
-      // edit in Morning Inputs stands until the next load
-      // start, which is the carrier's own fresh entry.
-      const patch = parcelsPatchForLoadCount(todayInputs, count);
+      setOfficeCountEdited(false);
+      // Load count -> Morning Inputs SCANNER TOTAL (build
+      // .93, checklist item 94). Dana phone-checked build
+      // .90, which wrote the count into parcels, and
+      // corrected what the count is: his total package
+      // number, parcels and SPRs together, the number the
+      // scanner gives him. So the start writes today's
+      // scannerTotal through the Scanner Total field's own
+      // patch (scannerTotalPatchForValue, utils/sprSplit),
+      // exactly as if the carrier had typed the number into
+      // the field: with no manual split the total auto-splits
+      // at the learned share; with a manual split the
+      // carrier's parcels are kept and SPRs take the
+      // remainder of the new total. The load path names
+      // neither parcels nor sprs itself, so it cannot land
+      // the day anywhere a typed total would not. It rides
+      // the field's own save path (updateTodayInputs plus
+      // the volumes autosave), so the day's row, the
+      // frozen-capture inputs, and every derived consumer
+      // read the one number. A second load's count replaces
+      // the total, never adds (the .69 rule). A refused
+      // count (the store's boolean) syncs nothing, and
+      // nothing syncs on load end or on a recovered load:
+      // this handler is the only road in.
+      const patch = scannerTotalPatchForValue(todayInputs, count, sprShare.share);
       updateTodayInputs(patch);
       scheduleVolumesAutosave({ ...todayInputs, ...patch });
     }
@@ -2854,46 +2884,22 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
             type="number"
             value={todayInputs.scannerTotal || ''}
             onChange={(e) => {
-              const value = parseInt(e.target.value) || 0;
-
-              if (value <= 0) {
-                updateTodayInputs({
-                  scannerTotal: 0,
-                  parcels: 0,
-                  sprs: 0,
-                  packagesManuallyUpdated: false,
-                });
-                return;
-              }
-
-              // If the user already manually set parcels, keep parcels and recompute SPRs as the remainder.
-              const existingParcels = parseInt(todayInputs.parcels, 10) || 0;
-              const hasManualSplit = !!todayInputs.packagesManuallyUpdated;
-
-              if (hasManualSplit && existingParcels > 0) {
-                const parcels = Math.min(existingParcels, value);
-                const sprs = Math.max(0, value - parcels);
-                updateTodayInputs({
-                  scannerTotal: value,
-                  parcels,
-                  sprs,
-                  packagesManuallyUpdated: true,
-                });
-                return;
-              }
-
-              // Default auto-split: the route's learned SPR share
-              // (utils/sprSplit), not a flat percentage for every
-              // route. Until the carrier enters a parcel count the
-              // split is an estimate, and the breakdown below says
-              // so on both lines.
-              const { sprs, parcels } = autoSplitPackages(value, sprShare.share);
-              updateTodayInputs({
-                scannerTotal: value,
-                sprs,
-                parcels,
-                packagesManuallyUpdated: false,
-              });
+              // The patch for setting the day's scanner total
+              // lives in utils/sprSplit (scannerTotalPatchForValue)
+              // and is shared verbatim with the Load Truck start
+              // (build .93, checklist item 94): typing a total
+              // here and starting a load with that count land
+              // the day in exactly the same state. Its rules,
+              // unchanged from when this handler computed them
+              // inline: a cleared total zeroes the split; with
+              // a manual split on the day, parcels are kept and
+              // SPRs recompute as the remainder; otherwise the
+              // total auto-splits at the route's learned share
+              // and the split stays an estimate until the
+              // carrier enters a parcel count.
+              updateTodayInputs(
+                scannerTotalPatchForValue(todayInputs, parseInt(e.target.value) || 0, sprShare.share)
+              );
             }}
             placeholder="103"
             helperText="Enter total packages (parcels + SPRs)"
@@ -3700,8 +3706,11 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
                 type="number"
                 min="1"
                 placeholder="Enter total packages"
-                value={officePackageCount}
-                onChange={(e) => setOfficePackageCount(e.target.value)}
+                value={officeCountShown}
+                onChange={(e) => {
+                  setOfficeCountEdited(true);
+                  setOfficePackageCount(e.target.value);
+                }}
               />
               {hasLoadSessionToday(loadDay, getLocalDateString()) && (
                 <p className="text-xs text-gray-500">
@@ -3711,7 +3720,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               <Button
                 onClick={handleOfficeStartLoadTruck}
                 className="w-full bg-green-600 hover:bg-green-700"
-                disabled={!officePackageCount || parseInt(officePackageCount, 10) <= 0}
+                disabled={!officeCountShown || parseInt(officeCountShown, 10) <= 0}
               >
                 Start Loading Timer
               </Button>

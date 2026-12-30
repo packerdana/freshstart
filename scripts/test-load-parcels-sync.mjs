@@ -1,30 +1,39 @@
 #!/usr/bin/env node
-// Pins for the load count -> Morning Inputs parcels sync
-// (build .90, checklist item 90; Dana, Dec 29, 2026: "in
-// the Load Truck timer, when you put in the package count,
-// that also updates the packages on the scanner total
-// under morning inputs"). The count typed at the truck IS
-// the Parcels number under Morning Inputs, so a load start
-// writes it there too: one entry instead of two. (Build .92
-// note: the sync has ONE door since the Timers tab slimmed
-// to Breaks: the .88 Office card. The Timers door's
-// write-through retired with the tab; the pins below now
-// pin the Office door and the Timers door's absence.)
-// The scanner total is a different number (parcels + SPRs
-// off the scanner) and is never written by this path; SPRs
-// keep deriving from it. The sync is one-way and hangs off
-// the start-tap handler only, so a hand edit in Morning
-// Inputs stands, and a recovered load (restored state, no
-// start tap) never re-writes parcels.
+// Pins for the load count -> Morning Inputs SCANNER TOTAL
+// sync (build .93, checklist item 94). Dana phone-checked
+// build .90, which wrote the load count into parcels, and
+// corrected what the count IS, verbatim substance: "I want
+// to be able to put my total package number into the load
+// truck timer. And then have that total packages go into
+// the scanner total because those are all just packages,
+// parcels and SPRs. So it's not going to screw up the
+// manual split."
+//
+// He is right, and the mechanism is the pin: the load start
+// writes today's scannerTotal through the Scanner Total
+// field's OWN patch (scannerTotalPatchForValue in
+// utils/sprSplit), the same computation the field's change
+// handler runs, so the downstream parcels/sprs are whatever
+// manual total entry produces today, in each split mode.
+// The .90 parcels patch (parcelsPatchForLoadCount) is
+// retired: removed from sprSplit, no call sites, and the
+// load path names neither parcels nor sprs itself.
+//
+// The reverse half: when the Office card's count box is
+// shown, it comes up pre-filled, the latest load count
+// entered today winning over today's scanner total (the .69
+// latest-total rule), and starting the load uses the number
+// the box shows.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import {
-  parcelsPatchForLoadCount,
+  scannerTotalPatchForValue,
   splitSourceFor,
 } from '../src/utils/sprSplit.js';
+import { loadCountPrefill } from '../src/utils/loadDay.js';
 import { RELEASES } from '../src/whatsNew.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -33,6 +42,7 @@ const read = (p) => readFileSync(join(root, p), 'utf8');
 const today = read('src/components/screens/TodayScreen.jsx');
 const breaks = read('src/components/screens/BreaksScreen.jsx');
 const store = read('src/stores/breakStore.js');
+const sprSplit = read('src/utils/sprSplit.js');
 const volumesService = read('src/services/todayVolumesService.js');
 
 const bodyOf = (src, marker) => {
@@ -48,118 +58,146 @@ const between = (src, from, to) => {
   return src.slice(a, b);
 };
 
-/* ---- The patch, behaviorally: the Parcels field's own patch ---- */
+/* ---- The field's own patch, behaviorally, in each split mode ---- */
 
-// With a scanner total on the day: parcels take the count,
-// SPRs take the remainder, and the split is marked entered.
+// Estimated mode (no parcels entered yet): the total lands
+// and auto-splits at the given share; the mark stays
+// estimated. 103 at a 50 percent share: SPRs round to 52,
+// parcels take the remainder 51, and the two add back to
+// the total typed.
 assert.deepEqual(
-  parcelsPatchForLoadCount({ scannerTotal: 103, parcels: 40, sprs: 63 }, 55),
-  { parcels: 55, sprs: 48, packagesManuallyUpdated: true },
-  'with a scanner total, the count becomes parcels and SPRs take the remainder',
+  scannerTotalPatchForValue({ scannerTotal: 0, parcels: 0, sprs: 0, packagesManuallyUpdated: false }, 103, 0.5),
+  { scannerTotal: 103, sprs: 52, parcels: 51, packagesManuallyUpdated: false },
+  'estimated mode: the total auto-splits at the learned share',
 );
 
-// A count past the total floors SPRs at zero; parcels are
-// NOT clamped to the total (the field never clamps either).
+// Entered mode (the carrier typed parcels by hand): the
+// manual parcels are KEPT and SPRs recompute as the
+// remainder of the new total. The manual split is never
+// re-estimated: this is the whole of Dana's claim.
 assert.deepEqual(
-  parcelsPatchForLoadCount({ scannerTotal: 50 }, 62),
-  { parcels: 62, sprs: 0, packagesManuallyUpdated: true },
-  'a count past the total floors SPRs at zero and never clamps parcels',
+  scannerTotalPatchForValue({ scannerTotal: 90, parcels: 40, sprs: 50, packagesManuallyUpdated: true }, 103, 0.5),
+  { scannerTotal: 103, parcels: 40, sprs: 63, packagesManuallyUpdated: true },
+  'entered mode: parcels kept, SPRs take the remainder of the new total',
 );
 
-// With no scanner total yet, only parcels moves: no SPRs
-// key, no manual mark, exactly a parcels-only field entry.
-const noTotal = parcelsPatchForLoadCount({ scannerTotal: 0, sprs: 0 }, 30);
-assert.deepEqual(noTotal, { parcels: 30 }, 'with no scanner total, only parcels is patched');
-assert.ok(!('sprs' in noTotal) && !('packagesManuallyUpdated' in noTotal), 'the no-total patch carries nothing else');
-
-// The count REPLACES, never adds (the .69 latest-total
-// rule): patching a day that already carries parcels yields
-// the new count, not a sum.
-assert.equal(
-  parcelsPatchForLoadCount({ scannerTotal: 200, parcels: 90, sprs: 110 }, 120).parcels,
-  120,
-  'a second load replaces parcels with the new total',
+// Entered mode with parcels past the new total: parcels
+// clamp to the total and SPRs floor at zero, exactly as
+// the field's own entry clamps.
+assert.deepEqual(
+  scannerTotalPatchForValue({ scannerTotal: 130, parcels: 120, sprs: 10, packagesManuallyUpdated: true }, 100, 0.5),
+  { scannerTotal: 100, parcels: 100, sprs: 0, packagesManuallyUpdated: true },
+  'entered mode: parcels clamp to the new total, SPRs floor at zero',
 );
 
-// The scanner total is never in the patch, in any shape.
-for (const inputs of [{ scannerTotal: 103 }, { scannerTotal: 0 }, {}, null, undefined]) {
-  assert.ok(!('scannerTotal' in parcelsPatchForLoadCount(inputs, 25)), 'the patch never writes scannerTotal');
-}
+// A second load REPLACES the total, never adds (the .69
+// rule), and an estimated day re-splits at the share.
+const replaced = scannerTotalPatchForValue({ scannerTotal: 90, parcels: 45, sprs: 45, packagesManuallyUpdated: false }, 120, 0.5);
+assert.equal(replaced.scannerTotal, 120, 'a second load replaces the scanner total, never adds');
+assert.deepEqual([replaced.parcels, replaced.sprs], [60, 60], 'the replaced total re-splits at the share');
 
-// The saved split source reads entered either way, the
-// same as a hand-typed parcels entry.
+// The zero branch is the field's own clear. The load path
+// never reaches it (the store refuses a count of zero or
+// less and the handler gates on the awaited boolean).
+assert.deepEqual(
+  scannerTotalPatchForValue({ scannerTotal: 90, parcels: 40, sprs: 50, packagesManuallyUpdated: true }, 0, 0.5),
+  { scannerTotal: 0, parcels: 0, sprs: 0, packagesManuallyUpdated: false },
+  'a zero total clears the split, the field\'s own behavior',
+);
+
+// The saved split source follows the patch, as it follows
+// a typed total: estimated stays estimated, entered stays
+// entered.
 assert.equal(
-  splitSourceFor({ scannerTotal: 103, ...parcelsPatchForLoadCount({ scannerTotal: 103 }, 55) }),
+  splitSourceFor(scannerTotalPatchForValue({}, 103, 0.5)),
+  'estimated',
+  'a load count on an untouched day saves as estimated, like a typed total',
+);
+assert.equal(
+  splitSourceFor(scannerTotalPatchForValue({ parcels: 40, packagesManuallyUpdated: true }, 103, 0.5)),
   'entered',
-  'with a total, the load-count split saves as entered',
-);
-assert.equal(
-  splitSourceFor({ scannerTotal: 0, ...parcelsPatchForLoadCount({}, 30) }),
-  'entered',
-  'a parcels-only load count saves as entered, like a parcels-only field entry',
+  'a load count on a manual-split day saves as entered, like a typed total',
 );
 
-/* ---- The field the helper mirrors (TodayScreen Parcels input) ---- */
+/* ---- The .90 parcels patch is retired ---- */
 
-const fieldBlock = between(today, 'id="today-parcels-input"', 'Safety/Training (min)');
-assert.ok(fieldBlock.includes('const newSprs = Math.max(0, scannerTotal - numValue);'), 'the Parcels field still computes SPRs as the remainder of the total');
-assert.ok(fieldBlock.includes('parcels: numValue') && fieldBlock.includes('sprs: newSprs') && fieldBlock.includes('packagesManuallyUpdated: true'), 'the Parcels field patch shape the helper mirrors is unchanged');
-assert.ok(fieldBlock.includes("handleInputChange('parcels', e.target.value)"), 'with no scanner total the field still routes through the plain input change');
+assert.ok(!sprSplit.includes('export function parcelsPatchForLoadCount'), 'parcelsPatchForLoadCount is removed from sprSplit');
+assert.ok(!today.includes('parcelsPatchForLoadCount'), 'TodayScreen no longer imports or calls the parcels patch');
+assert.ok(!breaks.includes('parcelsPatchForLoadCount'), 'the Breaks tab never had it and still does not');
 
-/* ---- The shared payload builder carries every autosave field ---- */
+/* ---- Both writers run the one patch ---- */
+
+assert.ok(
+  today.includes('scannerTotalPatchForValue(todayInputs, parseInt(e.target.value) || 0, sprShare.share)'),
+  'the Scanner Total field runs the shared patch',
+);
+const officeStart = bodyOf(today, 'const handleOfficeStartLoadTruck');
+assert.ok(officeStart.includes('scannerTotalPatchForValue(todayInputs, count, sprShare.share)'), 'the load start runs the same shared patch');
+assert.ok(officeStart.includes('await startLoadTruck(count)'), 'the load start awaits the store start, so a refused count syncs nothing');
+assert.ok(officeStart.includes('updateTodayInputs(patch)'), 'the load start updates the store like the field does');
+assert.ok(officeStart.includes('scheduleVolumesAutosave({ ...todayInputs, ...patch })'), 'the load start rides the volumes autosave like the field does');
+
+// The load path names neither parcels nor sprs as patch
+// keys: every parcels/sprs figure downstream comes out of
+// the shared patch, never out of the handler.
+assert.ok(!officeStart.includes('parcels:') && !officeStart.includes('sprs:'), 'the load handler builds no parcels or sprs patch keys itself');
+assert.ok(!officeStart.includes('dailyLog'), 'the load handler never names the frozen capture');
+
+/* ---- The shared payload builder still mirrors the autosave ---- */
 
 const autosavePayload = between(today, 'const payload = {', 'pendingVolumesPayloadRef.current = payload;');
 const autosaveKeys = [...autosavePayload.matchAll(/^\s{6}([a-zA-Z]+):/gm)].map((m) => m[1]).sort();
 const builderBody = between(volumesService, 'export function todayVolumesPayload', '\n}\n');
 const builderKeys = [...builderBody.matchAll(/^\s{4}([a-zA-Z]+)(?::|,)/gm)].map((m) => m[1]).sort();
 assert.deepEqual(builderKeys, autosaveKeys, 'todayVolumesPayload builds exactly the field list the volumes autosave sends');
-assert.ok(builderBody.includes('scannerTotal: inputs.scannerTotal || 0'), 'the builder carries the scanner total through from the inputs, unchanged');
-assert.ok(builderBody.includes('parcels: inputs.parcels || 0'), 'the builder takes parcels from the merged inputs');
-
-/* ---- The Office door: the field's own save path ---- */
-
-const officeStart = bodyOf(today, 'const handleOfficeStartLoadTruck');
-assert.ok(officeStart.includes('await startLoadTruck(count)'), 'the Office start awaits the store start, so a refused count syncs nothing');
-assert.ok(officeStart.includes('parcelsPatchForLoadCount(todayInputs, count)'), 'the Office door patches parcels from its own inputs');
-assert.ok(officeStart.includes('updateTodayInputs(patch)'), 'the Office door updates the store like the field does');
-assert.ok(officeStart.includes('scheduleVolumesAutosave({ ...todayInputs, ...patch })'), 'the Office door rides the volumes autosave like the field does');
-
-/* ---- The Timers door is retired (build .92) ---- */
-
-// The slimmed Breaks tab carries no load start, no sync,
-// and no patch call. The payload builder stays in the
-// service (its parity with the autosave is pinned above);
-// it simply has no write-through caller on this tab now.
-assert.ok(!breaks.includes('parcelsPatchForLoadCount'), 'the Breaks tab never builds the parcels patch (build .92)');
-assert.ok(!breaks.includes('syncLoadCountToParcels'), 'the Timers write-through sync is gone with the tab (build .92)');
-assert.ok(!breaks.includes('upsertTodayVolumes'), 'the Breaks tab writes no volumes rows (build .92)');
-assert.ok(!breaks.includes('handleStartLoadTruck'), 'the Breaks tab starts no load (build .92)');
+assert.ok(builderBody.includes('scannerTotal: inputs.scannerTotal || 0'), 'the builder carries the scanner total through from the inputs');
 
 /* ---- One-way, start-tap only ---- */
 
-// Exactly one patch call, at the Office load start, and
-// none in the store: the store never writes Morning
-// Inputs, end paths never touch parcels, and a restored
-// load (no start tap) has no path to the patch at all.
-assert.equal(today.split('parcelsPatchForLoadCount(').length - 1, 1, 'TodayScreen calls the patch exactly once, at the Office load start');
-assert.equal(breaks.split('parcelsPatchForLoadCount(').length - 1, 0, 'BreaksScreen never calls the patch (build .92)');
-assert.ok(!store.includes('parcelsPatchForLoadCount'), 'breakStore never builds the parcels patch');
+assert.equal(today.split('scannerTotalPatchForValue(').length - 1, 2, 'the patch runs exactly twice in TodayScreen: the field and the load start');
+assert.ok(!store.includes('scannerTotalPatchForValue') && !store.includes('parcelsPatchForLoadCount'), 'breakStore builds no Morning Inputs patch');
 assert.ok(!store.includes('updateTodayInputs'), 'breakStore never writes todayInputs');
 const storeEnd = between(store, 'endLoadTruck: async', '=== PACKAGE PICKUP TIMER');
-assert.ok(!storeEnd.includes('parcels'), 'ending a load never touches parcels');
-assert.ok(!bodyOf(today, 'const handleOfficeEndLoadTruck').includes('parcels'), 'the Office end handler never touches parcels');
-
-// A refused count starts nothing and syncs nothing: the
-// store's own refusal is intact, and the Office door gates
-// on its awaited result (asserted above).
+assert.ok(!storeEnd.includes('scannerTotal') && !storeEnd.includes('parcels'), 'ending a load never touches the scanner total or parcels');
+assert.ok(!bodyOf(today, 'const handleOfficeEndLoadTruck').includes('scannerTotalPatch'), 'the Office end handler never runs the patch');
 const storeStart = between(store, 'startLoadTruck: async', 'endLoadTruck: async');
-assert.ok(storeStart.includes('if (!packageCount || packageCount <= 0)'), 'the store still refuses a missing or zero count');
+assert.ok(storeStart.includes('if (!packageCount || packageCount <= 0)'), 'the store still refuses a missing or zero count, so an invalid count syncs nothing');
+
+/* ---- The reverse prefill, behaviorally ---- */
+
+const TODAY = '2026-12-29';
+const loadDay = (over = {}) => ({ date: TODAY, packageCount: 87, totalSeconds: 600, totalMinutes: 10, sessions: 1, ...over });
+
+// A load count entered today wins over the scanner total:
+// the .69 latest-total rule, so a second load starts from
+// the day's standing total.
+assert.equal(loadCountPrefill(loadDay(), TODAY, 103), 87, 'a load count entered today wins the box');
+// No load today: the typed scanner total fills the box.
+assert.equal(loadCountPrefill(null, TODAY, 103), 103, 'with no load today, the scanner total fills the box');
+// Yesterday's load is not today's prefill.
+assert.equal(loadCountPrefill(loadDay({ date: '2026-12-28' }), TODAY, 103), 103, 'a load from another day does not prefill');
+// Nothing entered anywhere: the box comes up empty.
+assert.equal(loadCountPrefill(null, TODAY, 0), 0, 'with nothing entered, there is no prefill');
+assert.equal(loadCountPrefill(loadDay(), TODAY, 0), 87, 'the load count prefills even with no scanner total yet');
+
+/* ---- The prefill wiring ---- */
+
+assert.ok(today.includes('const officeCountPrefill = loadCountPrefill(loadDay, getLocalDateString(), todayInputs.scannerTotal);'), 'the card derives its prefill from the day\'s load record and scanner total');
+assert.ok(today.includes('const officeCountShown = officeCountEdited'), 'the box shows the carrier\'s typing once they type');
+assert.ok(today.includes('value={officeCountShown}'), 'the count box renders the shown number');
+assert.ok(today.includes('setOfficeCountEdited(true);'), 'typing in the box marks it edited');
+assert.ok(officeStart.includes('const count = parseInt(officeCountShown, 10);'), 'starting the load uses the number the box shows');
+assert.ok(officeStart.includes("setOfficePackageCount('');") && officeStart.includes('setOfficeCountEdited(false);'), 'a successful start resets the box to derive afresh');
+assert.ok(today.includes('disabled={!officeCountShown || parseInt(officeCountShown, 10) <= 0}'), 'the Start button gates on the shown number');
 
 /* ---- What's New ---- */
 
-assert.equal(RELEASES[0].id, '2026.12.92', "What's New entry for the current build is on top");
-const own = RELEASES.find((r) => r.id === '2026.12.90');
-assert.ok(own, 'the 2026.12.90 release entry is in the list');
-assert.ok(own.bullets.some((b) => b.includes('Parcels')), 'the release notes name the Parcels fill-in');
+assert.equal(RELEASES[0].id, '2026.12.93', "What's New entry for the current build is on top");
+const own = RELEASES.find((r) => r.id === '2026.12.93');
+assert.ok(own, 'the 2026.12.93 release entry is in the list');
+assert.ok(own.bullets.some((b) => b.includes('Scanner Total')), 'the release notes name the Scanner Total fill-in');
+for (const b of own.bullets) {
+  assert.ok(!b.includes('—'), 'no em dashes in the release bullets');
+}
 
-console.log('load-parcels-sync ok');
+console.log('load-scanner-sync ok: the load count writes the scanner total through the field\'s own patch in both split modes, replaces never adds, and the count box pre-fills with the load count first, then the scanner total');

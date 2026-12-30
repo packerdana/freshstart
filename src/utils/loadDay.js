@@ -52,3 +52,22 @@ export function mergeLoadSession(accumulator, session) {
 export function hasLoadSessionToday(accumulator, dateStr) {
   return !!accumulator && accumulator.date === dateStr && (Number(accumulator.sessions) || 0) > 0;
 }
+
+// The number the Office Load Truck card's count box comes up
+// showing (build .93, checklist item 94, the reverse half of
+// Dana's "either one should update"). Precedence: a load count
+// already entered today wins, because the .69 latest-total rule
+// makes it the day's standing total and a second load starts
+// from it; otherwise today's scanner total, when one is
+// entered, so a total typed into Morning Inputs is already in
+// the box. Zero means no prefill: the box comes up empty. The
+// number is a starting point only; the carrier can type over
+// it, and starting the load uses the number the box shows.
+export function loadCountPrefill(accumulator, dateStr, scannerTotal) {
+  if (hasLoadSessionToday(accumulator, dateStr)) {
+    const count = Number(accumulator?.packageCount) || 0;
+    if (count > 0) return count;
+  }
+  const total = Number(scannerTotal) || 0;
+  return total > 0 ? total : 0;
+}

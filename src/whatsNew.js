@@ -10,6 +10,17 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.93',
+    date: 'December 29, 2026',
+    title: 'Load Truck count now fills the Scanner Total',
+    bullets: [
+      'Correction from your phone check: the package count you type into the Load Truck timer is your total package number, parcels and SPRs together, so it now fills in the Scanner Total under Morning Inputs instead of Parcels.',
+      'The split follows exactly as if you typed the total yourself: with no parcels entered yet, the total splits at the estimate; with parcels you entered by hand, your parcels stay put and SPRs take the rest of the new total.',
+      'A second load replaces the total with the new one, never adds, same as before.',
+      'The other way around too: type a scanner total in Morning Inputs first, and the Load Truck count box already shows it when you open the card. If you already ran a load today, the box shows that load count instead.',
+    ],
+  },
+  {
     id: '2026.12.92',
     date: 'December 29, 2026',
     title: 'The Timers tab is now just Breaks',

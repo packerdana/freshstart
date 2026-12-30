@@ -148,35 +148,54 @@ export function splitSourceFor({ scannerTotal = 0, parcels = 0, sprs = 0, packag
 }
 
 /**
- * The todayInputs patch a Load Truck package count makes
- * (build .90, checklist item 90, Dana, Dec 29, 2026): "when
- * you put in the package count, that also updates the
- * packages on the scanner total under morning inputs." The
- * count a carrier types at the truck IS the Parcels number
- * under Morning Inputs (the bigger-than-SPR pieces scanned
- * in Load Truck), so starting a load writes it there too:
- * one entry instead of two.
+ * The todayInputs patch for setting the day's scanner total,
+ * shared verbatim by the Scanner Total field's own change
+ * handler and the Load Truck start (build .93, checklist
+ * item 94). Dana phone-checked build .90, which wrote the
+ * load count into parcels, and corrected what the count IS:
+ * "I want to be able to put my total package number into the
+ * load truck timer. And then have that total packages go
+ * into the scanner total because those are all just packages,
+ * parcels and SPRs. So it's not going to screw up the manual
+ * split." He is right, and this function is why: the load
+ * start now writes the total through the very patch a typed
+ * total produces, so the downstream split is whatever manual
+ * total entry produces today, in each mode:
  *
- * The patch is the Parcels field's own patch, shared so the
- * load start and the field can never land the day in
- * different states: with a scanner total on the day, parcels
- * take the count, SPRs take the remainder of the total, and
- * the split is marked entered; with no total yet, only
- * parcels moves, exactly as a parcels-only field entry does.
- * The count REPLACES (the .69 latest-total rule), never
- * adds. The scanner total itself is never in the patch: it
- * is the scanner's number, SPRs derive from it, and writing
- * the load count into it would corrupt the split.
+ * - Estimated split (no parcels entered yet): the total is
+ *   split at the route's learned share (autoSplitPackages),
+ *   parcels and SPRs both estimated, mark stays estimated.
+ * - Entered split (parcels typed by hand): the carrier's
+ *   parcels are KEPT (clamped only if they exceed the new
+ *   total, exactly as the field clamps) and SPRs recompute
+ *   as the remainder of the new total; the mark stays
+ *   entered. The manual split is never re-estimated.
+ * - Zero or invalid total: everything zeroes, the field's
+ *   own clear. The load path never reaches this branch,
+ *   because breakStore refuses a count of zero or less and
+ *   the start handler gates on its awaited result.
+ *
+ * The count REPLACES the total, never adds (the .69
+ * latest-total rule). This helper replaces build .90's
+ * parcelsPatchForLoadCount, which wrote the count into
+ * parcels directly; that patch and its call sites are gone,
+ * and the load path names neither parcels nor sprs itself.
  */
-export function parcelsPatchForLoadCount(inputs, count) {
-  const parcels = Math.max(0, Math.round(num(count)));
-  const scannerTotal = Math.max(0, Math.round(num(inputs?.scannerTotal)));
-  if (scannerTotal > 0) {
+export function scannerTotalPatchForValue(inputs, value, share) {
+  const total = Math.max(0, Math.trunc(num(value)) || 0);
+  if (total <= 0) {
+    return { scannerTotal: 0, parcels: 0, sprs: 0, packagesManuallyUpdated: false };
+  }
+  const existingParcels = parseInt(inputs?.parcels, 10) || 0;
+  if (inputs?.packagesManuallyUpdated && existingParcels > 0) {
+    const parcels = Math.min(existingParcels, total);
     return {
+      scannerTotal: total,
       parcels,
-      sprs: Math.max(0, scannerTotal - parcels),
+      sprs: Math.max(0, total - parcels),
       packagesManuallyUpdated: true,
     };
   }
-  return { parcels };
+  const { sprs, parcels } = autoSplitPackages(total, share);
+  return { scannerTotal: total, sprs, parcels, packagesManuallyUpdated: false };
 }
