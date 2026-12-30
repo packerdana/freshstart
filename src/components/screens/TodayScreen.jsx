@@ -45,6 +45,8 @@ import { withSplitDay, buildTimeline, totalOfficeMinutes, isSplitDay } from '../
 import { deriveOfficeTimeMinutes } from '../../utils/deriveOfficeTime';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate, helpingRoutesOf } from '../../utils/offRoute';
+import { casingService } from '../../services/casingService';
+import { casingByDate, casingHelpMinutes, carveOfficeMinutes, casingRouteDisplay, casingRouteOf } from '../../utils/casing';
 import { grossDayMinutes, clockAnchoredTotal, lunchDeduction, isNoLunch, PAID_DAY_MINUTES } from '../../utils/dayMarks';
 import { casedBoxholderUsesFootage } from '../../utils/casedBoxholder';
 import { effectiveBoxholderCount } from '../../utils/boxholderCounts';
@@ -354,7 +356,19 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // NEW: Off-route tracking
   const [offRouteSession, setOffRouteSession] = useState(null);
   const [offRouteTime, setOffRouteTime] = useState(0);
-  
+
+  // Casing another route (build .111, checklist item 129): the
+  // Office screen's "Double cased" timer. The session is the one
+  // open DCAS block; casingRowsToday is the day's blocks (open
+  // included), the source for the prediction pass-through, the
+  // office carve at Start Route, and the End of Day lines.
+  const [casingSession, setCasingSession] = useState(null);
+  const [casingTime, setCasingTime] = useState(0);
+  const [casingRowsToday, setCasingRowsToday] = useState([]);
+  const [casingRouteInput, setCasingRouteInput] = useState('');
+  const [casingPickedRouteId, setCasingPickedRouteId] = useState(null);
+  const [casingOpen, setCasingOpen] = useState(false);
+
   // ✅ NEW: Track accumulated street time from completed segments
   const [accumulatedStreetSeconds, setAccumulatedStreetSeconds] = useState(0);
 
@@ -699,6 +713,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     loadStreetTimeSession();
     loadAmOfficeSession();
     loadOffRouteSession();
+    loadCasingSession();
     loadWeekTotal();
 
     // If the user navigates away (Waypts/History/etc) and comes back,
@@ -707,6 +722,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       loadStreetTimeSession();
       loadAmOfficeSession();
       loadOffRouteSession();
+      loadCasingSession();
     };
 
     // Also flush any pending volume autosave when the app is backgrounded.
@@ -719,6 +735,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         loadStreetTimeSession();
         loadAmOfficeSession();
         loadOffRouteSession();
+        loadCasingSession();
       }
     };
 
@@ -787,6 +804,20 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
 
     return () => clearInterval(interval);
   }, [offRouteSession]);
+
+  // Casing timer effect (build .111): same one-second tick; the
+  // tick also drives the prediction's pass-through term, which
+  // reads the running block's elapsed whole minutes.
+  useEffect(() => {
+    if (!casingSession) return;
+
+    const interval = setInterval(() => {
+      const duration = casingService.calculateCurrentDuration(casingSession);
+      setCasingTime(duration);
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [casingSession]);
 
   // NEW: Banner nudge detection
   useEffect(() => {
@@ -942,6 +973,27 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     }
   };
 
+  // Casing another route (build .111): load the open block and
+  // the day's rows. The rows load is user-scoped (not route-
+  // scoped) on purpose: a cold block started before the day's
+  // route was chosen still belongs to the morning.
+  const loadCasingSession = async () => {
+    try {
+      const [session, rows] = await Promise.all([
+        casingService.getActiveCasingSession(),
+        casingService.fetchTodayCasingRows(),
+      ]);
+      setCasingSession(session);
+      setCasingRowsToday(rows || []);
+      if (session) {
+        setCasingTime(casingService.calculateCurrentDuration(session));
+        setCasingOpen(true);
+      }
+    } catch (error) {
+      console.error('Error loading casing session:', error);
+    }
+  };
+
   const loadWeekTotal = async () => {
     try {
       const total = await pmOfficeService.getWeekTotal();
@@ -950,6 +1002,24 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       console.error('Error loading week total:', error);
     }
   };
+
+  // Casing-another-route derived values (build .111): today's
+  // blocks for the Office card and the End of Day lines, and the
+  // prediction pass-through term. The term counts help blocks
+  // only (a folded block is his own office time, priced by the
+  // office capture instead) and re-derives every minute a block
+  // runs, so the leave and finish predictions advance as the
+  // casing does, the .106 pass-through treatment.
+  const casingTodayEntry = useMemo(
+    () => casingByDate(casingRowsToday)[today] || null,
+    [casingRowsToday, today]
+  );
+  const casingMinuteTick = Math.floor(casingTime / 60);
+  const casingPredictionMinutes = useMemo(
+    () => casingHelpMinutes(casingRowsToday),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [casingRowsToday, casingMinuteTick]
+  );
 
   useEffect(() => {
     // Every run takes the next id, including the no-input run
@@ -1106,7 +1176,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
 
       try {
         const pauseMinutes = Math.round((waypointPausedSeconds || 0) / 60);
-        const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus, weatherCtx, { officeTimeBasis: officeBasis, splitDay: splitDayInfo });
+        const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus, weatherCtx, { officeTimeBasis: officeBasis, splitDay: splitDayInfo, casingMinutes: casingPredictionMinutes });
         // A newer run started while this one was computing: its
         // result wins. Drop this stale one silently, before it can
         // set the prediction.
@@ -1130,7 +1200,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     }
 
     loadPrediction();
-  }, [todayInputs, history, waypoints, currentRouteId, getCurrentRouteConfig, routeDayFlags, officeBasis]);
+  }, [todayInputs, history, waypoints, currentRouteId, getCurrentRouteConfig, routeDayFlags, officeBasis, casingPredictionMinutes]);
 
   // Autosave critical volumes to Supabase so mobile state loss can't wipe them.
   const [volumesSaveError, setVolumesSaveError] = useState(null);
@@ -1301,11 +1371,75 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     }
   };
 
+  // Double cased (build .111, item 129): start a casing block.
+  // The route is named by the picked route chip when one is
+  // picked, else by the typed number; both ride the row's
+  // metadata. Starting needs no day and no route started: the
+  // row's home is the Office screen's current route, and the
+  // Start Route attach settles which day it belongs to.
+  const handleStartCasing = async () => {
+    try {
+      const picked = casingPickedRouteId ? (routes || {})[casingPickedRouteId] : null;
+      const named = (casingRouteInput || '').trim() || (picked?.routeNumber || '');
+      const session = await casingService.startCasingSession({
+        routeId: currentRouteId || null,
+        casingRoute: named || null,
+        casingRouteId: casingPickedRouteId || null,
+      });
+      setCasingSession(session);
+      setCasingTime(0);
+      setCasingOpen(true);
+      await loadCasingSession();
+    } catch (error) {
+      console.error('Error starting casing timer:', error);
+      alert('Could not start the casing timer. Check your connection and try again.');
+    }
+  };
+
+  // End casing: the block is recorded and the carrier is back
+  // on his own route with no second tap. His morning office
+  // time is a derivation, never a running timer, so nothing
+  // needs resuming: the block stops growing, and the carve at
+  // Start Route keeps it out of his office time.
+  const handleEndCasing = async () => {
+    try {
+      await casingService.endCasingSession();
+      setCasingSession(null);
+      setCasingTime(0);
+      setCasingRouteInput('');
+      setCasingPickedRouteId(null);
+      await loadCasingSession();
+    } catch (error) {
+      console.error('Error ending casing timer:', error);
+      alert('Could not end the casing timer. It is still running; try again when you have signal.');
+    }
+  };
+
   const handleStartRoute = async () => {
     try {
       if (!currentRouteId) {
         alert('Please set up your route first.\n\nGo to Settings → Create Route to configure your route details.');
         return;
+      }
+
+      // Casing backstop (build .111, item 129 ruling 6): Start
+      // Route closes a casing timer left running, at this
+      // moment, stamped so the End of Day Report flags the
+      // closure (the .110 backstop treatment). There is no
+      // expected-time prompt on this timer by design. A fresh
+      // read decides; the screen's state is the fallback.
+      let casingOpenNow = casingSession;
+      try {
+        casingOpenNow = (await casingService.getActiveCasingSession()) || casingOpenNow;
+      } catch { /* keep the screen's state */ }
+      if (casingOpenNow) {
+        try {
+          await casingService.endCasingSession({ autoEnded: 'start_route' });
+          setCasingSession(null);
+          setCasingTime(0);
+        } catch (e) {
+          console.warn('Could not close the casing timer at Start Route:', e?.message || e);
+        }
       }
 
       const preRouteLoadingMinutes = useRouteStore.getState().preRouteLoadingMinutes || 0;
@@ -1390,7 +1524,35 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
 
       // Load truck time should be treated as street time (721), not 722.
       // So subtract any pre-route loading minutes from the captured office time.
-      const adjustedOfficeMinutes = Math.max(0, officeMinutes - preRouteLoadingMinutes);
+      let adjustedOfficeMinutes = Math.max(0, officeMinutes - preRouteLoadingMinutes);
+
+      // Casing another route (build .111, item 129): settle the
+      // morning's casing blocks onto the route just started and
+      // carve them out of the captured office time. The attach
+      // marks the Q3 fold (a block naming THIS route folds in as
+      // his own office time); help blocks come out of the span,
+      // so the captured actualOfficeTime, the office deviation
+      // the prediction learns from, the Back to Office morning
+      // segment, and the End Tour office_time all hold own-route
+      // minutes only, from this moment on. Best effort: a failed
+      // attach or read leaves the uncarved capture, and the End
+      // Tour fallback carve still runs when this capture is not
+      // the figure the save uses.
+      try {
+        const attached = await casingService.attachCasingRowsToRoute(
+          currentRouteId, routeConfig?.routeNumber || null);
+        const rowsForCarve = attached.length ? attached : await casingService.fetchTodayCasingRows();
+        if (rowsForCarve.length) {
+          setCasingRowsToday(rowsForCarve);
+          const spanStart = new Date(leaveDate);
+          spanStart.setHours(0, 0, 0, 0);
+          adjustedOfficeMinutes = carveOfficeMinutes(
+            adjustedOfficeMinutes, rowsForCarve,
+            spanStart.getTime() + startMinutes * 60000, leaveDate.getTime());
+        }
+      } catch (e) {
+        console.warn('Casing attach/carve at Start Route failed:', e?.message || e);
+      }
 
       updateTodayInputs({
         streetTimerStartTime: session.start_time,
@@ -1590,13 +1752,34 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     const offRouteName = offRouteOpen
       ? (offRouteOpen.code === '732' ? 'collections (732)' : 'relay assistance (736)')
       : null;
+    // Build .111 (item 129): the same treatment for a casing
+    // block left running. It cannot normally be open here (Start
+    // Route closes it first), but a day cancelled out from under
+    // it ends it and records the block, never strands it.
+    let casingOpenNow = casingSession;
+    try {
+      casingOpenNow = (await casingService.getActiveCasingSession()) || casingOpenNow;
+    } catch { /* keep the screen's state */ }
     const baseConfirm = pmOpen
       ? 'Cancel route start? This will stop the 721 and 744 timers. Your mail volume data will be kept.'
       : 'Cancel route start? This will stop the 721 timer. Your mail volume data will be kept.';
     if (!confirm(offRouteOpen
       ? `${baseConfirm}\n\nThe ${offRouteName} timer is still running. Cancelling ends it too, and its time is recorded.`
-      : baseConfirm)) {
+      : casingOpenNow
+        ? `${baseConfirm}\n\nThe casing timer is still running. Cancelling ends it too, and its time is recorded.`
+        : baseConfirm)) {
       return;
+    }
+
+    if (casingOpenNow) {
+      try {
+        await casingService.endCasingSession();
+      } catch (e) {
+        console.error('Could not end casing session on cancel:', e);
+      }
+      setCasingSession(null);
+      setCasingTime(0);
+      loadCasingSession();
     }
 
     // End the off-route session first, while its record of what
@@ -2014,6 +2197,18 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       await loadStreetTimeSession();
       await loadOffRouteSession();
     }
+      // Casing safety close (build .111, item 129): a casing
+      // block can only still be open at End Tour if the Start
+      // Route backstop never ran; close it stamped end_tour,
+      // like the off-route end above, so no timer survives the
+      // day and the End of Day Report flags the block.
+      const activeCasing = await casingService.getActiveCasingSession();
+      if (activeCasing) {
+        await casingService.endCasingSession({ autoEnded: 'end_tour' });
+        setCasingSession(null);
+        setCasingTime(0);
+        await loadCasingSession();
+      }
       let actualStreetMinutes = 0;
       
       if (streetTimeSession && !streetTimeSession.end_time) {
@@ -2293,10 +2488,38 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       // The day's office minutes: the morning 722 plus any mid-day
       // 722 casing segments from a split day (zero on a normal day,
       // so this is the old value whenever Back to Office never ran).
-      const officeMinutesFinal = totalOfficeMinutes(
+      let officeMinutesFinal = totalOfficeMinutes(
         (Number(actualOfficeTime || 0) > 0) ? actualOfficeTime : (recoveredOfficeMinutes ?? 0),
         amSegments,
       );
+      // Casing fallback carve (build .111, item 129): the Start
+      // Route capture is carved as it lands, so this runs only
+      // when the morning figure came from the recovery span
+      // instead (a mid-day refresh lost the capture). The raw
+      // span still holds the morning's casing minutes; take the
+      // help part out here so route_history never stores casing
+      // as this route's office time. Folded blocks stay in.
+      if (!(Number(actualOfficeTime || 0) > 0) && recoveredOfficeMinutes != null) {
+        try {
+          const rows = casingRowsToday.length ? casingRowsToday : await casingService.fetchTodayCasingRows();
+          const leaveStr = String(todayInputs.leaveOfficeTime || '').trim();
+          if (rows.length && /^\d{1,2}:\d{2}$/.test(leaveStr)) {
+            const routeConfig = getCurrentRouteConfig();
+            const startStr = String(todayInputs.startTimeOverride || routeConfig?.startTime || '07:30').trim();
+            const [sh, sm] = startStr.split(':').map(Number);
+            const [lh, lm] = leaveStr.split(':').map(Number);
+            const dayStart = new Date(`${today}T00:00:00`);
+            officeMinutesFinal = totalOfficeMinutes(
+              carveOfficeMinutes(recoveredOfficeMinutes, rows,
+                dayStart.getTime() + ((sh * 60 + sm) * 60000),
+                dayStart.getTime() + ((lh * 60 + lm) * 60000)),
+              amSegments,
+            );
+          }
+        } catch (e) {
+          console.warn('[TodayScreen] Casing fallback carve skipped:', e?.message || e);
+        }
+      }
       const actualTotalMinutes = officeMinutesFinal + actualStreetTime + pmOfficeTimeMinutes;
 
       // The clock-out this completed day records (prediction study
@@ -2417,6 +2640,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       try {
         const bs = useBreakStore.getState();
         const offRouteRowsForNotes = await offRouteService.fetchOffRouteRows(currentRouteId, { dates: [today] });
+        const casingRowsForNotes = await casingService.fetchTodayCasingRows();
         const summarySection = buildDayNotesSummary({
           breakEvents: bs.breakEvents || [],
           taken: { break1: bs.break1Taken, break2: bs.break2Taken, lunch: bs.lunchTaken },
@@ -2431,6 +2655,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           loadSessions: bs.loadSessions || [],
           loadDay: bs.loadDay || null,
           offRouteRows: offRouteRowsForNotes || [],
+          casingRows: casingRowsForNotes || [],
           dateStr: today,
         });
         notesForSave = mergeDayNotesSummary(completionData.notes || '', summarySection);
@@ -2563,6 +2788,15 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       // Accuracy takes it out; street_time already excludes it.
       const offRouteRows = await offRouteService.fetchOffRouteRows(currentRouteId);
       const offRouteMap = offRouteByDate(offRouteRows);
+      // Casing another route (build .111, item 129): the by-date
+      // map the grade cards read, and today's blocks for the
+      // Special Conditions lines. The lines name help blocks
+      // only: a folded block (he carried the cased route) is his
+      // own office time and already sits inside officeTime.
+      const casingRowsAll = await casingService.fetchCasingRows(currentRouteId);
+      const casingMap = casingByDate(casingRowsAll);
+      const todayCasing = casingMap[historyData.date] || { minutes: 0, helpMinutes: 0, foldedMinutes: 0, blocks: [] };
+      const todayCasingBlocks = (todayCasing.blocks || []).filter((b) => !b.folded);
       const todayOffRoute = offRouteMap[historyData.date] || { minutes: 0, intervals: [] };
       // Routes helped today, as typed at the relay starts (Dec 25,
       // 2026): the End of Day Review names them on its Helping other
@@ -2653,6 +2887,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         penaltyOvertime: 0,
         workOffRouteTime: todayOffRoute.minutes,
         helpingRoutes: todayHelpingRoutes,
+        casingBlocks: todayCasingBlocks,
         autoEndedOffRoute,
         auxiliaryAssistance: historyData.auxiliaryAssistance || false,
         assistanceMinutes: historyData.assistanceMinutes || 0,
@@ -2694,6 +2929,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               '721': historyData.streetTime || 0,
               '744': historyData.pmOfficeTime || 0,
               '736': todayOffRoute.minutes || 0,
+              'DCAS': todayCasing.helpMinutes || 0,
             });
             const span = clockAnchoredTotal({
               beginTime: startTimeStr,
@@ -2714,6 +2950,8 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           offRouteByDate: offRouteMap,
           offRouteMinutes: todayOffRoute.minutes,
           offRouteIntervals: todayOffRoute.intervals,
+          casingByDate: casingMap,
+          casingMinutes: todayCasing.helpMinutes,
           morningPrediction: todayInputs.dailyLog?.morningPrediction?.date === historyData.date
             ? todayInputs.dailyLog.morningPrediction : null,
           actualLoadMinutes: prediction?.loadTruckTimeSource === 'actual' ? prediction.loadTruckTime : null,
@@ -4176,6 +4414,100 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               >
                 Start Loading Timer
               </Button>
+            </div>
+          )}
+        </Card>
+      )}
+
+      {/* Double cased (build .111, checklist item 129): the
+          office-side timer for work on a route that is not his
+          own. The checkbox is the door, in Dana's words; checking
+          it pops the timer out. It can start cold, before his own
+          day is started. Starting it pauses his own morning the
+          only way the morning can pause (his office time is a
+          derivation, not a running timer): the block is recorded
+          and carved out of the derivation, and End casing returns
+          him to his own route with no second tap. */}
+      {!routeStarted && (
+        <Card className="mb-4">
+          <label className="flex items-start gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              className="mt-1 w-5 h-5"
+              checked={casingOpen || !!casingSession}
+              onChange={(e) => setCasingOpen(e.target.checked)}
+            />
+            <span>
+              <span className="block font-bold text-gray-900">Double cased</span>
+              <span className="block text-sm text-gray-600">
+                Casing or working another route this morning? Time it here. It stays off your route's office time, and your leave and finish times move later by the same minutes.
+              </span>
+            </span>
+          </label>
+
+          {(casingOpen || casingSession) && (
+            <div className="mt-4">
+              {casingSession ? (
+                <div className="space-y-3">
+                  <div className="text-center py-2">
+                    <div className="text-4xl font-bold text-indigo-600 font-mono tabular-nums">
+                      {casingService.formatDuration(casingTime)}
+                    </div>
+                    <p className="text-sm text-gray-600 mt-1">
+                      Casing {casingRouteDisplay(casingRouteOf(casingSession))} — your own morning is paused
+                    </p>
+                  </div>
+                  <Button onClick={handleEndCasing} className="w-full bg-green-600 hover:bg-green-700">
+                    End casing
+                  </Button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {routeOptions.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {routeOptions.map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => {
+                            setCasingPickedRouteId(opt.value);
+                            setCasingRouteInput('');
+                          }}
+                          className={`px-3 py-2 rounded-lg border text-sm font-medium ${casingPickedRouteId === opt.value ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-gray-700 border-gray-300'}`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <Input
+                    label="Or type the route number"
+                    type="text"
+                    placeholder="e.g. 24"
+                    value={casingRouteInput}
+                    onChange={(e) => {
+                      setCasingRouteInput(e.target.value);
+                      setCasingPickedRouteId(null);
+                    }}
+                  />
+                  <Button onClick={handleStartCasing} className="w-full">
+                    Start casing timer
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {casingTodayEntry?.blocks?.some((b) => !b.open) && (
+            <div className="mt-4 space-y-1">
+              {casingTodayEntry.blocks.filter((b) => !b.open).map((b) => (
+                <p key={b.id || `${b.route}-${b.startTime}`} className="text-sm text-gray-700">
+                  Cased {b.route}: {b.minutes} min{b.folded ? ' (your route today, counts in your office time)' : ''}
+                </p>
+              ))}
+              {!casingSession && casingOpen && (
+                <p className="text-xs text-gray-500">Casing another route too? Start the timer again; each block is recorded on its own.</p>
+              )}
             </div>
           )}
         </Card>

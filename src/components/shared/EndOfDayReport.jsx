@@ -33,6 +33,7 @@ export default function EndOfDayReport({ reportData, onClose }) {
     penaltyOvertime,
     workOffRouteTime,
     helpingRoutes,
+    casingBlocks,
     auxiliaryAssistance,
     mailNotDelivered,
     notes,
@@ -497,7 +498,7 @@ export default function EndOfDayReport({ reportData, onClose }) {
               </Card>
             )}
 
-            {(auxiliaryAssistance || mailNotDelivered || workOffRouteTime > 0) && (
+            {(auxiliaryAssistance || mailNotDelivered || workOffRouteTime > 0 || (casingBlocks && casingBlocks.length > 0)) && (
               <Card className="border-amber-200 bg-amber-50">
                 <div className="flex items-center gap-2 mb-3">
                   <AlertCircle className="w-5 h-5 text-amber-700" />
@@ -520,6 +521,29 @@ export default function EndOfDayReport({ reportData, onClose }) {
                       <span>Helping other routes: {formatMinutesAsTime(workOffRouteTime)}{helpingSuffix(helpingRoutes)}</span>
                     </div>
                   )}
+                  {/* Casing another route (build .111, item 129):
+                      one line per morning block, in Dana's shape
+                      ("Cased Route 24: 40 min"), naming the route
+                      he picked or typed on the Office screen. A
+                      block Start Route closed for him is flagged
+                      on its line, the way .110 flags its backstop
+                      closures. A folded block (he ended up carrying
+                      the cased route) is his own office time and
+                      does not appear here; TodayScreen passes only
+                      the blocks that stayed help. */}
+                  {(casingBlocks || []).map((block, idx) => (
+                    <div key={`casing-${idx}`} className="flex items-start gap-2 text-sm text-amber-800">
+                      <div className="w-2 h-2 bg-amber-600 rounded-full mt-1.5"></div>
+                      <span>
+                        Cased {block.route}: {block.minutes} min
+                        {block.autoEnded && (
+                          <span className="block text-xs text-amber-700">
+                            The timer was still running when you tapped Start Route, so the app closed it there.
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  ))}
                   {mailNotDelivered && (
                     <div className="flex items-center gap-2 text-sm text-amber-800">
                       <div className="w-2 h-2 bg-amber-600 rounded-full"></div>

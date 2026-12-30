@@ -30,6 +30,8 @@ import useBreakStore from '../../stores/breakStore';
 import { predictWaypointTimesDetailed } from '../../services/waypointPredictionService';
 import { notEnoughInfoLine } from '../../services/similarWaypointService';
 import { calculateFullDayPrediction } from '../../services/predictionService';
+import { casingService } from '../../services/casingService';
+import { casingHelpMinutes } from '../../utils/casing';
 import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCapture';
 import { splitSourceFor } from '../../utils/sprSplit';
 import { effectiveBoxholderCount } from '../../utils/boxholderCounts';
@@ -754,7 +756,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
               // Same office-time basis the carrier picked (Today /
               // Settings), so the projected depart anchoring this
               // schedule matches Today's morning number (Dec 23, 2026).
-              { officeTimeBasis: officeTimeBasisOf(loadSetupProfile(useAuthStore.getState().user)) }
+              { officeTimeBasis: officeTimeBasisOf(loadSetupProfile(useAuthStore.getState().user)), casingMinutes: await casingMinutesForPrediction() }
             );
             if (pred?.pointDepartTime) {
               startTimeForSchedule = pred.pointDepartTime;
@@ -1093,6 +1095,19 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
     }
   };
 
+  // Casing-another-route minutes for the prediction calls on
+  // this screen (build .111, item 129): today's recorded help
+  // blocks, read fresh at each call site so the projected depart
+  // and the frozen morning number each hold the actual casing
+  // minutes exactly once. A failed read prices zero: the day
+  // still anchors and freezes.
+  const casingMinutesForPrediction = async () => {
+    try {
+      const rows = await casingService.fetchTodayCasingRows();
+      return casingHelpMinutes(rows);
+    } catch { return 0; }
+  };
+
   // Morning capture freeze (Dec 27, 2026, build .62): the day's
   // graded morning number freezes HERE, at the Leave Post Office
   // tap, not at the first morning prediction (Dana's ruling: some
@@ -1159,7 +1174,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         estimatedLoadMinutes: expectedLoadMinutes,
       },
       null,
-      { officeTimeBasis: officeTimeBasisOf(loadSetupProfile(useAuthStore.getState().user)) }
+      { officeTimeBasis: officeTimeBasisOf(loadSetupProfile(useAuthStore.getState().user)), casingMinutes: await casingMinutesForPrediction() }
     );
 
     const capture = buildMorningCapture({

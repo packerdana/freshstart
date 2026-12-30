@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { fetchRestJSON, getAccessTokenFromStorage, withTimeout } from './supabaseRestFallback';
 import { deriveOfficeTimeMinutes, findFirst721 } from '../utils/deriveOfficeTime';
+import { carveOfficeMinutes } from '../utils/casing';
 import { mergeHistoryDays } from '../utils/historySummary';
 import { lunchDeduction, grossDayMinutes, clockAnchoredTotal } from '../utils/dayMarks';
 
@@ -15,8 +16,19 @@ const CODE_NAMES = {
   '721': 'Street Time',
   '736': 'Relay Assistance',
   '732': 'Collections',
-  '744': 'PM Office'
+  '744': 'PM Office',
+  'DCAS': 'Cased Another Route'
 };
+
+/** Local ms of a route's configured start on a given date, the
+ *  morning span's open edge for the casing carve (build .111). */
+function morningSpanStartMs(dateStr, startTimeHHMM) {
+  const [h, m] = String(startTimeHHMM || '07:30').split(':').map(Number);
+  const d = new Date(`${dateStr}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return NaN;
+  d.setHours(Number.isFinite(h) ? h : 7, Number.isFinite(m) ? m : 30, 0, 0);
+  return d.getTime();
+}
 
 /**
  * Get street time summary grouped by date
@@ -79,7 +91,7 @@ export async function getStreetTimeSummaryByDate(currentRouteId) {
     for (let from = 0; from < 10000; from += 1000) {
       const { data, error } = await withTimeout(
         supabase.from('operation_codes')
-          .select('date, code, duration_minutes, start_time, route_id, session_id, end_time')
+          .select('date, code, duration_minutes, start_time, route_id, session_id, end_time, metadata')
           .eq('route_id', currentRouteId).not('end_time', 'is', null)
           .order('date', { ascending: false }).range(from, from + 999),
         20000, 'operation_codes summary query');
@@ -101,9 +113,24 @@ export async function getStreetTimeSummaryByDate(currentRouteId) {
 
   let result = mergeHistoryDays({ operationCodes, routeHistory, routeId: currentRouteId,
     lunchByRoute: { [currentRouteId]: routeLunchDuration } });
+  // Casing rows by date for the derived-722 carve below (build
+  // .111, item 129): minutes spent casing another route sit
+  // inside the route-start-to-first-721 span but are not this
+  // route's office time, so a derived morning comes back out
+  // net of them (a folded block, where he carried the cased
+  // route himself, stays in; utils/casing owns the math).
+  const casingRowsByDate = {};
+  for (const row of operationCodes) {
+    if (String(row?.code) !== 'DCAS' || !row?.date) continue;
+    (casingRowsByDate[row.date] || (casingRowsByDate[row.date] = [])).push(row);
+  }
   result = result.map((r) => {
     if ((r.codes['722'] || 0) <= 0 && r.first_721_start) {
-      const derived = deriveOfficeTimeMinutes(routeStartTime, r.first_721_start);
+      const rawDerived = deriveOfficeTimeMinutes(routeStartTime, r.first_721_start);
+      const derived = rawDerived > 0
+        ? carveOfficeMinutes(rawDerived, casingRowsByDate[r.date] || [],
+            morningSpanStartMs(r.date, routeStartTime), new Date(r.first_721_start).getTime())
+        : rawDerived;
       if (derived > 0) {
         // The derived office minutes are part of the day's gross, so
         // the lunch rule runs again on the new gross (a day can cross
@@ -206,7 +233,14 @@ export async function getOperationCodesForDate(currentRouteId, date) {
     if (!has722) {
       const first721 = findFirst721(rows);
       if (first721?.start_time) {
-        const derived = deriveOfficeTimeMinutes(routeStartTime, first721.start_time);
+        const rawDerived = deriveOfficeTimeMinutes(routeStartTime, first721.start_time);
+        // Casing carve (build .111): the synthesized morning is
+        // net of any casing-another-route minutes inside the
+        // span; the DCAS rows themselves stay listed below it.
+        const derived = rawDerived > 0
+          ? carveOfficeMinutes(rawDerived, rows,
+              morningSpanStartMs(date, routeStartTime), new Date(first721.start_time).getTime())
+          : rawDerived;
         if (derived > 0) {
           const endUtc = new Date(first721.start_time);
           const startUtc = new Date(endUtc.getTime() - derived * 60 * 1000);

@@ -53,14 +53,26 @@ export function clockMissMinutes(predicted, actual) {
  *  recorded minutes. Honest label: that is the route-only clock-out,
  *  not a claimed "route done at" time (PM office may sit either side
  *  of the extra). */
-export function routeOnlyAccuracy(predicted, actual, extraMinutes = 0) {
+export function routeOnlyAccuracy(predicted, actual, extraMinutes = 0, casingMinutes = 0) {
   const rawMiss = clockMissMinutes(predicted, actual);
   if (rawMiss === null) return null;
   const extra = Math.max(0, Math.round(Number(extraMinutes) || 0));
+  const casing = Math.max(0, Math.round(Number(casingMinutes) || 0));
   const actualMins = clockToMinutes(actual);
   return {
-    rawMiss, extraMinutes: extra, miss: rawMiss - extra,
-    routeOnlyClockOutMinutes: actualMins === null ? null : ((actualMins - extra) % 1440 + 1440) % 1440,
+    rawMiss, extraMinutes: extra, casingMinutes: casing,
+    // Casing (build .111) sits on BOTH sides: the morning number
+    // contains the recorded casing minutes (they advanced it,
+    // predictionService options.casingMinutes) and the actual
+    // day contains them, so they cancel in the miss itself; the
+    // route-only clock-out still takes them out, so the time
+    // shown is when the carrier would have finished on his own
+    // route alone. Dana's worked example (Dec 30, 2026): number
+    // 4:30, casing 55, back 4:45, own route on pace: miss reads
+    // on time once the off-route extra is out, never 15 late
+    // for the casing.
+    miss: rawMiss - extra,
+    routeOnlyClockOutMinutes: actualMins === null ? null : ((actualMins - extra - casing) % 1440 + 1440) % 1440,
   };
 }
 
@@ -122,11 +134,12 @@ export function whereTheDayWent(input = {}) {
   const piecesTotal = pieces.reduce((s, p) => s + p.minutes, 0);
   // Pieces are 722/721/744 only, so the clock miss they reconcile to
   // is route-only too; recorded extra is its own line, not "everything else".
-  const acc = routeOnlyAccuracy(input.predictedClockOut, input.actualClockOut, input.offRouteMinutes);
+  const acc = routeOnlyAccuracy(input.predictedClockOut, input.actualClockOut, input.offRouteMinutes, input.casingMinutes);
   const clockMiss = acc ? acc.miss : null;
   return {
     pieces, missing, piecesTotal, clockMiss,
     rawClockMiss: acc ? acc.rawMiss : null, offRouteMinutes: acc ? acc.extraMinutes : 0,
+    casingMinutes: acc ? acc.casingMinutes : 0,
     remainder: clockMiss === null ? null : clockMiss - piecesTotal,
   };
 }
@@ -151,7 +164,7 @@ const hasAssistance = (d) => !!(d?.auxiliaryAssistance ?? d?.auxiliary_assistanc
  * Miss = actual - predicted (+ = day ran later than the number).
  * Assistance and excluded days out, same as the 3996 card.
  */
-export function predictionScoreboard(history = [], { todayDate = null, limit = 10, offRouteByDate = {} } = {}) {
+export function predictionScoreboard(history = [], { todayDate = null, limit = 10, offRouteByDate = {}, casingByDate = {} } = {}) {
   const days = (history || [])
     .filter((d) => d?.date && d.date !== todayDate && !d.excludeFromAverages && !d.exclude_from_averages && !hasAssistance(d))
     .sort((a, b) => (a.date < b.date ? 1 : -1));
@@ -161,9 +174,10 @@ export function predictionScoreboard(history = [], { todayDate = null, limit = 1
     for (const d of days) {
       const predicted = pick(d);
       const acc = routeOnlyAccuracy(predicted, d.actualClockOut ?? d.actual_clock_out,
-        offRouteByDate?.[d.date]?.minutes ?? offRouteByDate?.[d.date] ?? 0);
+        offRouteByDate?.[d.date]?.minutes ?? offRouteByDate?.[d.date] ?? 0,
+        casingByDate?.[d.date]?.helpMinutes ?? casingByDate?.[d.date]?.minutes ?? casingByDate?.[d.date] ?? 0);
       if (!acc || Math.abs(acc.miss) > 600) continue;
-      rows.push({ date: d.date, predicted, actual: d.actualClockOut ?? d.actual_clock_out, miss: acc.miss, offRouteMinutes: acc.extraMinutes });
+      rows.push({ date: d.date, predicted, actual: d.actualClockOut ?? d.actual_clock_out, miss: acc.miss, offRouteMinutes: acc.extraMinutes, casingMinutes: acc.casingMinutes });
       if (rows.length >= limit) break;
     }
     if (!rows.length) return null;

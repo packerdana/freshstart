@@ -18,6 +18,7 @@ export default function WhereTheDayWentCard({ reportData }) {
     predictedClockOut: i.morningPrediction?.clockOut || reportData.predictedClockOut,
     actualClockOut: reportData.actualClockOut,
     offRouteMinutes: i.offRouteMinutes ?? reportData.workOffRouteTime ?? 0,
+    casingMinutes: i.casingMinutes ?? 0,
   });
   if (!r) return null;
   const signed = (m) => (m > 0 ? `+${m}` : `${m}`);
@@ -58,9 +59,17 @@ export default function WhereTheDayWentCard({ reportData }) {
               <td className="text-right py-2 px-2 font-semibold text-gray-600 tabular-nums">{r.offRouteMinutes} min, left out</td>
             </tr>
           )}
+          {r.casingMinutes > 0 && (
+            <tr className="border-b border-gray-200">
+              <td className="py-2 px-2 text-gray-700">Casing another route
+                <span className="text-xs text-gray-500"> · in the morning number and in the day, taken out of both for the grade</span>
+              </td>
+              <td className="text-right py-2 px-2 font-semibold text-gray-600 tabular-nums">{r.casingMinutes} min, in and out</td>
+            </tr>
+          )}
           <tr>
             <td className="py-2 px-2 font-semibold text-gray-900">
-              {r.clockMiss === null ? 'Pieces total' : `${r.offRouteMinutes > 0 ? 'Route-only clock-out' : 'Clock-out'} vs ${i.morningPrediction?.clockOut ? 'morning number' : 'predicted'}`}
+              {r.clockMiss === null ? 'Pieces total' : `${r.offRouteMinutes > 0 || r.casingMinutes > 0 ? 'Route-only clock-out' : 'Clock-out'} vs ${i.morningPrediction?.clockOut ? 'morning number' : 'predicted'}`}
             </td>
             <td className="text-right py-2 px-2 font-bold text-gray-900 tabular-nums">
               {signed(r.clockMiss === null ? r.piecesTotal : r.clockMiss)} min

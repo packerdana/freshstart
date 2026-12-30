@@ -5,6 +5,8 @@ import Card from '../shared/Card';
 import { getRouteHistory } from '../../services/routeHistoryService';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate } from '../../utils/offRoute';
+import { casingService } from '../../services/casingService';
+import { casingByDate, mergeCasingIntoOffRouteMap } from '../../utils/casing';
 import { computeRouteStatsSummary, computeAverageTimes, computeAverageOvertime, routeDayDonutSlices } from '../../utils/routePanelStats';
 import { formatMinutesAsTime, parseLocalDate } from '../../utils/time';
 import { MIN_DAYS_FOR_MODEL, getRouteImpactSummary } from '../../services/perRouteModelService';
@@ -58,6 +60,11 @@ const DONUT_COLORS = { office: '#4F46E5', street: '#16A34A', pm: '#D97706' };
 export default function RouteStatsScreen({ route, onBack, todayInputs = null, isCurrentRoute = false }) {
   const [rows, setRows] = useState(null);
   const [offRouteMap, setOffRouteMap] = useState({});
+  // Casing another route (build .111): the pay paths below read
+  // the merged map (casing help minutes are paid, inside
+  // "Helping other routes"); the accuracy card reads the casing
+  // map on its own, never merged.
+  const [casingMap, setCasingMap] = useState({});
   const [loadFailed, setLoadFailed] = useState(false);
   // Build 2 (2026.12.101): the route-level cards that used to stack
   // on the History tab live here now, as their only home. The
@@ -79,8 +86,16 @@ export default function RouteStatsScreen({ route, onBack, todayInputs = null, is
     offRouteService.fetchOffRouteRows(route.id)
       .then((r) => { if (!cancelled) setOffRouteMap(offRouteByDate(r)); })
       .catch(() => {});
+    casingService.fetchCasingRows(route.id)
+      .then((r) => { if (!cancelled) setCasingMap(casingByDate(r)); })
+      .catch(() => {});
     return () => { cancelled = true; };
   }, [route?.id]);
+
+  const payHelpMap = useMemo(
+    () => mergeCasingIntoOffRouteMap(offRouteMap, casingMap),
+    [offRouteMap, casingMap]
+  );
 
   const summary = useMemo(() => {
     if (!rows) return null;
@@ -94,10 +109,10 @@ export default function RouteStatsScreen({ route, onBack, todayInputs = null, is
     if (!rows) return null;
     return computeAverageTimes(rows, {
       streetResetDate: route?.streetResetDate ?? null,
-      offRouteMap,
+      offRouteMap: payHelpMap,
       lunchMinutes: Number(route?.lunchDuration ?? 30) || 0,
     });
-  }, [rows, route, offRouteMap]);
+  }, [rows, route, payHelpMap]);
 
   // The route-day donut (checklist item 107, build .104): slices
   // read straight off the composition above, and the center figure
@@ -110,9 +125,9 @@ export default function RouteStatsScreen({ route, onBack, todayInputs = null, is
     if (!rows) return null;
     return computeAverageOvertime(rows, {
       lunchMinutes: Number(route?.lunchDuration ?? 30) || 0,
-      offRouteMap,
+      offRouteMap: payHelpMap,
     });
-  }, [rows, route, offRouteMap]);
+  }, [rows, route, payHelpMap]);
 
   useEffect(() => {
     let cancelled = false;
@@ -150,12 +165,12 @@ export default function RouteStatsScreen({ route, onBack, todayInputs = null, is
 
   const overEight = useMemo(() => {
     if (!rows) return null;
-    return overEightByWeekday(rows, new Date(), undefined, lunchMinutes, offRouteMap);
-  }, [rows, lunchMinutes, offRouteMap]);
+    return overEightByWeekday(rows, new Date(), undefined, lunchMinutes, payHelpMap);
+  }, [rows, lunchMinutes, payHelpMap]);
 
   const predictionAccuracy = useMemo(
-    () => (rows ? predictionAccuracyFromCaptures(rows || [], offRouteMap) : null),
-    [rows, offRouteMap],
+    () => (rows ? predictionAccuracyFromCaptures(rows || [], offRouteMap, { casingMap }) : null),
+    [rows, offRouteMap, casingMap],
   );
 
   // The dead second "Average Times" card's day-type figures (item

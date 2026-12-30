@@ -10,6 +10,18 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.111',
+    date: 'December 30, 2026',
+    title: 'Double cased? Now there is a timer for casing another route',
+    bullets: [
+      'Cased another route this morning? On the Office screen, check Double cased and the timer pops out. Pick the route from your routes or type its number, and start it, even before you start your own route.',
+      'While it runs, your own morning is paused. Tap End casing and you are back on your own route; there is no second tap. The casing minutes are not your office time, and they do not teach your own route\'s numbers anything.',
+      'Your leave and finish times move later by the casing minutes while your day is live. Your morning number is still graded on your own route only: the casing minutes come back out of the grade, so a long casing cannot make your number look late.',
+      'Forgot to end it? Starting your route closes the timer at that moment, and your End of Day Report shows each block by name, like "Cased Route 24: 40 min," and flags the one the app closed for you. Cased two routes in one morning? Start the timer again for the second one; each block is recorded on its own.',
+      'If you end up carrying the route you cased, those minutes count as your own office time for the day, the way they should. Either way the time is paid, and it shows under Helping other routes in your pay split.',
+    ],
+  },
+  {
     id: '2026.12.110',
     date: 'December 30, 2026',
     title: 'Traps fixed: timers that could not be escaped, and days that could not be switched',

@@ -403,9 +403,26 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
     morningOfficeMinutes: options?.splitDay?.morningOfficeMinutes || 0,
     middayOfficeMinutes: options?.splitDay?.middayOfficeMinutes || 0,
   });
-  const leaveOfficeTime = splitProjection
+  let leaveOfficeTime = splitProjection
     ? splitProjection.officeDoneTime
     : addMinutes(startTime, totalOfficeTime);
+
+  // Casing another route (build .111, checklist item 129):
+  // minutes spent casing/working a route that is not his own are
+  // not his office time and are not in the office formula, but
+  // they push his whole day later by exactly their length, the
+  // .106 recorded-pause pass-through treatment. The caller
+  // passes the day's recorded help minutes (ended blocks plus a
+  // running block's elapsed whole minutes) as
+  // options.casingMinutes; shifting leaveOfficeTime here moves
+  // depart, clock-out, and the waypoint anchor together, exactly
+  // once. The nightly grade takes the same minutes back out of
+  // both sides (utils/endOfDayInsights), so casing can neither
+  // help nor hurt the morning number's grade.
+  const casingShiftMinutes = Math.max(0, Math.round(Number(options?.casingMinutes) || 0));
+  if (casingShiftMinutes > 0) {
+    leaveOfficeTime = addMinutes(leaveOfficeTime, casingShiftMinutes);
+  }
 
   // Safe morning number (TEST BUILD, Dec 16, 2026): when the per-route
   // model supplied a safe (late-biased) street time, the headline
@@ -625,6 +642,9 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
           shiftMinutes: splitProjection.shiftMinutes,
         }
       : null,
+    // Recorded casing-another-route minutes already inside
+    // leaveOfficeTime / clockOutTime above (build .111).
+    casingMinutes: casingShiftMinutes,
     estimatedLoadMinutes: breakStatus?.estimatedLoadMinutes || null,
     estimatedLoadPool: breakStatus?.estimatedLoadPool || null,
     leaveOfficeTime,

@@ -136,12 +136,12 @@ assert.equal(paycheck.current.paidMinutes, 1580, 'paycheck current-period paid m
 assert.equal(paycheck.current.daysCounted, 3, 'paycheck current-period days unchanged');
 assert.equal(paycheck.yearToDate.gross, 1103.61, 'paycheck year-to-date gross unchanged');
 assert.ok(
-  statsScreen.includes('workweekHours(hoursHistory || history || [], new Date(), offRouteMap, statsLunchMinutes)'),
-  'the workweek call site is unchanged',
+  statsScreen.includes('workweekHours(hoursHistory || history || [], new Date(), payHelpMap, statsLunchMinutes)'),
+  'the workweek call site reads the merged pay map (build .111: off-route plus casing help)',
 );
 assert.ok(
-  statsScreen.includes('recentWorkweeks(hoursHistory || history || [], new Date(), 10, offRouteMap, statsLunchMinutes)'),
-  'the hours-by-week call site is unchanged',
+  statsScreen.includes('recentWorkweeks(hoursHistory || history || [], new Date(), 10, payHelpMap, statsLunchMinutes)'),
+  'the hours-by-week call site reads the merged pay map (build .111)',
 );
 assert.ok(
   statsScreen.includes('estimatePaycheckTotals(loadSetupProfile(user), hoursHistory || history || [], getLocalDateString(), statsLunchMinutes)'),

@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { getLocalDateString } from '../utils/time';
 import { deriveOfficeTimeMinutes } from '../utils/deriveOfficeTime';
+import { carveOfficeMinutes } from '../utils/casing';
 import {
   groupOrphanDays,
   groupUnsavedStreetDays,
@@ -251,10 +252,17 @@ function computeDayTotals({ rows, pmSessions, existing, route }, endMs) {
   }
 
   // No 722 timer rows: derive the morning office the way History
-  // does, from the route start to the first 721 start.
+  // does, from the route start to the first 721 start. Casing
+  // another route (build .111) comes out of the derivation the
+  // same way: those minutes were never this route's office time.
   if (officeMinutes <= 0 && first721StartMs != null) {
     const derived = deriveOfficeTimeMinutes(route.startTime, new Date(first721StartMs).toISOString());
-    if (derived > 0) officeMinutes = derived;
+    if (derived > 0) {
+      const [sh, sm] = String(route.startTime || '07:30').split(':').map(Number);
+      const spanStart = new Date(first721StartMs);
+      spanStart.setHours(Number.isFinite(sh) ? sh : 7, Number.isFinite(sm) ? sm : 30, 0, 0);
+      officeMinutes = carveOfficeMinutes(derived, rows, spanStart.getTime(), first721StartMs, endMs ?? undefined);
+    }
   }
 
   const endedPmSeconds = (pmSessions || [])

@@ -168,12 +168,15 @@ console.log('floor boundary on the unified gross ok');
   assert.ok(today.includes('grossDayMinutes({'), 'TodayScreen builds the day details gross from the helper');
   assert.ok(today.includes("'736': todayOffRoute.minutes || 0"), 'the End of Day gross includes today\u2019s recorded helping');
   const statsScreen = read('../src/components/screens/StatsScreen.jsx');
-  assert.ok(statsScreen.includes('offRouteMap, statsLunchMinutes)'), 'History passes the off-route map to its pay cards');
+  // Build .111: the pay cards read the merged pay map (off-route
+  // minutes plus casing help minutes), a superset of the old map.
+  assert.ok(statsScreen.includes('payHelpMap, statsLunchMinutes)'), 'History passes the helping map to its pay cards');
   // The 3996-style card (How often this route goes over 8) moved to
   // the per-route Stats panel in Build 2 of item 102; the map feed
-  // pin follows it there.
+  // pin follows it there. Build .111: the panel passes the merged
+  // pay map the same way.
   const panel = read('../src/components/screens/RouteStatsScreen.jsx');
-  assert.ok(panel.includes('lunchMinutes, offRouteMap)'), 'the panel passes the off-route map to the over-8 card');
+  assert.ok(panel.includes('lunchMinutes, payHelpMap)'), 'the panel passes the helping map to the over-8 card');
 }
 console.log('gross wiring ok');
 

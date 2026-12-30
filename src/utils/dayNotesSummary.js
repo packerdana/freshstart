@@ -40,6 +40,7 @@ import {
   USUAL_PAUSE_STANDARD_MINUTES,
 } from './endOfTour.js';
 import { helpingSegmentLabel } from './offRoute.js';
+import { CASING_CODE, casingBlockOf, casingLineForBlock } from './casing.js';
 import { pickupPlacePhrase } from './pickupTimer.js';
 
 export const DAY_SUMMARY_START = '--- Breaks and timers (auto) ---';
@@ -116,6 +117,7 @@ const slotSpan = (slot, { breakEvents = [], spans = {} } = {}) => {
  * @param {Array}  [input.loadSessions] per-session load spans { date, startTime, endTime, packageCount }.
  * @param {object} [input.loadDay]      merged load totals (utils/loadDay shape).
  * @param {Array}  [input.offRouteRows] today's 732/736 rows { code, start_time, end_time, duration_minutes, metadata }.
+ * @param {Array}  [input.casingRows]   today's DCAS rows (casing another route, build .111).
  * @param {string} [input.dateStr]      the day's local date (YYYY-MM-DD).
  * @returns {string|null}
  */
@@ -129,6 +131,7 @@ export function buildDayNotesSummary({
   loadSessions = [],
   loadDay = null,
   offRouteRows = [],
+  casingRows = [],
   dateStr = null,
 } = {}) {
   const timed = []; // { start, line }
@@ -249,6 +252,19 @@ export function buildDayNotesSummary({
       line: range
         ? `${range}, ${label}${minutes != null ? ` (${minutes} min)` : ''}`
         : `${label}${minutes != null ? ` (${minutes} min)` : ''}`,
+    });
+  }
+
+  // Casing another route (build .111, item 129): the morning's
+  // DCAS blocks, in the End of Day Report's own line shape.
+  for (const row of casingRows || []) {
+    if (dateStr && row?.date && row.date !== dateStr) continue;
+    if (String(row?.code || '') !== CASING_CODE) continue;
+    const block = casingBlockOf(row);
+    const range = formatTimeRange(row.start_time, row.end_time);
+    timed.push({
+      start: toMs(row.start_time) ?? Number.MAX_SAFE_INTEGER,
+      line: range ? `${range}, ${casingLineForBlock(block)}` : casingLineForBlock(block),
     });
   }
 

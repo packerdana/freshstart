@@ -16,10 +16,10 @@ const missWords = (m) => (m === null ? '' : m === 0 ? 'right on it' : m > 0 ? `$
  *  at completion, not the morning number, and are labeled that way. */
 export default function MorningNumberScoreboardCard({ reportData }) {
   const i = reportData.insights || {};
-  const board = predictionScoreboard(i.history || [], { todayDate: reportData.date, offRouteByDate: i.offRouteByDate || {} });
+  const board = predictionScoreboard(i.history || [], { todayDate: reportData.date, offRouteByDate: i.offRouteByDate || {}, casingByDate: i.casingByDate || {} });
   const morning = i.morningPrediction?.clockOut || null;
   const todayPredicted = morning || reportData.predictedClockOut;
-  const acc = routeOnlyAccuracy(todayPredicted, reportData.actualClockOut, i.offRouteMinutes ?? reportData.workOffRouteTime ?? 0);
+  const acc = routeOnlyAccuracy(todayPredicted, reportData.actualClockOut, i.offRouteMinutes ?? reportData.workOffRouteTime ?? 0, i.casingMinutes ?? 0);
   const todayMiss = acc ? acc.miss : null;
   const routeOnly = acc?.routeOnlyClockOutMinutes != null
     ? `${String(Math.floor(acc.routeOnlyClockOutMinutes / 60)).padStart(2, '0')}:${String(acc.routeOnlyClockOutMinutes % 60).padStart(2, '0')}` : null;
@@ -46,8 +46,8 @@ export default function MorningNumberScoreboardCard({ reportData }) {
         <p className="text-sm text-gray-800 mb-3">
           {morning ? 'Morning number' : 'Last live estimate'} <strong>{pretty(todayPredicted)}</strong>,
           clocked out <strong>{pretty(reportData.actualClockOut)}</strong>
-          {acc.extraMinutes > 0
-            ? <> — but <strong>{acc.extraMinutes} min</strong> of that was work off route (helping another route / collections), not counted. Route-only clock-out <strong>{pretty(routeOnly)}</strong>, {missWords(todayMiss)}.</>
+          {acc.extraMinutes > 0 || acc.casingMinutes > 0
+            ? <> — but {acc.extraMinutes > 0 && <><strong>{acc.extraMinutes} min</strong> of that was work off route (helping another route / collections), not counted</>}{acc.extraMinutes > 0 && acc.casingMinutes > 0 && '; '}{acc.casingMinutes > 0 && <><strong>{acc.casingMinutes} min</strong> was casing another route, in the number and taken back out</>}. Route-only clock-out <strong>{pretty(routeOnly)}</strong>, {missWords(todayMiss)}.</>
             : <> — {missWords(todayMiss)}.</>}
           {!morning && ' No morning snapshot for today; that starts with the next day you run.'}
         </p>

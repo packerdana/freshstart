@@ -19,6 +19,8 @@ import { formatUtcAsChicago } from '../../utils/timezone';
 import { deriveOfficeTimeMinutes, findFirst721 } from '../../utils/deriveOfficeTime';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate } from '../../utils/offRoute';
+import { casingService } from '../../services/casingService';
+import { casingByDate, carveOfficeMinutes, mergeCasingIntoOffRouteMap } from '../../utils/casing';
 import { Clock, AlertTriangle, DollarSign } from 'lucide-react';
 import { estimatePaycheckTotals, formatMoney } from '../../utils/payEstimate';
 import AddMissedDay from '../shared/AddMissedDay';
@@ -49,6 +51,12 @@ export default function StatsScreen() {
   const [currentTime, setCurrentTime] = useState(new Date());
   // Recorded 732/736 by date: out of every clock-out accuracy number.
   const [offRouteMap, setOffRouteMap] = useState({});
+  // Casing another route by date (build .111): kept OUT of the
+  // accuracy map above (the live prediction contains the casing
+  // minutes, so the error math must not subtract them a second
+  // time), and merged into a pay-only map below, because the
+  // minutes ARE paid and belong inside "Helping other routes".
+  const [casingMap, setCasingMap] = useState({});
   // Hours by Week needs more than the store's latest 90 rows can
   // guarantee, so Stats reads 200 rows for that card. The Paycheck
   // card's year-to-date needs every logged day since January 1,
@@ -79,6 +87,12 @@ export default function StatsScreen() {
     let cancelled = false;
     if (currentRouteId) offRouteService.fetchOffRouteRows(currentRouteId)
       .then((rows) => { if (!cancelled) setOffRouteMap(offRouteByDate(rows)); });
+    return () => { cancelled = true; };
+  }, [currentRouteId]);
+  useEffect(() => {
+    let cancelled = false;
+    if (currentRouteId) casingService.fetchCasingRows(currentRouteId)
+      .then((rows) => { if (!cancelled) setCasingMap(casingByDate(rows)); });
     return () => { cancelled = true; };
   }, [currentRouteId]);
   const [todayPrediction, setTodayPrediction] = useState(null);
@@ -140,8 +154,11 @@ export default function StatsScreen() {
           null,
           // Same office-time basis the carrier picked (Today /
           // Settings), so History never shows a different morning
-          // number than Today does (Dec 23, 2026).
-          { officeTimeBasis: officeTimeBasisOf(loadSetupProfile(useAuthStore.getState().user)) }
+          // number than Today does (Dec 23, 2026). Today's casing
+          // minutes ride too (build .111), so this prediction
+          // holds them exactly like Today's does and the error
+          // below stays own-route only.
+          { officeTimeBasis: officeTimeBasisOf(loadSetupProfile(useAuthStore.getState().user)), casingMinutes: casingMap[getLocalDateString()]?.helpMinutes || 0 }
         );
         setTodayPrediction(pred);
       } catch (e) {
@@ -151,7 +168,7 @@ export default function StatsScreen() {
     }
 
     loadPrediction();
-  }, [todayInputs, history, waypoints, currentRouteId, getCurrentRouteConfig]);
+  }, [todayInputs, history, waypoints, currentRouteId, getCurrentRouteConfig, casingMap]);
 
   useEffect(() => {
     async function loadTodayOps() {
@@ -225,8 +242,17 @@ export default function StatsScreen() {
   // Their inputs did not change in the History rename (item 102,
   // Build 2): the same deep history, the same lunch, the same map.
   const statsLunchMinutes = Number(getCurrentRouteConfig()?.lunchDuration ?? 30) || 0;
-  const weekHours = useMemo(() => workweekHours(hoursHistory || history || [], new Date(), offRouteMap, statsLunchMinutes), [hoursHistory, history, offRouteMap, statsLunchMinutes]);
-  const hoursByWeek = useMemo(() => recentWorkweeks(hoursHistory || history || [], new Date(), 10, offRouteMap, statsLunchMinutes), [hoursHistory, history, offRouteMap, statsLunchMinutes]);
+  // The pay map (build .111): off-route minutes plus casing
+  // help minutes, so the workweek split reads them together
+  // inside "Helping other routes" and the lunch floor sees the
+  // whole worked day. The accuracy map above is never merged:
+  // casing sits inside the predictions it grades against.
+  const payHelpMap = useMemo(
+    () => mergeCasingIntoOffRouteMap(offRouteMap, casingMap),
+    [offRouteMap, casingMap]
+  );
+  const weekHours = useMemo(() => workweekHours(hoursHistory || history || [], new Date(), payHelpMap, statsLunchMinutes), [hoursHistory, history, payHelpMap, statsLunchMinutes]);
+  const hoursByWeek = useMemo(() => recentWorkweeks(hoursHistory || history || [], new Date(), 10, payHelpMap, statsLunchMinutes), [hoursHistory, history, payHelpMap, statsLunchMinutes]);
 
   // Paycheck card (.67, checklist item 57): pay-period and
   // year-to-date estimated gross, summed by payEstimate off the
@@ -547,9 +573,17 @@ export default function StatsScreen() {
               {(() => {
                 const routeStartHHMM = (routes?.[currentRouteId]?.startTime || todayInputs?.startTimeOverride || '07:30');
                 const first721 = findFirst721(todayOps);
-                const derived722 = (first721?.start_time)
+                const rawDerived722 = (first721?.start_time)
                   ? deriveOfficeTimeMinutes(routeStartHHMM, first721.start_time)
                   : 0;
+                // Casing carve (build .111): this screen's own
+                // derived morning is net of casing minutes too,
+                // so it agrees with History's day detail.
+                const derived722 = rawDerived722 > 0
+                  ? carveOfficeMinutes(rawDerived722, todayOps,
+                      new Date(`${getLocalDateString()}T${String(routeStartHHMM).split(':')[0].padStart(2, '0')}:${String(routeStartHHMM).split(':')[1].padStart(2, '0')}:00`).getTime(),
+                      new Date(first721.start_time).getTime())
+                  : rawDerived722;
                 const has722 = todayOps.some((r) => r?.code === '722');
 
                 const computed722Row = (!has722 && derived722 > 0 && first721?.start_time)

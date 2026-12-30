@@ -27,6 +27,13 @@
  *    number never contained it. Grading total clock-out would
  *    charge the app for helping time it never claimed to
  *    predict.
+ *  - Casing another route (build .111, item 129) is the mirror
+ *    image: the frozen capture DOES contain the recorded casing
+ *    minutes (they advanced the number at Leave) and so does
+ *    the actual day, so the caller's casingMap minutes come out
+ *    of both sides. Folded blocks (he carried the cased route)
+ *    are his own office time and are not in the map's
+ *    helpMinutes, so they stay in the grade.
  *  - The graded count is whatever survives, so the card's
  *    "last N days" label is the honest count, not a fixed 14.
  *
@@ -62,16 +69,24 @@ const captureClockOut = (d) => d?.dailyLog?.morningPrediction?.clockOut
  * chronological order, each { date, predicted, actual, error }
  * in minutes, error = actual - predicted.
  */
-export function predictionAccuracyFromCaptures(history = [], offRouteMap = {}, { limit = 14, candidates = 30 } = {}) {
+export function predictionAccuracyFromCaptures(history = [], offRouteMap = {}, { limit = 14, candidates = 30, casingMap = {} } = {}) {
   const safeHistory = (history || []).filter(Boolean);
 
   const rows = [];
   for (const d of safeHistory.slice(0, candidates)) {
     if (rows.length >= limit) break;
-    const predicted = toMins(captureClockOut(d));
+    const predictedRaw = toMins(captureClockOut(d));
     const actualRaw = toMins(d?.actualClockOut ?? d?.actual_clock_out);
-    if (predicted == null || actualRaw == null) continue;
-    const actual = actualRaw - (offRouteMap?.[d.date]?.minutes || 0);
+    if (predictedRaw == null || actualRaw == null) continue;
+    // Casing another route (build .111): the frozen capture
+    // contains the day's recorded casing minutes (they advanced
+    // the prediction at Leave) and the actual day contains them
+    // too, so they come out of BOTH sides and the error is the
+    // own-route error alone. Folded minutes are the carrier's
+    // own office time and stay in.
+    const casing = casingMap?.[d.date]?.helpMinutes ?? casingMap?.[d.date]?.minutes ?? casingMap?.[d.date] ?? 0;
+    const predicted = predictedRaw - casing;
+    const actual = actualRaw - (offRouteMap?.[d.date]?.minutes || 0) - casing;
     rows.push({
       date: d.date,
       predicted,
