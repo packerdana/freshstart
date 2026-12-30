@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.83',
+    date: 'December 29, 2026',
+    bullets: [
+      'New: when you tap your last stop done, a card now says it plain: that\'s the last stop, but you\'re not done yet. It shows once a day, right at that moment, and never again that day.',
+      'The card\'s "Take me there when I\'m back" button takes you to the End Tour button. "Got it" just closes the card.',
+      'End Tour is the tap that saves today into your history and your pay, and it\'s what gets your morning number graded. Nothing about how your day runs, times, or saves has changed.',
+    ],
+  },
+  {
     id: '2026.12.82',
     date: 'December 29, 2026',
     bullets: [

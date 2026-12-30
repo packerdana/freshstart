@@ -14,6 +14,8 @@ import Reason3996Modal from '../shared/Reason3996Modal';
 import { confidenceToMinutes } from '../../utils/predictionConfidence';
 import { createLatestRunGuard } from '../../utils/latestRunGuard';
 import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCapture';
+import { finishCardDue } from '../../utils/finishCard';
+import { readFinishCardDay, writeFinishCardDay } from '../../utils/displayPrefs';
 import { buildStartRouteSnapshot } from '../../utils/startRouteSnapshot';
 import { resolveCompletionClockOut } from '../../utils/completionClockOut';
 import { applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
@@ -117,6 +119,12 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   const [date, setDate] = useState(new Date());
   const [showCompletionDialog, setShowCompletionDialog] = useState(false);
   const [highlight744, setHighlight744] = useState(false);
+  const [highlightEndTour, setHighlightEndTour] = useState(false);
+  // Finish card (build .83, checklist item 79): completing the last
+  // waypoint leaves an rw-finish-card flag (WaypointsScreen) and
+  // the card tops this landing, once per day. Shown state lives on
+  // the phone (displayPrefs, rw-finish-card-day).
+  const [showFinishCard, setShowFinishCard] = useState(false);
 
   // Expected time sanity: if the predicted return time appears to be "yesterday" (common after midnight),
   // roll it forward by +24h in the UI. Banner offers a one-tap reset to the raw route prediction.
@@ -300,6 +308,38 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     }, 350);
     return () => clearTimeout(timer);
   }, []);
+
+  // Finish card (build .83, checklist item 79): WaypointsScreen
+  // leaves rw-finish-card when the final stop is completed, and the
+  // card rides on top of this landing. The showing is claimed for
+  // the day the moment the card opens (the stored day is written
+  // here, on this phone), so it can never repeat that day, however
+  // the carrier answers it. The rw-focus-744 landing above is
+  // untouched; the card's "Take me there" button is the second
+  // focus target, scrolling to the End Tour button area instead.
+  useEffect(() => {
+    let wanted = null;
+    try {
+      wanted = sessionStorage.getItem('rw-finish-card');
+    } catch {}
+    if (!wanted) return;
+    try { sessionStorage.removeItem('rw-finish-card'); } catch {}
+    const todayKey = getLocalDateString();
+    if (finishCardDue({ shownDay: readFinishCardDay(), today: todayKey })) {
+      writeFinishCardDay(todayKey);
+      setShowFinishCard(true);
+    }
+  }, []);
+
+  const handleFinishCardTakeMeThere = () => {
+    setShowFinishCard(false);
+    const el = document.getElementById('today-end-tour');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setHighlightEndTour(true);
+      setTimeout(() => setHighlightEndTour(false), 2600);
+    }
+  };
 
   // Load today's stuck flags for the End-of-Day Review each time the
   // End Tour dialog opens, the same way History reads them
@@ -3416,9 +3456,11 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               <Button onClick={handleCancelRoute} variant="secondary" className="w-full">
                 Cancel Route
               </Button>
-              <Button onClick={handleCompleteRouteClick} className="w-full">
-                End Tour
-              </Button>
+              <div id="today-end-tour" className={highlightEndTour ? 'rounded-lg ring-4 ring-amber-400 transition-shadow' : 'rounded-lg'}>
+                <Button onClick={handleCompleteRouteClick} className="w-full">
+                  End Tour
+                </Button>
+              </div>
             </div>
           </div>
         ) : (
@@ -3427,6 +3469,27 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           </Button>
         )}
       </Card>
+
+      {showFinishCard && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
+          <div className="bg-white rounded-lg max-w-lg w-full overflow-hidden">
+            <div className="p-6">
+              <h2 className="text-xl font-bold text-gray-900 mb-4">That's the last stop. You're not done yet.</h2>
+              <p className="text-sm text-gray-700 mb-6">
+                When you're back at the office, tap <strong>End Tour</strong>. That one tap saves today into your history and your pay, and it's what gets your morning number graded.
+              </p>
+              <div className="space-y-3">
+                <Button onClick={handleFinishCardTakeMeThere} className="w-full py-4 text-lg">
+                  Take me there when I'm back
+                </Button>
+                <Button onClick={() => setShowFinishCard(false)} variant="secondary" className="w-full">
+                  Got it
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {startRoutePopup && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">

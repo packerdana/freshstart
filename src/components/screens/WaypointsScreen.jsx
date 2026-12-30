@@ -9,6 +9,8 @@ import { readLiveFinish, writeLiveFinish, liveFinishMatches, captureLiveFinish, 
 import { createLatestRunGuard } from '../../utils/latestRunGuard';
 import { isReturnToOfficeWaypoint } from '../../utils/recoveredDay';
 import { computeEndOfTourTimes } from '../../utils/endOfTour';
+import { isFinalStopCompletion, finishCardDue } from '../../utils/finishCard';
+import { readFinishCardDay } from '../../utils/displayPrefs';
 
 function hhmmFromDate(date) {
   const h = String(date.getHours()).padStart(2, '0');
@@ -1246,17 +1248,23 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
       // 744 (holds and markups), so go straight to Today positioned at
       // the Start 744 area: leave the flag TodayScreen checks on mount
       // (same handoff pattern as rw-focus-parcels) and switch tabs.
-      // Intermediate stops never do this.
+      // Intermediate stops never do this. The final-stop test itself
+      // lives in utils/finishCard (build .83) so the finish card
+      // below reads off the same definition.
       try {
         if (viewMode === 'today' && onOpenToday) {
-          const dayStops = (waypoints || []).filter((w) => w?.status !== 'skipped');
-          const completedWp = dayStops.find((w) => w.id === waypointId);
-          const maxSeq = dayStops.reduce(
-            (m, w) => Math.max(m, Number(w.sequence_number || 0)),
-            -Infinity
-          );
-          if (completedWp && Number(completedWp.sequence_number || 0) === maxSeq) {
+          if (isFinalStopCompletion(waypoints, waypointId)) {
             try { sessionStorage.setItem('rw-focus-744', '1'); } catch {}
+            // Finish card (build .83, checklist item 79): the tab
+            // switch alone told the carrier nothing, and the Doug
+            // and Mei studies say carriers read the last stop as
+            // done. Leave a second flag and TodayScreen tops the
+            // landing with the one card that says the day is not
+            // done yet. Once per day: if the card already had its
+            // showing today (the stored day on this phone), no flag.
+            if (finishCardDue({ shownDay: readFinishCardDay(), today: getLocalDateString() })) {
+              try { sessionStorage.setItem('rw-finish-card', '1'); } catch {}
+            }
             onOpenToday();
           }
         }
