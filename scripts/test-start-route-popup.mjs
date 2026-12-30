@@ -8,9 +8,11 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 // Start Route pop-up (Dana's proposal, team review Dec 27, 2026;
 // Dana's rulings the same day, What's New 2026.12.61). Tapping
 // Start Route shows one pop-up with two labeled times, Projected
-// leave and Actual leave, no ahead or behind wording, and OK
-// takes the carrier straight to the Street screen. These pins
-// cover the review's QA matrix.
+// leave and Actual leave, no ahead or behind wording. OK
+// originally took the carrier straight to the Street screen;
+// build .86 (checklist item 83, Dana Dec 29, 2026) replaced that
+// landing: OK now lands on the running street timer on the
+// Office page. These pins cover the review's QA matrix.
 
 // ---------- Behavior: the snapshot itself ----------
 
@@ -97,14 +99,17 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
   assert.ok(!pop.includes('Variance'), 'no difference line in the pop-up');
 
   // The one button is plainly OK, glove sized like the Back to
-  // Office pop-up, and its handler closes the pop-up and goes
-  // to the street screen.
+  // Office pop-up, and its handler closes the pop-up and lands
+  // on the street timer (build .86; through .85 it went to the
+  // Street screen — that landing is pinned in
+  // scripts/test-timer-landing.mjs).
   assert.ok(pop.includes('onClick={handleStartRoutePopupOk}'), 'the pop-up button runs the OK handler');
   assert.ok(/<Button onClick=\{handleStartRoutePopupOk\} className="w-full py-4 text-lg">\s*OK\s*<\/Button>/.test(pop), 'the button is a full-width glove-size OK');
   const okAt = today.indexOf('const handleStartRoutePopupOk');
   const okBody = today.slice(okAt, today.indexOf('};', okAt));
   assert.ok(okBody.includes('setStartRoutePopup(null)'), 'OK closes the pop-up');
-  assert.ok(okBody.includes('if (onOpenWaypoints) onOpenWaypoints();'), 'OK goes straight to the street screen');
+  assert.ok(okBody.includes('focusStreetTimer();'), 'OK lands on the running street timer (build .86)');
+  assert.ok(!okBody.includes('onOpenWaypoints'), 'OK no longer jumps to the Street screen (build .86)');
 }
 
 // ---------- Source pins: App wires both TodayScreen render sites ----------
@@ -131,4 +136,4 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
   assert.ok(text.includes('Street screen'), 'the release names the move to the Street screen');
 }
 
-console.log('start-route-popup ok: snapshot frozen at tap, fires once on first start, OK to Street screen');
+console.log('start-route-popup ok: snapshot frozen at tap, fires once on first start, OK lands on the street timer');

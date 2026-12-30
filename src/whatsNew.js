@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.86',
+    date: 'December 29, 2026',
+    bullets: [
+      'Sent back out after you already started 744? The PM office card has Work Off Route now too. It pauses your 744, times the helping work, and your 744 picks back up when you come in. The helping minutes count the same as always.',
+      'Start Route, Start 744, and End Tour now take you right to the timer on the Office page, with a ring around it, so you land looking at the clock you just started.',
+      'Nothing else moved. Mid-route Work Off Route still pauses your street timer the way it always has.',
+    ],
+  },
+  {
     id: '2026.12.85',
     date: 'December 29, 2026',
     bullets: [

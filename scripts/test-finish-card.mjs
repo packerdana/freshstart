@@ -195,7 +195,13 @@ assert.ok(fork.includes('onClick={handleFinishForkEndTour}'), 'the second button
 assert.ok(!todayScreen.includes('showFinishCard'), 'the .83 card state is gone');
 assert.ok(!todayScreen.includes('Take me there'), 'the .83 "Take me there" button is gone');
 assert.ok(!todayScreen.includes('handleFinishCardTakeMeThere'), 'the .83 focus-target handler is gone');
-assert.ok(!todayScreen.includes('today-end-tour'), 'the .83 End Tour focus target is gone');
+/* Build .86 (checklist item 83) re-adds today-end-tour, not as
+ * the .83 card's button but as the End Tour landing target for
+ * Dana's timer-landing rule; the .83 handler stays gone (pinned
+ * just above). The landing itself is pinned in
+ * scripts/test-timer-landing.mjs. */
+assert.ok(todayScreen.includes('id="today-end-tour"'), 'the End Tour landing target is back, as item 83\'s target');
+assert.ok(todayScreen.includes("sessionStorage.getItem('rw-focus-end-tour')"), 'the rw-focus-end-tour flag is consumed');
 assert.ok(
   todayScreen.includes("document.getElementById('today-start-744')"),
   'the original Start 744 focus target is untouched'

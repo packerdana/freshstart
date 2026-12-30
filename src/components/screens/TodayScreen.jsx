@@ -119,6 +119,17 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   const [date, setDate] = useState(new Date());
   const [showCompletionDialog, setShowCompletionDialog] = useState(false);
   const [highlight744, setHighlight744] = useState(false);
+  // Timer landing highlights (build .86, checklist item 83): the
+  // amber ring on the card a Start Route / Start 744 / End Tour
+  // tap lands the carrier on, same treatment as highlight744.
+  const [highlightStreet, setHighlightStreet] = useState(false);
+  const [highlightPmOffice, setHighlightPmOffice] = useState(false);
+  const [highlightEndTour, setHighlightEndTour] = useState(false);
+  // Which timer the Work Off Route modal pauses when it starts
+  // (build .86, checklist item 82): 'street' from the street-side
+  // buttons (the original 721 pause), 'pmOffice' from the PM
+  // office card's button (pause the running 744 instead).
+  const [workOffRouteTarget, setWorkOffRouteTarget] = useState('street');
   // Finish fork (build .83 as a once-a-day card, checklist item 79;
   // revised to Dana's fork in build .84, checklist item 80): the
   // fork is a state, not a notification. On every landing this
@@ -310,6 +321,55 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       }
     }, 350);
     return () => clearTimeout(timer);
+  }, []);
+
+  // Timer landing (build .86, checklist item 83; Dana, Dec 29,
+  // 2026: "when we hit Start Route or End Tour or Start 744, I
+  // want it to go right to the timer on the office page"). This
+  // screen IS the Office page, so a tap here lands by scrolling
+  // the timer card into view and flashing the amber ring, the
+  // rw-focus-744 treatment: focusTimerTarget does that for the
+  // in-page taps (called from handleStartRoute, the Start Route
+  // pop-up's OK, and handleStartPmOffice), and the three effects
+  // below consume the matching sessionStorage flag when a tap
+  // started on another screen and this page mounted fresh, the
+  // same handoff pattern as rw-focus-744.
+  const focusTimerTarget = (id, setHighlight) => {
+    setTimeout(() => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setHighlight(true);
+        setTimeout(() => setHighlight(false), 2600);
+      }
+    }, 350);
+  };
+  const focusStreetTimer = () => focusTimerTarget('today-street-timer', setHighlightStreet);
+  const focusPmOfficeTimer = () => focusTimerTarget('today-pm-office-timer', setHighlightPmOffice);
+  const focusEndTourTarget = () => focusTimerTarget('today-end-tour', setHighlightEndTour);
+
+  useEffect(() => {
+    let wanted = null;
+    try { wanted = sessionStorage.getItem('rw-focus-street'); } catch {}
+    if (!wanted) return;
+    try { sessionStorage.removeItem('rw-focus-street'); } catch {}
+    focusStreetTimer();
+  }, []);
+
+  useEffect(() => {
+    let wanted = null;
+    try { wanted = sessionStorage.getItem('rw-focus-pm-office'); } catch {}
+    if (!wanted) return;
+    try { sessionStorage.removeItem('rw-focus-pm-office'); } catch {}
+    focusPmOfficeTimer();
+  }, []);
+
+  useEffect(() => {
+    let wanted = null;
+    try { wanted = sessionStorage.getItem('rw-focus-end-tour'); } catch {}
+    if (!wanted) return;
+    try { sessionStorage.removeItem('rw-focus-end-tour'); } catch {}
+    focusEndTourTarget();
   }, []);
 
   // Finish fork state (build .84, checklist item 80): read the
@@ -1041,6 +1101,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         if (preRouteLoadingMinutes > 0) {
           useRouteStore.getState().setPreRouteLoadingMinutes(0);
         }
+        // A restart lands on the running street timer too
+        // (build .86, checklist item 83); no pop-up on this path,
+        // so the landing happens right here.
+        focusStreetTimer();
         return;
       }
 
@@ -1102,11 +1166,15 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     }
   };
 
-  // Start Route pop-up OK: close it and go straight to the
-  // street screen, the move the carrier was about to make anyway.
+  // Start Route pop-up OK: close it and land on the running
+  // street timer on this (Office) page (build .86, checklist
+  // item 83). Through build .85 this went straight to the Street
+  // screen (Dana's Dec 27, 2026 ruling); on Dec 29, 2026 Dana
+  // replaced it: Start Route, Start 744, and End Tour taps go
+  // right to the timer on the Office page.
   const handleStartRoutePopupOk = () => {
     setStartRoutePopup(null);
-    if (onOpenWaypoints) onOpenWaypoints();
+    focusStreetTimer();
   };
 
   const handleCancelRoute = async () => {
@@ -1175,6 +1243,11 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
 
       const session = await pmOfficeService.startSession(notes || null);
       setPmOfficeSession(session);
+      // Land on the 744 timer just started (build .86, checklist
+      // item 83): every Start 744 path runs through here — the PM
+      // card's button, the finish fork's Start 744, and Back to
+      // Office's 744 choice alike.
+      focusPmOfficeTimer();
     } catch (error) {
       console.error('Error starting PM Office:', error);
       alert(error.message || 'Failed to start PM Office timer');
@@ -1322,6 +1395,9 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       await offRouteService.endOffRouteActivity(offRouteSession?.id || null);
       await loadOffRouteSession();
       await loadStreetTimeSession();
+      // A 744 paused for this off-route work resumed inside the
+      // end (build .86); reload it so the PM card shows it running.
+      await loadActiveSession();
 
       // If a stray duplicate is still active, clean it up.
       try {
@@ -1371,6 +1447,15 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
 
   const handleResumePmOffice = async () => {
     if (!pmOfficeSession) return;
+
+    // While off-route work is running off this 744's pause
+    // (build .86, checklist item 82), the off-route end is what
+    // resumes the 744; a manual resume here would run both
+    // timers at once and double-count the overlap.
+    if (offRouteSession) {
+      alert('Off-route work is still running. End it first — the PM office timer resumes when the off-route work ends.');
+      return;
+    }
 
     try {
       await pmOfficeService.resumeSession(pmOfficeSession.id);
@@ -3144,6 +3229,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       )}
 
       {streetTimeSession && !streetTimeSession.end_time && (
+        <div id="today-street-timer" className={highlightStreet ? 'rounded-lg ring-4 ring-amber-400 transition-shadow' : 'rounded-lg'}>
         <Card>
           <div className="flex items-center gap-3 mb-4">
             <div className="w-12 h-12 bg-blue-600 rounded-full flex items-center justify-center animate-pulse">
@@ -3185,6 +3271,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
             Going back in mid-route, then out again? Pause here and the app keeps both street runs.
           </p>
         </Card>
+        </div>
       )}
 
       {offRouteSession && (
@@ -3218,7 +3305,11 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
             <div className="space-y-1 text-sm">
               <div className="flex items-center gap-2 text-blue-700">
                 <span>⏸️</span>
-                <span>Route timer (721) PAUSED at {streetTimeService.formatDuration(streetTime)}</span>
+                {offRouteSession.metadata?.paused_pm_office ? (
+                  <span>PM office timer (744) PAUSED at {formatPmOfficeTime(pmOfficeTime)}</span>
+                ) : (
+                  <span>Route timer (721) PAUSED at {streetTimeService.formatDuration(streetTime)}</span>
+                )}
               </div>
               <div className="flex items-center gap-2 text-orange-700">
                 <span>⏱️</span>
@@ -3228,12 +3319,17 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           </div>
 
           <p className="text-xs text-orange-700 text-center">
-            Route timer will resume from {streetTimeService.formatDuration(streetTime)} when off-route work ends
+            {offRouteSession.metadata?.paused_pm_office
+              ? <>PM office timer will resume from {formatPmOfficeTime(pmOfficeTime)} when off-route work ends</>
+              : <>Route timer will resume from {streetTimeService.formatDuration(streetTime)} when off-route work ends</>}
           </p>
 
           <div className="mt-4 grid grid-cols-2 gap-2">
             <Button
-              onClick={() => setShowWorkOffRouteModal(true)}
+              onClick={() => {
+                setWorkOffRouteTarget(offRouteSession.metadata?.paused_pm_office ? 'pmOffice' : 'street');
+                setShowWorkOffRouteModal(true);
+              }}
               variant="secondary"
               className="w-full"
             >
@@ -3250,6 +3346,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       )}
 
       {pmOfficeSession && (
+        <div id="today-pm-office-timer" className={highlightPmOffice ? 'rounded-lg ring-4 ring-amber-400 transition-shadow' : 'rounded-lg'}>
         <Card>
           <div className="flex items-center gap-3 mb-4">
             <div className={`w-12 h-12 bg-green-600 rounded-full flex items-center justify-center ${!pmOfficeSession.is_paused && 'animate-pulse'}`}>
@@ -3326,6 +3423,25 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
             Stop PM Office Timer
           </Button>
 
+          {/* Work Off Route from the 744 (build .86, checklist
+              item 82): sent back out after coming in, the carrier
+              times the helping work without stopping 744 cold —
+              the modal pauses the 744 and the off-route end
+              resumes it. Only while the 744 is running and no
+              off-route work is already going. */}
+          {!pmOfficeSession.is_paused && !offRouteSession && (
+            <Button
+              onClick={() => {
+                setWorkOffRouteTarget('pmOffice');
+                setShowWorkOffRouteModal(true);
+              }}
+              variant="secondary"
+              className="w-full mt-2"
+            >
+              🔧 Work Off Route
+            </Button>
+          )}
+
           {backToOffice744 && !pmOfficeSession.is_paused && (
             <Button
               onClick={handleBackOutToStreet}
@@ -3344,6 +3460,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
             End Tour (stop 744)
           </Button>
         </Card>
+        </div>
       )}
 
       {amOfficeSession && (
@@ -3484,7 +3601,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               </div>
             )}
             <Button
-              onClick={() => setShowWorkOffRouteModal(true)}
+              onClick={() => {
+                setWorkOffRouteTarget('street');
+                setShowWorkOffRouteModal(true);
+              }}
               variant="secondary"
               className="w-full"
             >
@@ -3494,9 +3614,11 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               <Button onClick={handleCancelRoute} variant="secondary" className="w-full">
                 Cancel Route
               </Button>
-              <Button onClick={handleCompleteRouteClick} className="w-full">
-                End Tour
-              </Button>
+              <div id="today-end-tour" className={highlightEndTour ? 'rounded-lg ring-4 ring-amber-400 transition-shadow' : 'rounded-lg'}>
+                <Button onClick={handleCompleteRouteClick} className="w-full">
+                  End Tour
+                </Button>
+              </div>
             </div>
           </div>
         ) : (
@@ -3769,22 +3891,28 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       )}
 
       {showWorkOffRouteModal && (
-        <WorkOffRouteModal 
-          onClose={() => { 
+        <WorkOffRouteModal
+          pauseTarget={workOffRouteTarget}
+          onClose={() => {
             setShowWorkOffRouteModal(false);
             setTimeout(() => {
               loadStreetTimeSession();
               loadOffRouteSession();
+              loadActiveSession();
             }, 100);
           }}
           onSessionChange={() => {
-            
+
             setTimeout(async () => {
-              
+
               try {
                 await loadStreetTimeSession();
-                
+
                 await loadOffRouteSession();
+
+                // A 744 paused/resumed by the off-route work
+                // (build .86) shows its new state here too.
+                await loadActiveSession();
               } catch (error) {
                 console.error('❌ Error reloading sessions:', error);
               }
