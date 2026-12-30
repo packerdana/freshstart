@@ -101,17 +101,6 @@ function AppContent() {
     return () => clearTimeout(t);
   }, [initializing]);
 
-  // Check for test mode: /?test=setup or ?test=waypoint or ?test=menu
-  useEffect(() => {
-    try {
-      const params = new URLSearchParams(window.location.search || '');
-      const test = params.get('test');
-      if (test && ['setup', 'waypoint', 'menu', '1'].includes(test)) {
-        setTestMode(test);
-      }
-    } catch {}
-  }, []);
-
   // URL escape hatch: /?reset=1
   // Check for test mode parameter
   useEffect(() => {

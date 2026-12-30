@@ -90,17 +90,6 @@ function entryDateKey(entry) {
 export const PAY_CHART_EFFECTIVE = 'March 7, 2026';
 export const TECHNICIAN_UPLIFT = 1.021;
 
-export const PAY_TABLE_LABELS = {
-  table1: 'Table 1 (hired before Jan. 12, 2013)',
-  table2: 'Table 2 (hired Jan. 12, 2013 or later)',
-  cca: 'CCA (Table 3)',
-};
-
-export const PAY_ROLE_LABELS = {
-  carrier: 'City Carrier',
-  technician: 'Carrier Technician',
-};
-
 // Grade 2 full-time regular hourly rates by step, chart of
 // March 7, 2026. See the header for the step alignment proof.
 export const PAY_RATES = {

@@ -76,7 +76,11 @@ const settings = read('../src/components/screens/SettingsScreen.jsx');
 assert.ok(settings.includes('on the Office screen, under Projected depart.'));
 assert.ok(settings.includes('when you open the Office screen.'));
 const historyScreen = read('../src/components/screens/StreetTimeHistoryScreen.jsx');
-assert.ok(historyScreen.includes('fix its real time on the Street screen or in History.'));
+// The stuck-flag section that carried this sentence was retired
+// whole in build .103 (checklist item 106, Dana's word Dec 30,
+// 2026), so the sentence is gone with the section;
+// test-dead-code-cleanup.mjs pins the retirement itself.
+assert.ok(!historyScreen.includes('fix its real time on the Street screen or in History.'));
 const explanation = read('../src/components/shared/PredictionExplanation.jsx');
 assert.ok(explanation.includes('the Office screen is a time this route beats'));
 const diagnostics = read('../src/services/diagnosticService.js');

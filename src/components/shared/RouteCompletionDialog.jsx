@@ -129,8 +129,6 @@ export default function RouteCompletionDialog({
   };
 
   if (step === 'review' && review) {
-    const flagTime = (at) =>
-      new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
     const takenLine = (item) =>
       !item.taken ? 'Not taken' : item.minutes != null ? `Taken · ${item.minutes} min` : 'Taken';
     return (
@@ -175,26 +173,6 @@ export default function RouteCompletionDialog({
                 </span>
               </div>
             </div>
-
-            {(review.stuckFlags || []).length > 0 ? (
-              <div className="p-4 rounded-lg border-2 border-amber-400 bg-amber-50">
-                <p className="text-base font-bold text-amber-900">
-                  Stuck {review.stuckFlags.length === 1 ? 'flag' : 'flags'} today ({review.stuckFlags.length})
-                </p>
-                <div className="mt-2 space-y-1.5">
-                  {review.stuckFlags.map((flag) => (
-                    <p key={flag.id} className="text-base text-amber-900">
-                      <span className="font-semibold">{flagTime(flag.at)}</span>
-                      {' · '}{flag.screenLabel}
-                      {flag.step ? <>{' · '}At: <span className="font-semibold">{flag.step}</span></> : ''}
-                      {!flag.synced && <span className="text-sm"> (saved on this phone only)</span>}
-                    </p>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <p className="text-base text-gray-600">No stuck flags today</p>
-            )}
           </div>
 
           <div className="flex flex-col gap-3 px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-gray-200 bg-white shrink-0">

@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.103',
+    date: 'December 30, 2026',
+    title: 'A tidy-up under the hood',
+    bullets: [
+      'Nothing you tap works differently. This release only takes out code the app no longer uses, left behind by older versions, so the app stays lean and easier to fix.',
+      'One change you can see: the "I\'m stuck" flags are retired. History no longer shows a stuck flag badge or section on a day, and the end-of-tour review no longer mentions them. Flags saved before are still in your records, they just do not show anymore.',
+      'Everything else is untouched: your days, your times, and your pay figures are exactly as they were.',
+    ],
+  },
+  {
     id: '2026.12.102',
     date: 'December 30, 2026',
     title: 'The Breaks timers drop two duplicates and gain a train and a road button',

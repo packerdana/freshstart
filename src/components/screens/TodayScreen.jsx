@@ -52,8 +52,6 @@ import { supabase } from '../../lib/supabase';
 import PredictionExplanation from '../shared/PredictionExplanation';
 import VolumeWheel from '../shared/VolumeWheel';
 import BucketCounter from '../shared/BucketCounter';
-import { listStuckFlags } from '../../services/stuckFlagService';
-import { stuckFlagsByDate } from '../../utils/stuckFlags';
 import { DayNoteModal } from '../shared/DayNotes';
 import { decemberNumbersLine } from '../../services/perRouteModelService';
 import { listDayFlags, createDayFlag } from '../../services/dayFlagsService';
@@ -103,9 +101,6 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   const lunchStartTime = useBreakStore((state) => state.lunchStartTime);
   const lunchEndTime = useBreakStore((state) => state.lunchEndTime);
   const breakEvents = useBreakStore((state) => state.breakEvents);
-  // Today's stuck flags for the same review, loaded when the End Tour
-  // dialog opens (same merged server + device-mirror read History uses).
-  const [todayStuckFlags, setTodayStuckFlags] = useState([]);
   // Footage field whose drum wheel is open ('flats', 'letters',
   // 'curtailedFlats', 'curtailedLetters'), or null.
   const [wheelField, setWheelField] = useState(null);
@@ -506,25 +501,6 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     setFinishForkConfirmEndTour(false);
     handleCompleteRouteClick({ pmOfficePreAnsweredNone: true });
   };
-
-  // Load today's stuck flags for the End-of-Day Review each time the
-  // End Tour dialog opens, the same way History reads them
-  // (listStuckFlags merged + stuckFlagsByDate). Read-only: a failed
-  // load just leaves the review's flag list empty.
-  useEffect(() => {
-    if (!showCompletionDialog) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const byDate = stuckFlagsByDate(await listStuckFlags(currentRouteId));
-        if (!cancelled) setTodayStuckFlags(byDate.get(today) || []);
-      } catch (error) {
-        console.warn('Failed to load stuck flags for End-of-Day Review:', error);
-        if (!cancelled) setTodayStuckFlags([]);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [showCompletionDialog, currentRouteId]);
 
   // Hydrate critical inputs from Supabase in case mobile storage gets wiped mid-day.
   useEffect(() => {
@@ -2596,7 +2572,6 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       { label: 'Break #2', ...reviewPauses.break2 },
     ],
     lunch: reviewPauses.lunch,
-    stuckFlags: todayStuckFlags,
   };
 
   const handleBannerSnooze = () => {
