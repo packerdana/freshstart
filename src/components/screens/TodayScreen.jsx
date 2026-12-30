@@ -3793,25 +3793,41 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
                 </Button>
               </div>
             )}
-            <Button
-              onClick={() => {
-                setWorkOffRouteTarget('street');
-                setShowWorkOffRouteModal(true);
-              }}
-              variant="secondary"
-              className="w-full"
-            >
-              🔧 Work Off Route
-            </Button>
-            <div className="grid grid-cols-2 gap-3">
+            {/* While the 744 runs, this card keeps only Cancel
+                Route (build .89, checklist item 89): the PM office
+                card above already owns Work Off Route and End Tour
+                (stop 744) in every 744 state, running, paused, and
+                back-to-office, so the street copies here just
+                duplicated them. Dana, looking at the two cards
+                stacked: "isn't that a little redundant to have two
+                work off routes there and two end tours?" Cancel
+                Route stays: it is the bad-day bail-out, and the PM
+                card has no copy of it. Keyed on the same
+                pmOfficeSession condition the PM card renders on;
+                no 744, and this card is exactly as it was. */}
+            {!pmOfficeSession && (
+              <Button
+                onClick={() => {
+                  setWorkOffRouteTarget('street');
+                  setShowWorkOffRouteModal(true);
+                }}
+                variant="secondary"
+                className="w-full"
+              >
+                🔧 Work Off Route
+              </Button>
+            )}
+            <div className={pmOfficeSession ? '' : 'grid grid-cols-2 gap-3'}>
               <Button onClick={handleCancelRoute} variant="secondary" className="w-full">
                 Cancel Route
               </Button>
-              <div id="today-end-tour" className={highlightEndTour ? 'rounded-lg ring-4 ring-amber-400 transition-shadow' : 'rounded-lg'}>
-                <Button onClick={handleCompleteRouteClick} className="w-full">
-                  End Tour
-                </Button>
-              </div>
+              {!pmOfficeSession && (
+                <div id="today-end-tour" className={highlightEndTour ? 'rounded-lg ring-4 ring-amber-400 transition-shadow' : 'rounded-lg'}>
+                  <Button onClick={handleCompleteRouteClick} className="w-full">
+                    End Tour
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
         ) : (

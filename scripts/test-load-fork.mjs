@@ -151,7 +151,7 @@ assert.ok(breaks.includes('Load time folds into your 721 total; the street clock
 
 /* ---- What's New ---- */
 
-assert.equal(RELEASES[0].id, '2026.12.88', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.89', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.88');
 const text = own.bullets.join(' ');
 assert.ok(text.includes('back to casing') && text.includes('out to the street'), 'the release names the fork');

@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.89',
+    date: 'December 29, 2026',
+    title: 'One set of buttons while the 744 runs',
+    bullets: [
+      'While your 744 PM office timer is going, the Route In Progress card below it now shows just Cancel Route. Its Work Off Route and End Tour buttons step aside, because the 744 card right above already has both.',
+      'Stop the 744 and the full card comes back: Work Off Route, Cancel Route, and End Tour, just like before.',
+      'Nothing else about the 744 changed. Its timer, notes, Pause, and Work Off Route all work exactly as they did.',
+    ],
+  },
+  {
     id: '2026.12.88',
     date: 'December 29, 2026',
     bullets: [
