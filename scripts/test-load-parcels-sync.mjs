@@ -5,14 +5,17 @@
 // that also updates the packages on the scanner total
 // under morning inputs"). The count typed at the truck IS
 // the Parcels number under Morning Inputs, so a load start
-// writes it there too: one entry instead of two, from
-// either door (the Timers card or the .88 Office card).
+// writes it there too: one entry instead of two. (Build .92
+// note: the sync has ONE door since the Timers tab slimmed
+// to Breaks: the .88 Office card. The Timers door's
+// write-through retired with the tab; the pins below now
+// pin the Office door and the Timers door's absence.)
 // The scanner total is a different number (parcels + SPRs
 // off the scanner) and is never written by this path; SPRs
 // keep deriving from it. The sync is one-way and hangs off
-// the two start-tap handlers only, so a hand edit in
-// Morning Inputs stands, and a recovered load (restored
-// state, no start tap) never re-writes parcels.
+// the start-tap handler only, so a hand edit in Morning
+// Inputs stands, and a recovered load (restored state, no
+// start tap) never re-writes parcels.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -121,43 +124,40 @@ assert.ok(officeStart.includes('parcelsPatchForLoadCount(todayInputs, count)'), 
 assert.ok(officeStart.includes('updateTodayInputs(patch)'), 'the Office door updates the store like the field does');
 assert.ok(officeStart.includes('scheduleVolumesAutosave({ ...todayInputs, ...patch })'), 'the Office door rides the volumes autosave like the field does');
 
-/* ---- The Timers door: store update plus a full write-through ---- */
+/* ---- The Timers door is retired (build .92) ---- */
 
-const breaksStart = bodyOf(breaks, 'const handleStartLoadTruck');
-assert.ok(breaksStart.includes('await startLoadTruck(count)'), 'the Timers start awaits the store start, so a refused count syncs nothing');
-assert.ok(breaksStart.includes('syncLoadCountToParcels(count)'), 'the Timers door runs the parcels sync on a successful start');
-
-const syncBody = between(breaks, 'const syncLoadCountToParcels', 'const handleStartLoadTruck');
-assert.ok(syncBody.includes('parcelsPatchForLoadCount(effective, count)'), 'the Timers sync uses the same shared patch');
-assert.ok(syncBody.includes('routeState.updateTodayInputs(nextInputs)'), 'the Timers sync updates the store at once');
-assert.ok(syncBody.includes('upsertTodayVolumes(todayVolumesPayload(routeId, todayKey, nextInputs))'), 'the Timers sync writes the full volumes row through at once');
-assert.ok(syncBody.includes('getTodayRouteHistory(routeId, todayKey)'), 'an empty store merges over the saved row before writing');
-assert.ok(syncBody.includes("rh.splitSource === 'entered'"), 'the saved-row merge restores the entered-split mark');
+// The slimmed Breaks tab carries no load start, no sync,
+// and no patch call. The payload builder stays in the
+// service (its parity with the autosave is pinned above);
+// it simply has no write-through caller on this tab now.
+assert.ok(!breaks.includes('parcelsPatchForLoadCount'), 'the Breaks tab never builds the parcels patch (build .92)');
+assert.ok(!breaks.includes('syncLoadCountToParcels'), 'the Timers write-through sync is gone with the tab (build .92)');
+assert.ok(!breaks.includes('upsertTodayVolumes'), 'the Breaks tab writes no volumes rows (build .92)');
+assert.ok(!breaks.includes('handleStartLoadTruck'), 'the Breaks tab starts no load (build .92)');
 
 /* ---- One-way, start-tap only ---- */
 
-// Exactly one patch call per door, and none in the store:
-// the store never writes Morning Inputs, end paths never
-// touch parcels, and a restored load (no start tap) has
-// no path to the patch at all.
+// Exactly one patch call, at the Office load start, and
+// none in the store: the store never writes Morning
+// Inputs, end paths never touch parcels, and a restored
+// load (no start tap) has no path to the patch at all.
 assert.equal(today.split('parcelsPatchForLoadCount(').length - 1, 1, 'TodayScreen calls the patch exactly once, at the Office load start');
-assert.equal(breaks.split('parcelsPatchForLoadCount(').length - 1, 1, 'BreaksScreen calls the patch exactly once, inside the Timers sync');
+assert.equal(breaks.split('parcelsPatchForLoadCount(').length - 1, 0, 'BreaksScreen never calls the patch (build .92)');
 assert.ok(!store.includes('parcelsPatchForLoadCount'), 'breakStore never builds the parcels patch');
 assert.ok(!store.includes('updateTodayInputs'), 'breakStore never writes todayInputs');
 const storeEnd = between(store, 'endLoadTruck: async', '=== PACKAGE PICKUP TIMER');
 assert.ok(!storeEnd.includes('parcels'), 'ending a load never touches parcels');
 assert.ok(!bodyOf(today, 'const handleOfficeEndLoadTruck').includes('parcels'), 'the Office end handler never touches parcels');
-assert.ok(!bodyOf(breaks, 'const handleEndLoadTruck').includes('parcelsPatch'), 'the Timers end handler never touches the patch');
 
 // A refused count starts nothing and syncs nothing: the
-// store's own refusal is intact, and both doors gate on
-// its awaited result (asserted above).
+// store's own refusal is intact, and the Office door gates
+// on its awaited result (asserted above).
 const storeStart = between(store, 'startLoadTruck: async', 'endLoadTruck: async');
 assert.ok(storeStart.includes('if (!packageCount || packageCount <= 0)'), 'the store still refuses a missing or zero count');
 
 /* ---- What's New ---- */
 
-assert.equal(RELEASES[0].id, '2026.12.91', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.92', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.90');
 assert.ok(own, 'the 2026.12.90 release entry is in the list');
 assert.ok(own.bullets.some((b) => b.includes('Parcels')), 'the release notes name the Parcels fill-in');

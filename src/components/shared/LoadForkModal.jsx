@@ -7,13 +7,14 @@ import {
 } from '../../utils/loadFork';
 
 // The Stop Loading fork (build .88, checklist item 86): shown
-// when a carrier ends a Load Truck session with his own tap,
-// from either door (the Office page's load card or the Timers
-// tab's loading screen). Same shape as the Back to Office
-// choice, the app's established two-door pattern for "a timer
-// just ended and two kinds of time could come next." Two big
-// buttons, no dismiss: the load is already over when this
-// shows, so there is nothing to escape back to.
+// when a carrier ends a Load Truck session with his own tap
+// from the Office page's load card. (Through build .91 the
+// Timers tab's loading screen was a second door; build .92
+// closed it.) Same shape as the Back to Office choice, the
+// app's established two-door pattern for "a timer just ended
+// and two kinds of time could come next." Two big buttons,
+// no dismiss: the load is already over when this shows, so
+// there is nothing to escape back to.
 //
 // - Back to casing (722): exactly what ending a load already
 //   did. The minutes are banked; morning office time is

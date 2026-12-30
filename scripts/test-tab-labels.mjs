@@ -11,9 +11,12 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const nav = read('../src/components/layout/BottomNav.jsx');
 
 // Labels in bar order: Office, Street, Routes, then the rest.
+// (Build .92, checklist item 93: Timers is renamed Breaks; the
+// internal id stays 'timers'.)
 const labelOrder = [...nav.matchAll(/label: '([^']+)'/g)].map((m) => m[1]);
 assert.deepEqual(labelOrder.slice(0, 3), ['Office', 'Street', 'Routes']);
-assert.deepEqual(labelOrder, ['Office', 'Street', 'Routes', 'Timers', 'Texts', 'Stats', 'Settings']);
+assert.deepEqual(labelOrder, ['Office', 'Street', 'Routes', 'Breaks', 'Texts', 'Stats', 'Settings']);
+assert.ok(nav.includes("{ id: 'timers', label: 'Breaks'"), 'the Breaks tab keeps its internal timers id');
 
 // The renamed tabs keep their internal ids, so navigation state,
 // badges, and deep links behave exactly as before.

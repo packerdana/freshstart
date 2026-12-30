@@ -125,9 +125,11 @@ export async function upsertTodayVolumes({
  * object: the one field list every volumes save goes through.
  * TodayScreen's debounced autosave builds this same shape inline;
  * a screen that must write the day's volumes through at once
- * (the Timers tab's load-count sync, build .90) builds it here
- * instead, so its write carries every field the autosave would
- * and can never zero out a field it did not mean to touch.
+ * builds it here instead, so its write carries every field the
+ * autosave would and can never zero out a field it did not mean
+ * to touch. (Its first write-through caller was the Timers
+ * tab's load-count sync, build .90; build .92 closed that door
+ * and the Office door's autosave carries the sync now.)
  * Field-for-field the autosave's payload, coercions included.
  */
 export function todayVolumesPayload(routeId, date, inputs = {}) {

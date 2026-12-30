@@ -78,8 +78,9 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   const sprShare = learnedSprShare((history || []).filter((day) => day?.date !== today));
   const waypointPausedSeconds = useBreakStore((state) => state.waypointPausedSeconds);
   // Load Truck on the Office page (build .88, checklist item
-  // 88): the same breakStore timer the Timers tab runs, read
-  // here so the morning flow has a door to it on this page.
+  // 88): the breakStore load timer, read here so the morning
+  // flow has its door on this page. (The Timers tab's twin
+  // card closed in build .92; this card is the only one.)
   const loadTruckActive = useBreakStore((state) => state.loadTruckActive);
   const loadTruckTime = useBreakStore((state) => state.loadTruckTime);
   const loadTruckPackageCount = useBreakStore((state) => state.loadTruckPackageCount);
@@ -1252,10 +1253,13 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   };
 
   // The same fork's street arm, tapped on the Timers tab,
-  // leaves the rw-fork-start-route flag and switches to this
-  // tab; run it here, once, while the flag is fresh. A stale
-  // flag (an app closed mid-handoff) is dropped, never acted
-  // on: a route must not start itself on a later open.
+  // used to leave the rw-fork-start-route flag and switch to
+  // this tab; run it here, once, while the flag is fresh. A
+  // stale flag (an app closed mid-handoff) is dropped, never
+  // acted on: a route must not start itself on a later open.
+  // Build .92 closed the Timers door, so nothing sets the
+  // flag anymore; the consumer stays, inert, on the same
+  // footing as the setter-less rw-focus-street flag above.
   const forkStartConsumedRef = useRef(false);
   useEffect(() => {
     if (forkStartConsumedRef.current) return;
@@ -3651,13 +3655,13 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       )}
 
       {/* Load Truck on the Office page (build .88, checklist
-          item 88): the Timers tab card's twin, so the morning
-          flow stays on one page. Same breakStore timer, same
-          package-count entry, same FINISH LOADING, gated to
-          before Start Route exactly as the Timers card is; the
-          Timers-tab card and loading screen stay as they are.
-          Starting it starts the load and only the load: the
-          721 clock starts at Start Route, never here. */}
+          item 88): the morning flow's load card, and since
+          build .92 the only one (the Timers tab's twin card
+          closed with the tab's slimming). Same breakStore
+          timer, same package-count entry, same FINISH
+          LOADING, gated to before Start Route. Starting it
+          starts the load and only the load: the 721 clock
+          starts at Start Route, never here. */}
       {!routeStarted && (
         <Card className="mb-4">
           <div className="flex items-center gap-3 mb-3">

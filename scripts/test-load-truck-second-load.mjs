@@ -133,11 +133,12 @@ import { mergeLoadSession, hasLoadSessionToday } from '../src/utils/loadDay.js';
 }
 
 // (g) The card line itself, word for word as approved, shown only
-// on a repeat load.
+// on a repeat load. (Build .92: the line lives on the Office
+// card, the load card's one home since the Timers slimming.)
 {
-  const screen = readFileSync(new URL('../src/components/screens/BreaksScreen.jsx', import.meta.url), 'utf8');
+  const screen = readFileSync(new URL('../src/components/screens/TodayScreen.jsx', import.meta.url), 'utf8');
   assert.ok(screen.includes('Second load today: enter the new TOTAL package count. Load time from both loads counts.'),
-    'the Load Truck card carries the second-load line');
+    'the Office Load Truck card carries the second-load line');
   assert.ok(screen.includes('hasLoadSessionToday(loadDay, getLocalDateString())'),
     'the line is gated on a finished load session today');
 }

@@ -1,8 +1,10 @@
 // The Stop Loading fork's words (build .88, checklist item 86).
 // Copy is the team's, from team-review-721-timer-on-street-page
-// (Dec 29, 2026), kept in one place so the Office page and the
-// Timers tab ask the question in exactly the same words, and so
-// the pin script reads the same strings the carrier sees.
+// (Dec 29, 2026), kept in one place so the pin script reads the
+// same strings the carrier sees. (Through build .91 the fork
+// had a second door on the Timers tab asking in the same
+// words; build .92 closed that door, and the Office page's
+// load card is the fork's one door now.)
 //
 // The fork is the app's established answer to "a timer just
 // ended and two kinds of time could come next" (the Back to

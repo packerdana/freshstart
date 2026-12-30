@@ -10,6 +10,17 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.92',
+    date: 'December 29, 2026',
+    title: 'The Timers tab is now just Breaks',
+    bullets: [
+      'The Timers tab is called Breaks now, and it holds what you actually use there: your Today\u2019s Breaks list with its Void buttons, the timer-finished alert, and your USPS break marks.',
+      'The Vehicle, Phone, Customer, and Other timers stay, on the same card as before. They live nowhere else, so they kept their home.',
+      'The duplicate timers are gone from the tab. Load Truck is on the Office page now, and pickups, lunch, and the break countdown are on the Street page, where the work happens.',
+      'The forgotten-timer reminder at the top of the app no longer sends you to a Timers tab. Its End + Correct button still fixes the minutes right there.',
+    ],
+  },
+  {
     id: '2026.12.91',
     date: 'December 29, 2026',
     title: 'Start Route lands you on the Street page',

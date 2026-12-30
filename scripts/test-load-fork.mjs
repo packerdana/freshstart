@@ -13,6 +13,12 @@
 // start at the Load Truck tap: its start time is the
 // office/street boundary everything reads, and load minutes
 // already count through the preload folded in at Start Route.
+//
+// Build .92 (checklist item 93) note: the fork's Timers door
+// is closed. The Breaks tab slimming removed the Timers
+// card, its loading screen, and its fork mount; the Office
+// door below is the fork's one door, whole. The pins that
+// covered the second door now pin its absence.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -61,30 +67,27 @@ assert.ok(modal.includes('{LOAD_FORK_HEADING}') && modal.includes('{LOAD_FORK_BO
 assert.ok(modal.includes('{LOAD_FORK_CASING_LABEL}') && modal.includes('{LOAD_FORK_STREET_LABEL}'), 'the modal’s two doors carry the shared labels');
 assert.equal((modal.match(/<Button/g) || []).length, 2, 'the fork has exactly two buttons and no dismiss');
 
-/* ---- Both doors ask it when a load ends by the carrier's tap ---- */
-
-const breaksEnd = bodyOf(breaks, 'const handleEndLoadTruck');
-assert.ok(breaksEnd.includes('await endLoadTruck(user?.id, useRouteStore);'), 'the Timers door ends the load through the store, as before');
-assert.ok(breaksEnd.includes('setShowLoadFork(true);'), 'the Timers door asks the fork after the load ends');
-assert.ok(!breaksEnd.includes('if ('), 'the Timers door asks at every stop, first load or second (the two-hamper morning)');
-assert.ok(breaks.includes('open={showLoadFork}'), 'the Timers screen renders the fork');
+/* ---- The one door asks it when a load ends by the carrier's tap ---- */
 
 const officeEnd = bodyOf(today, 'const handleOfficeEndLoadTruck');
-assert.ok(officeEnd.includes('await endLoadTruck(authUser?.id, useRouteStore);'), 'the Office door ends the load through the same store call');
+assert.ok(officeEnd.includes('await endLoadTruck(authUser?.id, useRouteStore);'), 'the Office door ends the load through the store call');
 assert.ok(officeEnd.includes('setShowLoadFork(true);'), 'the Office door asks the fork after the load ends');
-assert.ok(!officeEnd.includes('if ('), 'the Office door asks at every stop too');
+assert.ok(!officeEnd.includes('if ('), 'the Office door asks at every stop, first load or second (the two-hamper morning)');
 assert.ok(today.includes('open={showLoadFork}'), 'the Office page renders the fork');
+
+// Build .92: the Timers door is closed, in the screen itself.
+assert.ok(!breaks.includes('handleEndLoadTruck'), 'the Breaks tab no longer ends a load');
+assert.ok(!breaks.includes('LoadForkModal'), 'the Breaks tab no longer mounts the fork');
+assert.ok(!breaks.includes('showLoadFork'), 'the Breaks tab carries no fork state');
 
 /* ---- The casing arm is the load end and nothing more ---- */
 
-for (const [name, body] of [
-  ['Timers', bodyOf(breaks, 'const handleLoadForkCasing')],
-  ['Office', bodyOf(today, 'const handleLoadForkCasing')],
-]) {
-  assert.ok(body.includes('setShowLoadFork(false);'), `the ${name} casing arm closes the fork`);
+{
+  const body = bodyOf(today, 'const handleLoadForkCasing');
+  assert.ok(body.includes('setShowLoadFork(false);'), 'the casing arm closes the fork');
   assert.ok(
     !body.includes('handleStartRoute') && !body.includes('sessionStorage') && !body.includes('startSession'),
-    `the ${name} casing arm starts nothing and navigates nowhere: morning office time is derived`
+    'the casing arm starts nothing and navigates nowhere: morning office time is derived'
   );
 }
 
@@ -99,12 +102,14 @@ const startBody = between(today, 'const handleStartRoute =', 'const handleStartR
 assert.ok(startBody.includes('setStartRoutePopup(buildStartRouteSnapshot('), 'Start Route still raises the snapshot pop-up, fork path included');
 assert.ok(startBody.includes('streetTimeService.startSession('), 'the 721 session starts inside Start Route, at the leave moment');
 
-// The Timers street arm hands the start to the Office page,
-// which owns the machinery, through the timed flag.
-const timersStreet = bodyOf(breaks, 'const handleLoadForkStreet');
-assert.ok(timersStreet.includes('sessionStorage.setItem(FORK_START_ROUTE_FLAG, String(Date.now()))'), 'the Timers street arm leaves the timed handoff flag');
-assert.ok(timersStreet.includes('onOpenToday()'), 'the Timers street arm switches to the Office tab');
-assert.ok(app.includes('<BreaksScreen onOpenToday={() => setActiveTab(\'today\')} />'), 'App wires the Timers screen’s road to the Office tab');
+// The Timers street arm used to hand the start to the
+// Office page through the timed flag. Build .92 closed that
+// door: nothing sets the flag anymore, App renders the
+// Breaks screen bare, and the Office page's consumer stays
+// in place, inert (the rw-focus-street footing).
+assert.ok(!breaks.includes('FORK_START_ROUTE_FLAG'), 'the Breaks tab never touches the handoff flag (build .92)');
+assert.ok(!breaks.includes('onOpenToday'), 'the Breaks screen takes no road to the Office tab (build .92)');
+assert.ok(app.includes('return <BreaksScreen />;'), 'App renders the Breaks screen bare');
 assert.equal(FORK_START_ROUTE_FLAG, 'rw-fork-start-route');
 assert.ok(FORK_START_ROUTE_MAX_AGE_MS > 0 && FORK_START_ROUTE_MAX_AGE_MS <= 300000, 'the handoff flag is honored only while fresh');
 
@@ -133,26 +138,25 @@ assert.ok(!endLoadBody.includes('startSession') && !endLoadBody.includes('street
 const officeStart = bodyOf(today, 'const handleOfficeStartLoadTruck');
 assert.ok(officeStart.includes('startLoadTruck(count)') && !officeStart.includes('handleStartRoute'), 'the Office card’s start starts the load and only the load');
 
-/* ---- The Office Load Truck card: the Timers card's twin ---- */
+/* ---- The Office Load Truck card: the one card since .92 ---- */
 
 const cardAt = today.indexOf('Load Truck Timer');
 assert.ok(cardAt > 0, 'the Office page has a Load Truck card');
 const cardBlock = today.slice(cardAt - 1200, cardAt + 2600);
-assert.ok(cardBlock.includes('{!routeStarted && ('), 'the Office card is gated to before Start Route, exactly as the Timers card is');
+assert.ok(cardBlock.includes('{!routeStarted && ('), 'the Office card is gated to before Start Route');
 assert.ok(cardBlock.includes('Start Loading Timer') && cardBlock.includes('FINISH LOADING'), 'the Office card starts and finishes a load');
 assert.ok(cardBlock.includes('handleOfficeStartLoadTruck') && cardBlock.includes('handleOfficeEndLoadTruck'), 'the Office card runs the shared load handlers');
-assert.ok(cardBlock.includes('Time will be included in 721 street time'), 'the Office card says what the Timers card says');
+assert.ok(cardBlock.includes('Time will be included in 721 street time'), 'the Office card carries the load explainer line');
 assert.ok(cardAt < today.indexOf("routeStarted ? 'Route In Progress' : 'Route Start'"), 'the load card sits before the Route Start card');
-assert.ok(breaks.includes('Load Truck Timer') && breaks.includes('Start Loading Timer'), 'the Timers-tab card stays as it was');
+assert.ok(!breaks.includes('Load Truck Timer') && !breaks.includes('Start Loading Timer'), 'the Timers-tab twin card is gone (build .92)');
 
 /* ---- The stale backdate copy is gone ---- */
 
-assert.ok(!breaks.includes('backdate'), 'no screen still promises a backdated 721 start');
-assert.ok(breaks.includes('Load time folds into your 721 total; the street clock starts when you tap'), 'the loading screen now says what the code does');
+assert.ok(!today.includes('backdate') && !breaks.includes('backdate'), 'no screen still promises a backdated 721 start');
 
 /* ---- What's New ---- */
 
-assert.equal(RELEASES[0].id, '2026.12.91', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.92', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.88');
 const text = own.bullets.join(' ');
 assert.ok(text.includes('back to casing') && text.includes('out to the street'), 'the release names the fork');
@@ -162,4 +166,4 @@ for (const b of own.bullets) {
   assert.ok(!b.includes('—'), 'no em dashes in the release bullets');
 }
 
-console.log('load-fork ok: Stop Loading asks casing or street; street runs Start Route whole and lands on the Street page; the 721 never starts at the load tap');
+console.log('load-fork ok: Stop Loading asks casing or street at its one Office door; street runs Start Route whole and lands on the Street page; the 721 never starts at the load tap');

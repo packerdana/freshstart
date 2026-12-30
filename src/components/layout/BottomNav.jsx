@@ -1,4 +1,4 @@
-import { Home, MapPin, BarChart3, Route, Settings, Timer, MessageCircle } from 'lucide-react';
+import { Home, MapPin, BarChart3, Route, Settings, Coffee, MessageCircle } from 'lucide-react';
 
 export default function BottomNav({ activeTab, onTabChange, badges }) {
   // Tab labels in carrier language (Dana, Dec 24, 2026): the day-start
@@ -9,7 +9,7 @@ export default function BottomNav({ activeTab, onTabChange, badges }) {
     { id: 'today', label: 'Office', icon: Home },
     { id: 'waypoints', label: 'Street', icon: MapPin },
     { id: 'routes', label: 'Routes', icon: Route },
-    { id: 'timers', label: 'Timers', icon: Timer },
+    { id: 'timers', label: 'Breaks', icon: Coffee },
     { id: 'messages', label: 'Texts', icon: MessageCircle },
     { id: 'stats', label: 'Stats', icon: BarChart3 },
     { id: 'settings', label: 'Settings', icon: Settings },
