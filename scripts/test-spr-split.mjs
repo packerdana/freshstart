@@ -198,7 +198,7 @@ const day = (parcels, sprs, extra = {}) => ({ parcels, sprs, ...extra });
 
   assert.ok(!today.includes('0.56'), 'the flat 0.56 literal is gone from TodayScreen');
   assert.ok(today.includes('learnedSprShare('), 'the auto-split reads the learned share');
-  assert.ok(today.includes('autoSplitPackages(value, sprShare.share)'), 'the scanner total handler splits at the learned share');
+  assert.ok(today.includes('scannerTotalPatchForValue(todayInputs, parseInt(e.target.value) || 0, sprShare.share)'), 'the scanner total handler runs the shared patch at the learned share (build .93)');
   assert.ok(today.includes("'Estimated SPRs'"), 'the SPRs line reads Estimated before entry');
   assert.ok(today.includes("'Estimated parcels'"), 'the parcels line reads Estimated before entry');
   assert.ok(today.includes('Auto-Split (estimated):'), 'the split header says estimated');

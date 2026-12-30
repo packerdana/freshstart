@@ -341,6 +341,44 @@ export function isOrphanSnoozed(snoozedOnKey, todayKey) {
 }
 
 /**
+ * Build .105 (checklist item 108): "Not now" snoozes the whole
+ * backlog, not just the day on the card. Dana's ruling, Dec 30,
+ * 2026, after tester Doug Wilson faced about a hundred
+ * unfinished days at the time clock: the old snooze stamped
+ * only the shown day, so the next orphan took its place and
+ * the carrier was chained through all of them in the morning.
+ * The stamps are the same per-day keys as ever, one for every
+ * orphan in the found list, all valued today, so the whole
+ * list stays hidden for the rest of today and returns
+ * tomorrow, oldest first, as before. Closing a day still
+ * advances to the next one; only the escape changed.
+ */
+export function orphanSnoozeStamps(orphans, todayKey) {
+  return (orphans || []).map((o) => ({ key: orphanSnoozeKey(o.routeId, o.date), value: todayKey }));
+}
+
+/**
+ * The way back in (build .105, checklist item 108): while a
+ * snoozed backlog exists, the Office screen keeps a quiet
+ * line where the card sits, so a carrier can open the
+ * close-out flow on their own time, off the clock, instead of
+ * only when the morning card asks. The line's words, pinned:
+ * it names the count and nothing else.
+ */
+export function unfinishedDaysLine(count) {
+  return count === 1 ? 'You have 1 unfinished day.' : `You have ${count} unfinished days.`;
+}
+
+/**
+ * The line shows only while no card is up: the card itself is
+ * the louder door, and a backlog with a card showing needs no
+ * second invitation.
+ */
+export function unfinishedLineVisible(backlogCount, cardShowing) {
+  return backlogCount > 0 && !cardShowing;
+}
+
+/**
  * The "I don't know" path's words (Dana's follow-up, Dec 27,
  * 2026, after using the card live that morning): a carrier who
  * does not know when the day ended cannot honestly close it.

@@ -212,8 +212,13 @@ assert.ok(svcSrc.includes(".from('operation_codes')") && svcSrc.includes('.delet
 assert.ok(svcSrc.includes("removed !== 1"), 'and verifies exactly one row was removed');
 
 const screenSrc = readFileSync(new URL('../src/components/screens/BreaksScreen.jsx', import.meta.url), 'utf8');
-assert.equal(screenSrc.split('Started by mistake? Void it').length - 1, 2,
-  'the running pickup card and the running lunch view both carry the void control');
+// Build .92: the two running-timer void links (the running
+// pickup card and the running lunch view) went with the
+// slimming; voiding a running lunch or pickup is now
+// end-then-void through the Today's Breaks list below,
+// the memo's named accepted loss.
+assert.equal(screenSrc.split('Started by mistake? Void it').length - 1, 0,
+  'the running-timer void links are gone with their views (build .92)');
 assert.ok(screenSrc.includes('matchEventForTodaysBreaksEntry'), "Today's Breaks rows resolve their events");
 assert.ok(screenSrc.includes('handleVoidEntry'), 'and offer Void per row');
 assert.ok(screenSrc.includes('will finish removing from the record when you have signal'),

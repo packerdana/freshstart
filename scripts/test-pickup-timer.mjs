@@ -339,8 +339,10 @@ const waypoints = read('../src/components/screens/WaypointsScreen.jsx');
 assert.ok(waypoints.includes("onClick={() => startPickup()}"), 'the Street bar starts a pickup in one tap');
 assert.ok(waypoints.includes('📦 End Pickup'), 'the Street bar ends a pickup in one tap');
 const breaks = read('../src/components/screens/BreaksScreen.jsx');
-assert.ok(breaks.includes('Package Pickup Timer'), 'the Breaks screen carries the pickup card');
-assert.ok(breaks.includes('handleEndPickup'), 'the Breaks card ends a pickup with the minutes correction');
+// Build .92: the Timers pickup card is gone; the Street bar
+// toggle above is the pickup's one home.
+assert.ok(!breaks.includes('Package Pickup Timer'), 'the Breaks tab no longer carries the pickup card (build .92)');
+assert.ok(!breaks.includes('handleEndPickup'), 'the Breaks tab no longer ends a pickup (build .92)');
 const streetHistory = read('../src/components/screens/StreetTimeHistoryScreen.jsx');
 assert.ok(streetHistory.includes('pickupSegmentLabel(code)'), "History names the pickup's place");
 

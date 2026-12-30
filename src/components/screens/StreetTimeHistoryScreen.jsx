@@ -1,12 +1,11 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { History, Calendar, Clock, ChevronDown, ChevronUp, Search, TrendingUp, Trash2, AlertCircle, Check, Ban, Users, NotebookPen, LifeBuoy, Flag } from 'lucide-react';
+import { History, Calendar, Clock, ChevronDown, ChevronUp, Search, TrendingUp, Trash2, AlertCircle, Check, Ban, Users, NotebookPen, Flag } from 'lucide-react';
 import Card from '../shared/Card';
 import Button from '../shared/Button';
 import ExclusionReasonModal from '../shared/ExclusionReasonModal';
 import FixDayEditor from '../shared/FixDayEditor';
 import useFixDayStore from '../../stores/fixDayStore';
 import useRouteStore from '../../stores/routeStore';
-import { supabase } from '../../lib/supabase';
 import { getStreetTimeSummaryByDate, getOperationCodesForDate, formatDuration } from '../../services/streetTimeHistoryService';
 import { setExcludeFromAverages, patchDayDailyLog, applyShortDayMark } from '../../services/dataQualityService';
 import { SHORT_DAY_MARKS, shortDayMarkLabel, withNoLunch, isShortDay } from '../../utils/dayMarks';
@@ -18,9 +17,7 @@ import { helpingSegmentLabel, pickupSegmentLabel } from '../../utils/offRoute';
 import { format, parseISO, differenceInDays } from 'date-fns';
 import { DayNotesBlock, NotesTimelineView } from '../shared/DayNotes';
 import { listDayNotes } from '../../services/dayNotesService';
-import { listStuckFlags } from '../../services/stuckFlagService';
 import { getTossedSegmentsForDate, restoreSegmentSampleById, getTossedCountsByDate } from '../../services/segmentTossService';
-import { stuckFlagsByDate, stuckFlagFromOpCode, STUCK_CODE } from '../../utils/stuckFlags';
 import { notesByDate } from '../../utils/dayNotes';
 import { getLocalDateString } from '../../utils/time';
 import { isBeforeRouteChange } from '../../utils/routeChange';
@@ -29,7 +26,8 @@ export default function StreetTimeHistoryScreen() {
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [historySummary, setHistorySummary] = useState([]);
-  const [expandedDate, setExpandedDate] = useState(null);
+  const [expandedKey, setExpandedKey] = useState(null);
+  const [expandedItem, setExpandedItem] = useState(null);
   const [expandedCodes, setExpandedCodes] = useState([]);
   // Tossed segment samples on the expanded day (Dana, Dec 26, 2026),
   // with Put it back. See utils/segmentToss.js for the rules.
@@ -43,12 +41,8 @@ export default function StreetTimeHistoryScreen() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [dayToDelete, setDayToDelete] = useState(null);
   const [deleteResult, setDeleteResult] = useState(null);
-  const [routeName, setRouteName] = useState(null);
-  // Route change (checklist item 52): the route's street_reset_date
-  // stamp, for the "Before the change" day-card chip.
-  const [streetResetDate, setStreetResetDate] = useState(null);
   const [showExclusionModal, setShowExclusionModal] = useState(false);
-  const [exclusionModalDate, setExclusionModalDate] = useState(null);
+  const [exclusionModalItem, setExclusionModalItem] = useState(null);
   const [exclusionModalLoading, setExclusionModalLoading] = useState(false);
   // Months collapsed by default (Dana, Dec 17: no endless scroll).
   // Current month open, older closed; this holds only his taps.
@@ -58,47 +52,28 @@ export default function StreetTimeHistoryScreen() {
   // no new bottom tab. Notes are the carrier's own, all routes in the
   // timeline; a day card shows only this route's (or unrouted) notes.
   const [view, setView] = useState('days');
-  // Stuck flags ("I'm stuck, keep going" escape hatch): shown on the day
-  // card and in the expanded day, so a placeholder spot can be found and
-  // fixed after the fact.
-  const [stuckByDate, setStuckByDate] = useState(new Map());
   const [dayNotes, setDayNotes] = useState([]);
   const [notesNotSetUp, setNotesNotSetUp] = useState(false);
   const [notesLoading, setNotesLoading] = useState(true);
 
-  const { currentRouteId, loadRouteHistory } = useRouteStore();
+  // History is carrier-level (checklist item 102, Build 2): the day
+  // list unions every route record the carrier owns, each day stamped
+  // with its own route, the way the Settings data export already
+  // loops routes and labels each row. The store's routes map is the
+  // route list; the loaders read it through a ref so they can key
+  // their effects on the set of route ids alone (the map object
+  // changes identity whenever any route's stored history refreshes).
+  const { currentRouteId, loadRouteHistory, routes } = useRouteStore();
   const { deletingDate, deleteStreetTimeDay } = useDayDeletion();
-
-  useEffect(() => {
-    const fetchRouteName = async () => {
-      if (!currentRouteId) return;
-      
-      try {
-        const { data, error } = await supabase
-          .from('routes')
-          .select('route_number, street_reset_date')
-          .eq('id', currentRouteId)
-          .single();
-
-        if (error) throw error;
-
-        const displayName = data.route_number || currentRouteId.substring(0, 8) + '...';
-        setRouteName(displayName);
-        setStreetResetDate(data.street_reset_date || null);
-      } catch (error) {
-        console.error('Failed to fetch route:', error);
-        setRouteName(currentRouteId.substring(0, 8) + '...');
-      }
-    };
-    
-    fetchRouteName();
-  }, [currentRouteId]);
-
-  useEffect(() => {
-    if (currentRouteId) {
-      loadHistorySummary();
-    }
-  }, [currentRouteId]);
+  const routesList = useMemo(
+    () => Object.values(routes || {}).filter((r) => r?.id),
+    [routes]
+  );
+  const routesListRef = useRef(routesList);
+  routesListRef.current = routesList;
+  const routeIdsKey = routesList.map((r) => r.id).sort().join(',');
+  const currentRouteLabel = routesList.find((r) => r.id === currentRouteId)?.routeNumber ?? null;
+  const dayKey = (item) => `${item?.route_id || ''}|${item?.date || ''}`;
 
   const loadDayNotes = async () => {
     try {
@@ -114,35 +89,80 @@ export default function StreetTimeHistoryScreen() {
 
   useEffect(() => { loadDayNotes(); }, []);
 
-  const loadStuckFlags = async () => {
-    if (!currentRouteId) { setStuckByDate(new Map()); return; }
-    try {
-      setStuckByDate(stuckFlagsByDate(await listStuckFlags(currentRouteId)));
-    } catch (error) {
-      console.warn('Failed to load stuck flags:', error);
-    }
-  };
-
-  useEffect(() => { loadStuckFlags(); }, [currentRouteId]);
-
+  // Tossed counts are a per-route read; the union list keys them by
+  // route and date together, so two routes sharing a date never
+  // trade badges.
   const loadTossedCounts = async () => {
-    if (!currentRouteId) { setTossedByDate(new Map()); return; }
-    setTossedByDate(await getTossedCountsByDate(currentRouteId));
+    const map = new Map();
+    await Promise.all(routesListRef.current.map(async (r) => {
+      try {
+        const byDate = await getTossedCountsByDate(r.id);
+        for (const [date, count] of byDate) map.set(`${r.id}|${date}`, count);
+      } catch (error) {
+        console.warn('Failed to load tossed counts:', error);
+      }
+    }));
+    setTossedByDate(map);
   };
 
-  useEffect(() => { loadTossedCounts(); }, [currentRouteId]);
+  useEffect(() => { loadTossedCounts(); }, [routeIdsKey]);
 
-  const routeNotesByDate = useMemo(
-    () => notesByDate(dayNotes.filter((n) => !n.route_id || n.route_id === currentRouteId)),
-    [dayNotes, currentRouteId]
+  // Day-card notes (Build 2): a routed note belongs to its own
+  // route's day card; an unrouted note (route_id null) still shows
+  // on the day itself, as it did when the list held one route.
+  const routedNotesByKey = useMemo(() => {
+    const map = new Map();
+    for (const n of dayNotes) {
+      if (!n.route_id || !n.date) continue;
+      const key = `${n.route_id}|${n.date}`;
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(n);
+    }
+    return map;
+  }, [dayNotes]);
+  const unroutedNotesByDate = useMemo(
+    () => notesByDate(dayNotes.filter((n) => !n.route_id)),
+    [dayNotes]
   );
+  const notesForItem = (item) => [
+    ...(routedNotesByKey.get(dayKey(item)) || []),
+    ...(unroutedNotesByDate.get(item.date) || []),
+  ];
 
+  // One fetch per route record the carrier owns, merged newest
+  // first (the export's loop, export-style). A route whose read
+  // fails contributes nothing rather than blanking the whole list;
+  // the error state below only fires when every read failed.
   const loadHistorySummary = async () => {
+    const list = routesListRef.current;
+    if (list.length === 0) { setHistorySummary([]); return; }
     setLoading(true);
     setLoadError(null);
     try {
-      const summary = await getStreetTimeSummaryByDate(currentRouteId);
-      setHistorySummary(summary);
+      const perRoute = await Promise.all(list.map(async (r) => {
+        try {
+          const days = await getStreetTimeSummaryByDate(r.id);
+          return (days || []).map((d) => ({
+            ...d,
+            route_id: d.route_id || r.id,
+            route_number: r.routeNumber ?? null,
+            // Route change (checklist item 52): this day's own
+            // route's stamp, for the "Before the change" chip.
+            street_reset_date: r.streetResetDate ?? null,
+          }));
+        } catch (error) {
+          console.warn('Failed to load history for a route:', error);
+          return null;
+        }
+      }));
+      if (perRoute.every((x) => x === null)) {
+        throw new Error('Could not load history');
+      }
+      const merged = perRoute
+        .filter(Boolean)
+        .flat()
+        .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+      setHistorySummary(merged);
     } catch (error) {
       console.error('Failed to load history:', error);
       setHistorySummary([]);
@@ -151,6 +171,8 @@ export default function StreetTimeHistoryScreen() {
       setLoading(false);
     }
   };
+
+  useEffect(() => { loadHistorySummary(); }, [routeIdsKey]);
 
   // Fix Day editor saves (item 56): the editor lives in a shared
   // store; when it reports a save or a move, reload this screen's
@@ -163,18 +185,21 @@ export default function StreetTimeHistoryScreen() {
     loadHistorySummary();
   }, [fixDaySavedCount]);
 
-  const loadCodesForDate = async (date) => {
-    if (expandedDate === date) {
-      setExpandedDate(null);
+  const loadCodesForDate = async (item) => {
+    const key = dayKey(item);
+    if (expandedKey === key) {
+      setExpandedKey(null);
+      setExpandedItem(null);
       setExpandedCodes([]);
       setExpandedTossed([]);
       return;
     }
 
     setLoadingDetails(true);
-    setExpandedDate(date);
+    setExpandedKey(key);
+    setExpandedItem(item);
     try {
-      const codes = await getOperationCodesForDate(currentRouteId, date);
+      const codes = await getOperationCodesForDate(item.route_id, item.date);
       setExpandedCodes(codes);
     } catch (error) {
       console.error('Failed to load codes:', error);
@@ -186,7 +211,7 @@ export default function StreetTimeHistoryScreen() {
     // listed under the day with a way to put each one back. A
     // failed read just leaves the day without the list.
     try {
-      setExpandedTossed(await getTossedSegmentsForDate(currentRouteId, date));
+      setExpandedTossed(await getTossedSegmentsForDate(item.route_id, item.date));
     } catch (error) {
       console.warn('Failed to load tossed segment samples:', error);
       setExpandedTossed([]);
@@ -203,7 +228,7 @@ export default function StreetTimeHistoryScreen() {
     if (!dayToDelete) return;
 
     try {
-      const result = await deleteStreetTimeDay(dayToDelete.date, currentRouteId);
+      const result = await deleteStreetTimeDay(dayToDelete.date, dayToDelete.route_id);
 
       setDeleteResult({
         success: true,
@@ -252,11 +277,11 @@ export default function StreetTimeHistoryScreen() {
   // Tossed segment samples (Dana, Dec 26, 2026): putting one back
   // re-includes its sample, and the next stretch's, in the averages.
   const handleRestoreTossed = async (tossed) => {
-    if (!currentRouteId || tossSaving || !tossed?.waypointId) return;
+    if (!expandedItem || tossSaving || !tossed?.waypointId) return;
     try {
       setTossSaving(true);
       await restoreSegmentSampleById(tossed.waypointId, tossed.notes);
-      setExpandedTossed(await getTossedSegmentsForDate(currentRouteId, expandedDate));
+      setExpandedTossed(await getTossedSegmentsForDate(expandedItem.route_id, expandedItem.date));
       loadTossedCounts();
     } catch (error) {
       console.error('Failed to restore tossed segment sample:', error);
@@ -271,11 +296,11 @@ export default function StreetTimeHistoryScreen() {
   const [dayMarkSaving, setDayMarkSaving] = useState(false);
 
   const handleToggleNoLunch = async (item) => {
-    if (!currentRouteId || dayMarkSaving) return;
+    if (!item?.route_id || dayMarkSaving) return;
     try {
       setDayMarkSaving(true);
       await patchDayDailyLog({
-        routeId: currentRouteId,
+        routeId: item.route_id,
         date: item.date,
         patch: withNoLunch(item.daily_log, !item.no_lunch),
       });
@@ -289,16 +314,16 @@ export default function StreetTimeHistoryScreen() {
   };
 
   const handleShortDayMark = async (item, markId) => {
-    if (!currentRouteId || dayMarkSaving) return;
+    if (!item?.route_id || dayMarkSaving) return;
     try {
       setDayMarkSaving(true);
       await applyShortDayMark({
-        routeId: currentRouteId,
+        routeId: item.route_id,
         date: item.date,
         mark: item.short_day_reason === markId ? null : markId,
       });
       await loadHistorySummary();
-      if (typeof loadRouteHistory === 'function') {
+      if (item.route_id === currentRouteId && typeof loadRouteHistory === 'function') {
         await loadRouteHistory(currentRouteId);
       }
     } catch (err) {
@@ -309,20 +334,21 @@ export default function StreetTimeHistoryScreen() {
     }
   };
 
-  const handleToggleExclude = async (date, exclude, reason = null) => {
-    if (!currentRouteId) return;
+  const handleToggleExclude = async (item, exclude, reason = null) => {
+    if (!item?.route_id) return;
 
     try {
       setExclusionModalLoading(true);
       await setExcludeFromAverages({
-        routeId: currentRouteId,
-        date,
+        routeId: item.route_id,
+        date: item.date,
         exclude,
         reason,
       });
       await loadHistorySummary();
-      // Refresh route_history-based stats/averages too.
-      if (typeof loadRouteHistory === 'function') {
+      // Refresh route_history-based stats/averages too, when the
+      // day sits on the selected route the store is holding.
+      if (item.route_id === currentRouteId && typeof loadRouteHistory === 'function') {
         await loadRouteHistory(currentRouteId);
       }
     } catch (err) {
@@ -331,7 +357,7 @@ export default function StreetTimeHistoryScreen() {
     } finally {
       setExclusionModalLoading(false);
       setShowExclusionModal(false);
-      setExclusionModalDate(null);
+      setExclusionModalItem(null);
     }
   };
 
@@ -414,7 +440,7 @@ export default function StreetTimeHistoryScreen() {
     }
   };
 
-  if (!currentRouteId) {
+  if (routesList.length === 0) {
     return (
       <div className="p-4 max-w-2xl mx-auto pb-20">
         <div className="mb-6">
@@ -472,10 +498,10 @@ export default function StreetTimeHistoryScreen() {
                   <span className="text-gray-600">Total Time:</span>
                   <span className="font-semibold text-gray-900">{formatDuration(dayToDelete.total_minutes)}</span>
                 </div>
-                {routeName && (
+                {dayToDelete.route_number && (
                   <div className="flex justify-between">
                     <span className="text-gray-600">Route:</span>
-                    <span className="font-semibold text-gray-900">{routeName}</span>
+                    <span className="font-semibold text-gray-900">{dayToDelete.route_number}</span>
                   </div>
                 )}
               </div>
@@ -516,7 +542,7 @@ export default function StreetTimeHistoryScreen() {
           notSetUp={notesNotSetUp}
           loading={notesLoading}
           routeId={currentRouteId}
-          routeLabel={routeName}
+          routeLabel={currentRouteLabel}
           today={getLocalDateString()}
           onChanged={loadDayNotes}
         />
@@ -642,7 +668,7 @@ export default function StreetTimeHistoryScreen() {
                 {!isMonthCollapsed && (
                   <div className="space-y-3">
                     {items.map((item) => {
-                      const isExpanded = expandedDate === item.date;
+                      const isExpanded = expandedKey === dayKey(item);
                       const daysAgo = differenceInDays(new Date(), parseISO(item.date));
                       const totalTimeHHMM = formatMinutesAsTime(item.total_minutes);
                       // Leave marks belong to short days only (Dec 27,
@@ -654,8 +680,8 @@ export default function StreetTimeHistoryScreen() {
                       const showLeaveMarks = isShortDay(item.total_minutes) || !!item.short_day_reason;
 
                       return (
-              <Card key={item.date} className="overflow-hidden">
-                <div className="cursor-pointer" onClick={() => loadCodesForDate(item.date)}>
+              <Card key={dayKey(item)} className="overflow-hidden">
+                <div className="cursor-pointer" onClick={() => loadCodesForDate(item)}>
                   <div className="flex items-start justify-between gap-3 mb-3">
                     <div className="flex-1">
                       <div className="flex items-center gap-2 mb-1">
@@ -663,7 +689,7 @@ export default function StreetTimeHistoryScreen() {
                         <h3 className="font-semibold text-gray-900">{format(parseISO(item.date), 'EEEE, MMMM d, yyyy')}</h3>
                       </div>
                       <p className="text-xs text-gray-500">{daysAgo === 0 ? 'Today' : daysAgo === 1 ? 'Yesterday' : `${daysAgo} days ago`}</p>
-                      {routeName && <p className="text-xs text-gray-500 mt-1">Route: {routeName}</p>}
+                      {item.route_number && <p className="text-xs text-gray-500 mt-1">Route: {item.route_number}</p>}
 {(item.auxiliary_assistance || item.assistance_minutes > 0) && (
   <p className="text-xs mt-1 inline-flex items-center gap-1 text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded">
     <Users className="w-3 h-3" />
@@ -691,27 +717,21 @@ export default function StreetTimeHistoryScreen() {
     Salvaged day: street time not recorded
   </p>
 )}
-{streetResetDate && isBeforeRouteChange(item.date, streetResetDate) && (
+{item.street_reset_date && isBeforeRouteChange(item.date, item.street_reset_date) && (
   <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-gray-700 bg-gray-100 border border-gray-300 px-2 py-0.5 rounded">
     Before the change
   </p>
 )}
-{(routeNotesByDate.get(item.date) || []).length > 0 && (
+{notesForItem(item).length > 0 && (
   <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-gray-700 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded">
     <NotebookPen className="w-3 h-3" />
-    {(routeNotesByDate.get(item.date) || []).length} note{(routeNotesByDate.get(item.date) || []).length === 1 ? '' : 's'}
+    {notesForItem(item).length} note{notesForItem(item).length === 1 ? '' : 's'}
   </p>
 )}
-{(stuckByDate.get(item.date) || []).length > 0 && (
-  <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 font-semibold text-amber-800 bg-amber-50 border border-amber-300 px-2 py-0.5 rounded">
-    <LifeBuoy className="w-3 h-3" />
-    {(stuckByDate.get(item.date) || []).length} stuck flag{(stuckByDate.get(item.date) || []).length === 1 ? '' : 's'} — tap day to see
-  </p>
-)}
-{(tossedByDate.get(item.date) || 0) > 0 && (
+{(tossedByDate.get(dayKey(item)) || 0) > 0 && (
   <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-gray-700 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded">
     <Flag className="w-3 h-3" />
-    {(tossedByDate.get(item.date) || 0)} tossed segment sample{(tossedByDate.get(item.date) || 0) === 1 ? '' : 's'} — tap day to see
+    {(tossedByDate.get(dayKey(item)) || 0)} tossed segment sample{(tossedByDate.get(dayKey(item)) || 0) === 1 ? '' : 's'} — tap day to see
   </p>
 )}
                     </div>
@@ -784,37 +804,14 @@ export default function StreetTimeHistoryScreen() {
                       <>
                         {(() => {
                           const breaks = (expandedCodes || []).filter((c) => String(c.code || '').startsWith('BRK_'));
-                          const main = (expandedCodes || []).filter((c) => !String(c.code || '').startsWith('BRK_') && String(c.code || '') !== STUCK_CODE);
-                          // Stuck flags for this day: the merged list loaded
-                          // with the summary, falling back to this day's own
-                          // STUCK rows so the section never silently misses
-                          // one the codes query already returned.
-                          const dayStuckFlags = (stuckByDate.get(item.date) || []).length > 0
-                            ? stuckByDate.get(item.date)
-                            : (expandedCodes || []).filter((c) => String(c.code || '') === STUCK_CODE).map(stuckFlagFromOpCode).filter(Boolean);
+                          // 'STUCK' rows are the retired "I'm stuck" flag
+                          // (feature removed in build .103, Dana's word
+                          // Dec 30, 2026). Stored rows stay in the
+                          // database untouched; they simply never
+                          // surface in the day's code list.
+                          const main = (expandedCodes || []).filter((c) => !String(c.code || '').startsWith('BRK_') && String(c.code || '') !== 'STUCK');
                           return (
                             <>
-                              {dayStuckFlags.length > 0 && (
-                                <div className="mb-3 p-3 rounded-lg border-2 border-amber-400 bg-amber-50">
-                                  <p className="text-sm font-bold text-amber-900 flex items-center gap-1.5">
-                                    <LifeBuoy className="w-4 h-4" />
-                                    Stuck {dayStuckFlags.length === 1 ? 'flag' : 'flags'} this day ({dayStuckFlags.length})
-                                  </p>
-                                  <p className="text-xs text-amber-800 mt-1">
-                                    You tapped “I’m stuck — keep going” here. If a stop got a placeholder estimated time, fix its real time on the Street screen or in Stats.
-                                  </p>
-                                  <div className="mt-2 space-y-1.5">
-                                    {dayStuckFlags.map((flag) => (
-                                      <p key={flag.id} className="text-sm text-amber-900">
-                                        <span className="font-semibold">{format(parseISO(flag.at), 'h:mm a')}</span>
-                                        {' · '}{flag.screenLabel}
-                                        {flag.step ? <>{' · '}At: <span className="font-semibold">{flag.step}</span></> : ''}
-                                        {!flag.synced && <span className="text-xs"> (saved on this phone only)</span>}
-                                      </p>
-                                    ))}
-                                  </div>
-                                </div>
-                              )}
                               <div className="space-y-2 mb-3 max-h-64 overflow-y-auto">
                                 {main.map((code) => (
                                   <div key={code.id} className={`flex items-start gap-2 p-3 rounded-lg border ${getCodeColor(code.code)}`}>
@@ -888,10 +885,10 @@ export default function StreetTimeHistoryScreen() {
                               e.stopPropagation();
                               if (item.exclude_from_averages) {
                                 // If already excluded, clicking it again will include (no modal needed)
-                                handleToggleExclude(item.date, false, null);
+                                handleToggleExclude(item, false, null);
                               } else {
                                 // If not excluded, show modal to pick reason
-                                setExclusionModalDate(item.date);
+                                setExclusionModalItem(item);
                                 setShowExclusionModal(true);
                               }
                             }}
@@ -922,7 +919,14 @@ export default function StreetTimeHistoryScreen() {
                         the Fix Day editor moved here from Stats when
                         the Daily Volume Log and Day History cards
                         retired. Same editor, same save; it opens
-                        through the shared fixDayStore. */}
+                        through the shared fixDayStore. The editor is
+                        bound to the selected route (its store reads
+                        the current route's history), so in the
+                        carrier-level list (item 102, Build 2) the
+                        button renders only on the selected route's
+                        own days: opening it for another route's day
+                        would edit the wrong record. */}
+                    {item.route_id === currentRouteId && (
                     <div className="mb-3">
                       <Button
                         onClick={(e) => { e.stopPropagation(); void useFixDayStore.getState().openDay(item.date); }}
@@ -932,6 +936,7 @@ export default function StreetTimeHistoryScreen() {
                         ✏️ Edit this day
                       </Button>
                     </div>
+                    )}
                     {/* Day details (Dana, Dec 25, 2026): lunch and the
                         short-day marks, editable after the fact. The
                         total above already has lunch out on days over
@@ -1015,10 +1020,10 @@ export default function StreetTimeHistoryScreen() {
                     )}
                     <DayNotesBlock
                       date={item.date}
-                      notes={routeNotesByDate.get(item.date) || []}
+                      notes={notesForItem(item)}
                       notSetUp={notesNotSetUp}
-                      routeId={currentRouteId}
-                      routeLabel={routeName}
+                      routeId={item.route_id}
+                      routeLabel={item.route_number}
                       onChanged={loadDayNotes}
                     />
                   </div>
@@ -1072,11 +1077,11 @@ export default function StreetTimeHistoryScreen() {
         isOpen={showExclusionModal}
         onClose={() => {
           setShowExclusionModal(false);
-          setExclusionModalDate(null);
+          setExclusionModalItem(null);
         }}
         onConfirm={(reason) => {
-          if (exclusionModalDate) {
-            handleToggleExclude(exclusionModalDate, true, reason);
+          if (exclusionModalItem) {
+            handleToggleExclude(exclusionModalItem, true, reason);
           }
         }}
         isLoading={exclusionModalLoading}

@@ -55,7 +55,7 @@ function AppContent() {
 
   useBreakTimer();
 
-  // Ensure break timers restore on refresh even if the user never opens the Timers tab.
+  // Ensure break timers restore on refresh even if the user never opens the Breaks tab.
   const breaksInitialized = useBreakStore((state: any) => state.initialized);
   const initializeBreaksFromDatabase = useBreakStore((state: any) => state.initializeFromDatabase);
 
@@ -100,17 +100,6 @@ function AppContent() {
     const t = setTimeout(() => setLoadingStuck(true), 18000);
     return () => clearTimeout(t);
   }, [initializing]);
-
-  // Check for test mode: /?test=setup or ?test=waypoint or ?test=menu
-  useEffect(() => {
-    try {
-      const params = new URLSearchParams(window.location.search || '');
-      const test = params.get('test');
-      if (test && ['setup', 'waypoint', 'menu', '1'].includes(test)) {
-        setTestMode(test);
-      }
-    } catch {}
-  }, []);
 
   // URL escape hatch: /?reset=1
   // Check for test mode parameter
@@ -427,20 +416,13 @@ function AppContent() {
               </button>
             </div>
 
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              <Button
-                variant="secondary"
-                className="w-full"
-                onClick={() => {
-                  setActiveTab('timers');
-                }}
-              >
-                Open Timers
-              </Button>
+            <div className="mt-2">
               <Button
                 className="w-full"
                 onClick={async () => {
-                  // Prompt correction inline (same logic as Timers screen)
+                  // Prompt correction inline (the forgotten-timer
+                  // correction; build .92 removed this nudge's
+                  // Open Timers door, so this is the one path).
                   let overrideMinutes: number | null = null;
                   try {
                     const computedMins = Math.round(
@@ -488,7 +470,7 @@ function AppContent() {
               <Button
                 variant="secondary"
                 className="w-full"
-                onClick={() => setActiveTab('timers')}
+                onClick={() => setActiveTab('today')}
               >
                 Open Load Truck Timer
               </Button>

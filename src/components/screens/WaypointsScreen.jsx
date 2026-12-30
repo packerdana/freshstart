@@ -10,6 +10,9 @@ import { createLatestRunGuard } from '../../utils/latestRunGuard';
 import { isReturnToOfficeWaypoint } from '../../utils/recoveredDay';
 import { computeEndOfTourTimes } from '../../utils/endOfTour';
 import { isFinalStopCompletion } from '../../utils/finishCard';
+import useStreetClock from '../../hooks/useStreetClock';
+import { streetTimeService } from '../../services/streetTimeService';
+import { FOCUS_STREET_STRIP_FLAG } from '../../utils/loadFork';
 
 function hhmmFromDate(date) {
   const h = String(date.getHours()).padStart(2, '0');
@@ -1255,13 +1258,18 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
           if (isFinalStopCompletion(waypoints, waypointId)) {
             try { sessionStorage.setItem('rw-focus-744', '1'); } catch {}
             // Finish fork (build .83 as a once-a-day card, revised
-            // to Dana's fork in build .84, checklist item 80): the
-            // tab switch alone told the carrier nothing, and the
-            // Doug and Mei studies say carriers read the last stop
-            // as done. No flag is left for the fork anymore:
-            // TodayScreen reads the state itself on landing (final
-            // stop completed, day unsaved, no 744 running) and the
-            // fork is there whenever that state holds.
+            // to Dana's fork in build .84, checklist item 80; the
+            // trigger build .99, checklist item 101): this tap IS
+            // the fork's trigger. The tab switch lands the carrier
+            // on the Office screen with the three-door fork
+            // already standing, and nothing here touches the
+            // street timer, so the 721 keeps counting until the
+            // carrier picks a door. No flag is left for the fork
+            // itself: TodayScreen reads the state on landing
+            // (final stop completed, day unsaved, no 744 running)
+            // and the same state rule brings the fork back on any
+            // later Office landing for a carrier who left without
+            // choosing.
             onOpenToday();
           }
         }
@@ -1470,6 +1478,33 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   const openFuelIndex = (comfortStops || []).findIndex((s) => s && !s.endTime && s.type === 'fuel');
   const openFuel = openFuelIndex >= 0 ? comfortStops[openFuelIndex] : null;
   const [barNow, setBarNow] = useState(Date.now());
+
+  // Street-time strip (build .88, checklist item 87): the one
+  // street clock, seen from the page the carrier lives on. The
+  // hook reads the same session and totals the Office card
+  // reads, through the same shared math, so the two windows
+  // cannot disagree. Display only: every control stays on the
+  // Office page, where it has always lived.
+  const streetClock = useStreetClock(currentRouteId);
+  const [stripHighlight, setStripHighlight] = useState(false);
+
+  // Fork-path landing (build .88, item 86): a Start Route run
+  // from the Stop Loading fork lands here; flash the strip
+  // with the amber-ring treatment (.86's landing language) so
+  // the carrier's eye goes to the running clock.
+  useEffect(() => {
+    let wanted = null;
+    try { wanted = sessionStorage.getItem(FOCUS_STREET_STRIP_FLAG); } catch {}
+    if (!wanted) return;
+    try { sessionStorage.removeItem(FOCUS_STREET_STRIP_FLAG); } catch {}
+    const timer = setTimeout(() => {
+      const el = document.getElementById('street-time-strip');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setStripHighlight(true);
+      setTimeout(() => setStripHighlight(false), 2600);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, []);
   const [bathroomNudgeDismissedFor, setBathroomNudgeDismissedFor] = useState(null);
   useEffect(() => {
     if (!openBathroom && !openFuel && !pickupActive) return undefined;
@@ -1502,6 +1537,27 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
           </p>
         </div>
       </div>
+
+      {/* Street-time strip (build .88, checklist item 87): one
+          slim line under the header while a street session is
+          open, PAUSED while off-route work holds the 721, gone
+          when no session is open. It costs the list one line;
+          the full timer card stays on the Office page (the .80
+          lesson: a tall card here buries the stops). */}
+      {viewMode === 'today' && streetClock.state !== 'hidden' && (
+        <div
+          id="street-time-strip"
+          className={stripHighlight
+            ? 'mb-4 rounded-lg ring-4 ring-amber-400 transition-shadow border border-amber-400 bg-white px-3 py-2 flex items-center justify-between shadow-sm'
+            : 'mb-4 rounded-lg border border-gray-200 bg-white px-3 py-2 flex items-center justify-between shadow-sm'}
+        >
+          <span className="text-sm font-semibold text-gray-700">721 street time</span>
+          <span className="font-mono tabular-nums text-base font-bold text-gray-900">
+            {streetTimeService.formatDuration(streetClock.totalSeconds)}
+            {streetClock.state === 'paused' ? ' • PAUSED' : ''}
+          </span>
+        </div>
+      )}
 
       {/* Sideways mode control (Dana, Dec 23, 2026): the toggle lives
           on this screen because this is where the carrier is when a

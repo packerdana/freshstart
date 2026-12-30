@@ -1,4 +1,4 @@
-import { isNoLunch, shortDayReasonOf, lunchDeduction, grossDayMinutes } from './dayMarks.js';
+import { isNoLunch, shortDayReasonOf, lunchDeduction, grossDayMinutes, clockAnchoredTotal, clockEndsOfDay } from './dayMarks.js';
 import { isSalvagedDay } from './recoveredDay.js';
 import { isManualDay } from './manualDay.js';
 
@@ -63,6 +63,9 @@ export function emptyDay(date, routeId = null) {
     session_id: null,
     total_minutes: 0,
     first_721_start: null,
+    begin_time: null,
+    actual_clock_out: null,
+    total_from_clock: false,
     codes: { '722': 0, '721': 0, '736': 0, '732': 0, '744': 0 },
     exclude_from_averages: false,
     exclusion_reason: null,
@@ -107,6 +110,22 @@ export function mergeHistoryDays({ operationCodes = [], routeHistory = [], route
     d.salvaged = isSalvagedDay(r);
     d.manual_day = isManualDay(r);
     d.daily_log = r.daily_log || r.dailyLog || null;
+    // The two ends of the clock (build .94), read by the one
+    // reader every anchored figure shares (utils/dayMarks.js
+    // clockEndsOfDay): the saved clock-out, and the day's begin
+    // as the morning capture froze it (the effective start the
+    // whole day was figured from: the carrier's start override
+    // when they set one, else the route's start time; a capture
+    // stamped for a different date is stale and ignored). A
+    // salvaged day carries the same pair when its
+    // carrier-confirmed save recorded them.
+    const ends = clockEndsOfDay({
+      date: r.date,
+      daily_log: d.daily_log,
+      actual_clock_out: r.actual_clock_out || null,
+    });
+    d.actual_clock_out = ends.clockOutTime;
+    d.begin_time = ends.beginTime;
     d.auxiliary_assistance = !!r.auxiliary_assistance;
     d.assistance_minutes = num(r.assistance_minutes);
     d.volumes = {
@@ -164,7 +183,24 @@ export function mergeHistoryDays({ operationCodes = [], routeHistory = [], route
     d.short_day_reason = shortDayReasonOf(d);
     const lunch = lunchByRoute ? num(lunchByRoute[d.route_id]) : num(lunchMinutes);
     d.lunch_minutes = lunchDeduction({ grossMinutes: d.gross_minutes, lunchMinutes: lunch, noLunch: d.no_lunch });
-    d.total_minutes = d.gross_minutes - d.lunch_minutes;
+    // The displayed total answers to the clock when the day
+    // recorded both ends of it (build .94, utils/dayMarks.js
+    // clockAnchoredTotal): clock time outside a timer row used to
+    // vanish from this total (Dana's Dec 29, 2026 read 8:06
+    // against a 7:30 begin and a 16:24 clock-out). The lunch that
+    // comes out is the figure just computed, the same one the
+    // gross path deducts. Any day missing an end of the clock
+    // keeps the gross total exactly as before. This total is a
+    // display figure for this timeline only: gross_minutes above
+    // is untouched, and the paid-hours paths and prediction
+    // grading compute from the day's own fields, never from here.
+    const anchored = clockAnchoredTotal({
+      beginTime: d.begin_time,
+      clockOutTime: d.actual_clock_out,
+      lunchMinutes: d.lunch_minutes,
+    });
+    d.total_from_clock = anchored != null;
+    d.total_minutes = anchored != null ? anchored : d.gross_minutes - d.lunch_minutes;
     // A day added by hand (checklist item 60) has no measured
     // time by construction; it still shows, labeled, so the
     // carrier can see it and reach it to edit or delete it.

@@ -817,10 +817,22 @@ function stdDev(values, avg) {
   return Math.sqrt(v);
 }
 
-const fmtMin = (mins) => {
-  const r = Math.round(mins);
-  return `${r > 0 ? '+' : r < 0 ? '−' : ''}${Math.abs(r)} min`;
-};
+// Wording shapes for the impact lines (checklist item 99; team review
+// Candidate A, with Dana's word "average" wherever the candidate said
+// "typical"). Three kinds of number live on this card and they must not
+// wear the same shape: a rate over the route's average day says "extra
+// pieces ... longer", a flat per-day effect says "adds ... that day",
+// and a day type compares "than a normal day". The minutes are fitted
+// averages from the route's own days, never a promise, so every line
+// says "about". No plus signs, no symbols doing a word's job.
+const aboutAbs = (mins) => Math.abs(Math.round(mins));
+const longerText = (mins) => `about ${aboutAbs(mins)} min longer`;
+const flatText = (mins) =>
+  mins >= 0
+    ? `adds about ${aboutAbs(mins)} min that day`
+    : `about ${aboutAbs(mins)} min shorter that day`;
+const dayTypeText = (label, mins) =>
+  `${label}: ${mins >= 0 ? longerText(mins) : `about ${aboutAbs(mins)} min shorter`} than a normal day`;
 
 /**
  * Plain-language impact summary for the Stats page (test build): what
@@ -850,16 +862,16 @@ export function getRouteImpactSummary(history, flagDefs = [], opts = {}) {
   const { averages, weights } = fit;
 
   const lines = [];
-  const dpsMin = weights.dpsPer100 * 5; // per +500 pieces
+  const dpsMin = weights.dpsPer100 * 5; // per 500 extra pieces over the average day
   if (dpsMin >= 2) {
-    lines.push({ key: 'dps', text: `Heavy DPS: +500 pieces ≈ ${fmtMin(dpsMin)} on this route` });
+    lines.push({ key: 'dps', text: `DPS: 500 extra pieces, ${longerText(dpsMin)} on the street` });
   }
-  const piecesMin = weights.piecesPerPiece * 50; // per +50 pieces
+  const piecesMin = weights.piecesPerPiece * 50; // per 50 extra pieces over the average day, parcels + SPRs counted together
   if (piecesMin >= 2) {
-    lines.push({ key: 'pieces', text: `Parcels & SPRs: +50 pieces ≈ ${fmtMin(piecesMin)}` });
+    lines.push({ key: 'pieces', text: `Parcels & SPRs: 50 extra pieces counted together, ${longerText(piecesMin)}` });
   }
   if (weights.boxholderMin >= 2) {
-    lines.push({ key: 'boxholder', text: `Boxholder day: ${fmtMin(weights.boxholderMin)} on this route` });
+    lines.push({ key: 'boxholder', text: `Boxholder day: ${flatText(weights.boxholderMin)}` });
   }
   // Day flags: one Stats row per flag, learned or still learning, in
   // the same plain language. Counts here are this route's full clean
@@ -869,7 +881,7 @@ export function getRouteImpactSummary(history, flagDefs = [], opts = {}) {
     if (flag.learned) {
       lines.push({
         key: `flag:${flag.id}`,
-        text: `${flag.name} days (${flag.days} logged): ${fmtMin(flag.minutes)} average street time`,
+        text: `${flag.name} days: ${flatText(flag.minutes)} (from ${flag.days} days logged)`,
       });
     } else {
       lines.push({
@@ -879,13 +891,13 @@ export function getRouteImpactSummary(history, flagDefs = [], opts = {}) {
     }
   }
   if (Math.abs(weights.mondayMin) >= 3) {
-    lines.push({ key: 'monday', text: `Mondays: ${fmtMin(weights.mondayMin)} vs a normal day` });
+    lines.push({ key: 'monday', text: dayTypeText('Mondays', weights.mondayMin) });
   }
   if (Math.abs(weights.saturdayMin) >= 3) {
-    lines.push({ key: 'saturday', text: `Saturdays: ${fmtMin(weights.saturdayMin)} vs a normal day` });
+    lines.push({ key: 'saturday', text: dayTypeText('Saturdays', weights.saturdayMin) });
   }
   if (weights.dayAfterHolidayMin >= 5) {
-    lines.push({ key: 'dayAfterHoliday', text: `Day after a holiday: ${fmtMin(weights.dayAfterHolidayMin)} vs a normal day` });
+    lines.push({ key: 'dayAfterHoliday', text: dayTypeText('Day after a holiday', weights.dayAfterHolidayMin) });
   }
 
   // Biggest driver = the input whose typical day-to-day swing (its standard

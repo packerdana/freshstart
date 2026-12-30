@@ -10,6 +10,198 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.105',
+    date: 'December 30, 2026',
+    title: 'Not now means the whole backlog, and there is a way back in',
+    bullets: [
+      'The Not now button on the Close Yesterday card now puts off every unfinished day you have, not just the one on the card. A long backlog no longer chains you through day after day in the morning.',
+      'Closing a day still moves you to the next one, so if you want to work through the whole backlog in one sitting, you still can.',
+      'While the days are put off, the Office screen keeps a quiet line where the card sits: how many unfinished days you have, and a Finish one now button. Tap it any time, at home or off the clock, and the same close-out opens, oldest day first.',
+      'Nothing about the days themselves changed. The finish time the card suggests, the save, and your pay all work the same as before.',
+    ],
+  },
+  {
+    id: '2026.12.104',
+    date: 'December 30, 2026',
+    title: 'Your route day, in a picture',
+    bullets: [
+      'Open a route\'s Stats from the Routes tab and the panel now starts with a donut chart of your average day: AM office, street time, and PM office, each in its own color and named in a legend with its minutes and its share of the day.',
+      'Your average overtime per day sits in the middle of the donut. Overtime is part of the street and PM office time, so it does not get its own slice. A slice would count those minutes twice.',
+      'The chart draws the same averages the panel already showed, over the same days. Your pay and your morning number did not change.',
+    ],
+  },
+  {
+    id: '2026.12.103',
+    date: 'December 30, 2026',
+    title: 'A tidy-up under the hood',
+    bullets: [
+      'Nothing you tap works differently. This release only takes out code the app no longer uses, left behind by older versions, so the app stays lean and easier to fix.',
+      'One change you can see: the "I\'m stuck" flags are retired. History no longer shows a stuck flag badge or section on a day, and the end-of-tour review no longer mentions them. Flags saved before are still in your records, they just do not show anymore.',
+      'Everything else is untouched: your days, your times, and your pay figures are exactly as they were.',
+    ],
+  },
+  {
+    id: '2026.12.102',
+    date: 'December 30, 2026',
+    title: 'The Breaks timers drop two duplicates and gain a train and a road button',
+    bullets: [
+      'The Bathroom button on the Breaks tab timer card is gone. It recorded the same stop as the Comfort Stop button, so now there is one bathroom door: the Comfort Stop button on the Break Allocation card. The Bathroom toggle on the street bar works the same as always.',
+      'The generic Break countdown button on that card is gone too. It started the same ten-minute break as Take Break #1 and Take Break #2, so those two buttons on the Break Allocation card are the doors for your breaks now. The Break button on the street bar is still there.',
+      'Two new buttons took their place: Stop for train and Road blocked. Sitting at a crossing or behind a closed street is not your pace, so tap the button when the wait starts and tap it again when you roll. The minutes count in your day but stay out of the time the app learns for that stretch, the same as a fuel stop.',
+      'Both new stops show in the comfort stop log on the Breaks tab, where you can end one or void one the same day if you tapped it by mistake.',
+    ],
+  },
+  {
+    id: '2026.12.101',
+    date: 'December 30, 2026',
+    title: 'The Stats tab is now History, and it covers every route',
+    bullets: [
+      'The bottom tab that said Stats now says History. Same place, same tab, new name, because what lives there is your days.',
+      'History now shows every logged day on every route you have a record for, in one list, and each day shows its own route number. Work route 25 on Monday and route 30 on Tuesday and both days sit in the same list, labeled.',
+      'The pay cards are still on History: This workweek so far, Hours by week, and Paycheck. They still count the days logged on the route you have selected, and each card now names that route so the scope is plain. The pay math did not change.',
+      'The route numbers moved. What moves your street time, Average Times, Prediction Accuracy, how often a route goes over 8, and the rest now live on the Stats button on each route card on the Routes tab, one panel per route.',
+      'One card is gone for good: the second card that was also titled Average Times, with different math behind it. Its street times by day type now sit with the route\'s own street numbers on that route\'s panel.',
+    ],
+  },
+  {
+    id: '2026.12.100',
+    date: 'December 30, 2026',
+    title: 'Every route now has its own stats',
+    bullets: [
+      'Each route on the Routes tab now has a Stats button beside Edit and Delete. It opens that route\'s own numbers without switching the route your day is running on.',
+      'The screen shows your days on that route: stops, average DPS, average flats, average street time, average office time, average PM office, and average route time, over your last 90 logged days on it.',
+      'Every average says how many days it stands on. A time average with fewer than 10 days behind it reads still learning instead of dressing up a guess as a settled number.',
+      'PM office shows the typical day first, the median, with the plain average beside it, the same way the Average Times card has always shown it.',
+    ],
+  },
+  {
+    id: '2026.12.99',
+    date: 'December 30, 2026',
+    title: 'The last stop now asks what happens next',
+    bullets: [
+      'Finishing your last stop now brings up a screen on the spot with three choices: Sent back out, Start 744, and End Tour.',
+      'Your street time keeps counting until you pick one, so the minutes after your route land where they belong instead of drifting into the wrong bucket.',
+      'Sent back out opens the same Work Off Route choices as always, for help on another route or collections. When that work ends, the screen is waiting for you again.',
+      'End Tour on that screen asks Are you sure first. Nothing saves until you tap Yes.',
+    ],
+  },
+  {
+    id: '2026.12.98',
+    date: 'December 30, 2026',
+    title: 'A PM office timer left on can no longer run all night',
+    bullets: [
+      'Left your PM office timer running? Cancel Route now stops it too, and if one is ever left on overnight, the app asks you about it in the morning instead of letting it run.',
+      'When a PM office timer is open, the Cancel Route question names both timers, the 721 and the 744. The old timer is deleted, not just stopped, so none of its hours can land in your week totals.',
+      'The morning card says Your PM office timer is still running, with when you started it and how long it has been going. Throw it away clears it out and today starts clean. Keep it running makes it today\'s timer, and the app will not ask about that timer again.',
+      'Nothing is ever stopped by the clock. If you are really working late, even past midnight, your timer keeps running until you answer.',
+    ],
+  },
+  {
+    id: '2026.12.97',
+    date: 'December 30, 2026',
+    title: 'What moves your street time, in plainer words',
+    bullets: [
+      'The Stats card that shows what moves your street time now says what its numbers stand on. Everything on the card compares with your average day, and the averages at the bottom of the card are headed Your average day so the comparison has a home.',
+      'Extra mail is written out in words. DPS reads 500 extra pieces, about so many minutes longer on the street, and parcels and SPRs say counted together, because their extra pieces are the two added up.',
+      'A boxholder day now reads as what it is, a flat add-on for that day, instead of wearing the same shape as the extra-mail lines.',
+      'The numbers themselves did not change. Same history, same fit, same minutes. Only the words moved.',
+    ],
+  },
+  {
+    id: '2026.12.96',
+    date: 'December 30, 2026',
+    title: 'Penalty time now says Penalty',
+    bullets: [
+      'The fourth figure on the Stats workweek card said Past 10/day. It now says Penalty, the post office\'s own word for that time.',
+      'The number did not change at all. It is still your minutes past 10 paid hours in a day, added up over the days you logged that week.',
+      'The Hours by week list now uses the same word for the same figure.',
+    ],
+  },
+  {
+    id: '2026.12.95',
+    date: 'December 29, 2026',
+    title: 'Your overtime now matches the clock too',
+    bullets: [
+      'The clock fix from the Daily Timeline now runs through your pay figures too. A finished day is paid from the clock, begin time to clock-out with lunch out, instead of adding up timer rows, and overtime and penalty time come off that same figure.',
+      'The example that proved it: December 29 showed 2 minutes of overtime in the app against 24 on the post office time card. On this build it reads 24, and December 28 reads the same 2 hours of overtime and 25 minutes past ten that the time card shows.',
+      'A day with no begin time or clock-out on record keeps the added-up figures, and days already saved keep the overtime stored with them. Only new saves store the clock figure.',
+      'Leave days, hand-added days, and recovered days keep counting the way they always have.',
+    ],
+  },
+  {
+    id: '2026.12.94',
+    date: 'December 29, 2026',
+    title: 'Your day total now matches the clock',
+    bullets: [
+      'The total on your Daily Timeline now comes from the clock: your begin time to your clock-out, with lunch out. Before, it added up timer rows, so time before your street timer started never got counted and the total read short.',
+      'Breaks and pickups inside your street time are inside that span, counted once, the way you worked them.',
+      'A day that never recorded a clock-out keeps the old added-up total, so nothing goes blank.',
+      'Only the timeline total changes. Your pay figures and the grading of your morning number figure themselves the same as before.',
+    ],
+  },
+  {
+    id: '2026.12.93',
+    date: 'December 29, 2026',
+    title: 'Load Truck count now fills the Scanner Total',
+    bullets: [
+      'Correction from your phone check: the package count you type into the Load Truck timer is your total package number, parcels and SPRs together, so it now fills in the Scanner Total under Morning Inputs instead of Parcels.',
+      'The split follows exactly as if you typed the total yourself: with no parcels entered yet, the total splits at the estimate; with parcels you entered by hand, your parcels stay put and SPRs take the rest of the new total.',
+      'A second load replaces the total with the new one, never adds, same as before.',
+      'The other way around too: type a scanner total in Morning Inputs first, and the Load Truck count box already shows it when you open the card. If you already ran a load today, the box shows that load count instead.',
+    ],
+  },
+  {
+    id: '2026.12.92',
+    date: 'December 29, 2026',
+    title: 'The Timers tab is now just Breaks',
+    bullets: [
+      'The Timers tab is called Breaks now, and it holds what you actually use there: your Today\u2019s Breaks list with its Void buttons, the timer-finished alert, and your USPS break marks.',
+      'The Vehicle, Phone, Customer, and Other timers stay, on the same card as before. They live nowhere else, so they kept their home.',
+      'The duplicate timers are gone from the tab. Load Truck is on the Office page now, and pickups, lunch, and the break countdown are on the Street page, where the work happens.',
+      'The forgotten-timer reminder at the top of the app no longer sends you to a Timers tab. Its End + Correct button still fixes the minutes right there.',
+    ],
+  },
+  {
+    id: '2026.12.91',
+    date: 'December 29, 2026',
+    title: 'Start Route lands you on the Street page',
+    bullets: [
+      'Tap Start Route, tap OK on the snapshot, and you are on the Street page, where your stops are. Your street clock is running in the slim line at the top.',
+      'It works the same from the load fork: finish loading, choose Out to the street, and OK puts you on the Street page.',
+      'Start 744 and End Tour still land on their timers on the Office page, the way they did. Only the street start moved.',
+    ],
+  },
+  {
+    id: '2026.12.90',
+    date: 'December 29, 2026',
+    title: 'Your load count fills in Parcels for you',
+    bullets: [
+      'Type your package count once. When you start Load Truck, the count you enter now also becomes your Parcels number under Morning Inputs, so the same count never gets typed in two places.',
+      'It works from either Load Truck card, the one on the Office page or the one on the Timers tab. Load a second time and enter the new total, and Parcels updates to that new total.',
+      'Your scanner total is not touched, and SPRs still come off it the usual way. Adjust Parcels by hand afterward and your number stands, until the next time you start a load.',
+    ],
+  },
+  {
+    id: '2026.12.89',
+    date: 'December 29, 2026',
+    title: 'One set of buttons while the 744 runs',
+    bullets: [
+      'While your 744 PM office timer is going, the Route In Progress card below it now shows just Cancel Route. Its Work Off Route and End Tour buttons step aside, because the 744 card right above already has both.',
+      'Stop the 744 and the full card comes back: Work Off Route, Cancel Route, and End Tour, just like before.',
+      'Nothing else about the 744 changed. Its timer, notes, Pause, and Work Off Route all work exactly as they did.',
+    ],
+  },
+  {
+    id: '2026.12.88',
+    date: 'December 29, 2026',
+    bullets: [
+      'Done loading? Now the app asks. When you finish loading, you get two choices: back to casing, or out to the street. Out to the street starts your route, snapshot and all, and lands you on the Street page with your street clock running.',
+      'Your street clock shows on the Street page now too. A slim line at the top shows your running 721 time while you are out, and says PAUSED when helping work has it paused. The full timer card stays on the Office page.',
+      'Load Truck starts on the Office page. The same load timer from the Timers tab is on the Office page now, package count and all, so the morning flow stays in one place. The Timers tab card still works too.',
+      'One wording fix: the loading screen used to say your 721 start would be backdated. It never was. Your load time folds into your 721 total, and the street clock starts when you head out.',
+    ],
+  },
+  {
     id: '2026.12.87',
     date: 'December 29, 2026',
     bullets: [

@@ -65,10 +65,6 @@ const num = (v) => {
 };
 
 /** Display label for a kind id, or null when the id is not a kind. */
-export function manualDayKindLabel(kind) {
-  return KIND_IDS.get(kind)?.label || null;
-}
-
 /**
  * The day's hand-entry stamp, { kind, hours, addedAt }, or null
  * when the day carries no usable stamp (absent, unknown kind, or

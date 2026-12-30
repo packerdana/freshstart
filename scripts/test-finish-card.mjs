@@ -38,6 +38,14 @@ import { readFileSync } from 'node:fs';
  * the visibility matrix against utils/finishCard and hold the
  * screen wiring and the copy verbatim. Whether the fork lands
  * right on a phone is Dana's phone check.
+ *
+ * Build .99 addendum (checklist item 101): the fork gained a
+ * third door (Sent back out), an "Are you sure?" confirm in
+ * front of its End Tour, new body copy naming all three doors,
+ * and two more step-aside legs (the Work Off Route modal, a
+ * running off-route session). The pins below that touched those
+ * surfaces were updated in place; the .99 wiring itself is
+ * pinned in scripts/test-finish-fork-three-doors.mjs.
  */
 
 const { isFinalStopCompletion, finalStopCompleted, finishForkVisible } = await import(
@@ -172,22 +180,22 @@ assert.ok(
  * verbatim, the two buttons, and no way to wave it off. */
 const forkAt = todayScreen.indexOf('finishForkVisible({');
 assert.ok(forkAt >= 0, 'the fork render is gated on the visibility rule');
-const fork = todayScreen.slice(forkAt, forkAt + 1800);
+const fork = todayScreen.slice(forkAt, forkAt + 2600);
 assert.ok(
   fork.includes('pmOfficeRunning: !!pmOfficeSession'),
   'the 744 leg is this screen\'s PM office session'
 );
 assert.ok(
-  fork.includes('flowOpen: showCompletionDialog || showForgotRouteDialog || showAssistancePrompt || showPmOfficePrompt || showEodReport'),
-  'the fork stays out of the way of every completion-flow surface'
+  fork.includes('flowOpen: showCompletionDialog || showForgotRouteDialog || showAssistancePrompt || showPmOfficePrompt || showEodReport || showWorkOffRouteModal || !!offRouteSession'),
+  'the fork stays out of the way of every completion-flow surface (build .99 adds the Work Off Route modal and a running off-route session)'
 );
 assert.ok(
   fork.includes("That's the last stop. You're not done yet."),
   'the fork heading is the .83 copy, verbatim'
 );
 assert.ok(
-  fork.includes("Start your PM office time if you have any, or end the tour now. Either way, <strong>End Tour</strong> is the tap that saves today into your history and your pay, and gets your morning number graded. 744 is optional."),
-  'the fork body is Dana\'s copy, verbatim'
+  fork.includes("Your street time is still counting, and it keeps counting until you pick one. <strong>Sent back out</strong> covers being sent to help on another route or run collections. Start your PM office time (744) if you have any. Or end the tour now: <strong>End Tour</strong> is the tap that saves today into your history and your pay, and gets your morning number graded. 744 is optional."),
+  'the fork body is the build .99 copy, verbatim (three doors named, street time still counting)'
 );
 assert.ok(fork.includes('onClick={handleFinishForkStart744}'), 'the first button is Start 744');
 assert.ok(fork.includes('>Start 744</Button>') || fork.includes('Start 744\n'), 'the Start 744 label renders');
@@ -210,8 +218,8 @@ assert.ok(
 /* Start 744 on the fork runs the plain Start 744 machinery —
  * the same handler as the Route In Progress card's button. */
 assert.ok(
-  todayScreen.includes('const handleFinishForkStart744 = () => {\n    handleStartPmOfficeNormal();\n  };'),
-  'the fork\'s Start 744 calls handleStartPmOfficeNormal'
+  todayScreen.includes('const handleFinishForkStart744 = () => {\n    setFinishForkConfirmEndTour(false);\n    handleStartPmOfficeNormal();\n  };'),
+  'the fork\'s Start 744 calls handleStartPmOfficeNormal (build .99: after clearing the End Tour confirm face)'
 );
 assert.ok(
   todayScreen.includes('onClick={handleStartPmOfficeNormal}'),
@@ -219,10 +227,15 @@ assert.ok(
 );
 
 /* End Tour on the fork: the normal completion flow with PM
- * office pre-answered as none recorded — and only from there. */
+ * office pre-answered as none recorded — and only from there.
+ * Build .99 (item 101) puts a confirm in front of it: the fork's
+ * End Tour button only raises the "Are you sure?" face, and the
+ * confirmed handler below is the one that enters the flow. The
+ * confirm's own wiring is pinned in
+ * scripts/test-finish-fork-three-doors.mjs. */
 assert.ok(
-  todayScreen.includes('const handleFinishForkEndTour = () => {\n    handleCompleteRouteClick({ pmOfficePreAnsweredNone: true });\n  };'),
-  'the fork\'s End Tour enters the completion flow with PM office pre-answered'
+  todayScreen.includes('const handleFinishForkEndTourConfirmed = () => {\n    setFinishForkConfirmEndTour(false);\n    handleCompleteRouteClick({ pmOfficePreAnsweredNone: true });\n  };'),
+  'the fork\'s confirmed End Tour enters the completion flow with PM office pre-answered'
 );
 assert.equal(
   todayScreen.split('pmOfficePreAnsweredNone: true').length - 1,

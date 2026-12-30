@@ -69,12 +69,6 @@ export function decimalHoursToHHMM(decimalHours) {
 }
 
 // Preferred display for Dana: real time like "7:22" (not decimals like "7.37")
-export function formatDecimalHoursAsTime(decimalHours) {
-  if (decimalHours === null || decimalHours === undefined || decimalHours === '') return '';
-  const totalMinutes = Number(decimalHours) * 60;
-  return formatMinutesAsTime(totalMinutes);
-}
-
 export function hhmmToDecimalHours(hhmmString) {
   if (!hhmmString || hhmmString === '') return null;
   const [hours, minutes] = hhmmString.split(':').map(num => parseInt(num, 10));

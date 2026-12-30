@@ -17,6 +17,10 @@ import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCap
 import { finalStopCompleted, finishForkVisible } from '../../utils/finishCard';
 import { getWaypointsForRoute } from '../../services/waypointsService';
 import { buildStartRouteSnapshot } from '../../utils/startRouteSnapshot';
+import { streetAccumulatedSeconds, streetDisplaySeconds } from '../../utils/streetClock';
+import LoadForkModal from '../shared/LoadForkModal';
+import { FORK_START_ROUTE_FLAG, FORK_START_ROUTE_MAX_AGE_MS, FOCUS_STREET_STRIP_FLAG } from '../../utils/loadFork';
+import { hasLoadSessionToday, loadCountPrefill } from '../../utils/loadDay';
 import { resolveCompletionClockOut } from '../../utils/completionClockOut';
 import { applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
 import { eodReviewPauseSlots } from '../../utils/endOfTour';
@@ -39,7 +43,7 @@ import { withSplitDay, buildTimeline, totalOfficeMinutes, isSplitDay } from '../
 import { deriveOfficeTimeMinutes } from '../../utils/deriveOfficeTime';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate, helpingRoutesOf } from '../../utils/offRoute';
-import { grossDayMinutes } from '../../utils/dayMarks';
+import { grossDayMinutes, clockAnchoredTotal, lunchDeduction, isNoLunch, PAID_DAY_MINUTES } from '../../utils/dayMarks';
 import { casedBoxholderUsesFootage } from '../../utils/casedBoxholder';
 import { effectiveBoxholderCount } from '../../utils/boxholderCounts';
 import { DEFAULT_ROUTE_CONFIG } from '../../utils/constants';
@@ -48,18 +52,18 @@ import { supabase } from '../../lib/supabase';
 import PredictionExplanation from '../shared/PredictionExplanation';
 import VolumeWheel from '../shared/VolumeWheel';
 import BucketCounter from '../shared/BucketCounter';
-import { listStuckFlags } from '../../services/stuckFlagService';
-import { stuckFlagsByDate } from '../../utils/stuckFlags';
 import { DayNoteModal } from '../shared/DayNotes';
 import { decemberNumbersLine } from '../../services/perRouteModelService';
 import { listDayFlags, createDayFlag } from '../../services/dayFlagsService';
 import { getSegmentReviewForDate } from '../../services/segmentTossService';
 import CloseYesterdayCard from '../shared/CloseYesterdayCard';
+import StalePmOfficeCard from '../shared/StalePmOfficeCard';
+import { isStalePmSession, stalePmKeepKey } from '../../utils/pmOfficeStale';
 import { findOrphanedStreetDays } from '../../services/recoveredDayService';
-import { orphanSnoozeKey, isOrphanSnoozed } from '../../utils/recoveredDay';
+import { orphanSnoozeKey, isOrphanSnoozed, orphanSnoozeStamps, unfinishedDaysLine, unfinishedLineVisible } from '../../utils/recoveredDay';
 import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { activeDayFlags, applyFlagToggle, canAddDayFlag, isUsuallyOn, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX } from '../../utils/dayFlags';
-import { learnedSprShare, autoSplitPackages, normalizeSprHandling, splitSourceFor } from '../../utils/sprSplit';
+import { learnedSprShare, autoSplitPackages, normalizeSprHandling, splitSourceFor, scannerTotalPatchForValue } from '../../utils/sprSplit';
 
 /** @param {{ onOpenWaypoints?: () => void }} [props] */
 export default function TodayScreen({ onOpenWaypoints } = {}) {
@@ -73,6 +77,18 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // reload can put the in-progress row in history.
   const sprShare = learnedSprShare((history || []).filter((day) => day?.date !== today));
   const waypointPausedSeconds = useBreakStore((state) => state.waypointPausedSeconds);
+  // Load Truck on the Office page (build .88, checklist item
+  // 88): the breakStore load timer, read here so the morning
+  // flow has its door on this page. (The Timers tab's twin
+  // card closed in build .92; this card is the only one.)
+  const loadTruckActive = useBreakStore((state) => state.loadTruckActive);
+  const loadTruckTime = useBreakStore((state) => state.loadTruckTime);
+  const loadTruckPackageCount = useBreakStore((state) => state.loadTruckPackageCount);
+  const loadDay = useBreakStore((state) => state.loadDay);
+  const startLoadTruck = useBreakStore((state) => state.startLoadTruck);
+  const endLoadTruck = useBreakStore((state) => state.endLoadTruck);
+  const getExpectedLoadTimeInfo = useBreakStore((state) => state.getExpectedLoadTimeInfo);
+  const loadSmartLoadHistory = useBreakStore((state) => state.loadSmartLoadHistory);
   // Break/lunch state as recorded, for the 30-Second End-of-Day Review
   // inside the End Tour dialog (display only; nothing here feeds a save).
   const break1Taken = useBreakStore((state) => state.break1Taken);
@@ -85,9 +101,6 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   const lunchStartTime = useBreakStore((state) => state.lunchStartTime);
   const lunchEndTime = useBreakStore((state) => state.lunchEndTime);
   const breakEvents = useBreakStore((state) => state.breakEvents);
-  // Today's stuck flags for the same review, loaded when the End Tour
-  // dialog opens (same merged server + device-mirror read History uses).
-  const [todayStuckFlags, setTodayStuckFlags] = useState([]);
   // Footage field whose drum wheel is open ('flats', 'letters',
   // 'curtailedFlats', 'curtailedLetters'), or null.
   const [wheelField, setWheelField] = useState(null);
@@ -123,6 +136,15 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // amber ring on the card a Start Route / Start 744 / End Tour
   // tap lands the carrier on, same treatment as highlight744.
   const [highlightStreet, setHighlightStreet] = useState(false);
+  const [officePackageCount, setOfficePackageCount] = useState('');
+  // Build .93 (checklist item 94): until the carrier types
+  // in the Office load card's count box, the box shows a
+  // prefill (see officeCountShown below); this flag marks
+  // that the shown number is now the carrier's own typing.
+  const [officeCountEdited, setOfficeCountEdited] = useState(false);
+  const [officeExpectedMins, setOfficeExpectedMins] = useState(null);
+  const [officeExpectedPool, setOfficeExpectedPool] = useState(null);
+  const [showLoadFork, setShowLoadFork] = useState(false);
   const [highlightPmOffice, setHighlightPmOffice] = useState(false);
   const [highlightEndTour, setHighlightEndTour] = useState(false);
   // Which timer the Work Off Route modal pauses when it starts
@@ -139,6 +161,14 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // rule). No per-day memory anywhere.
   const [finalStopDone, setFinalStopDone] = useState(false);
   const [daySaved, setDaySaved] = useState(false);
+  // Finish fork, build .99 (checklist item 101): the fork's End
+  // Tour button no longer saves on the first tap. It swaps the
+  // fork to its "Are you sure?" face, and only the Yes there runs
+  // the completion flow. Scoped to the fork's button alone; every
+  // other End Tour entry point keeps saving on its own tap, as
+  // before. Device-side state only, reset whenever a door is
+  // chosen, so the confirm can never linger into a later showing.
+  const [finishForkConfirmEndTour, setFinishForkConfirmEndTour] = useState(false);
 
   // Expected time sanity: if the predicted return time appears to be "yesterday" (common after midnight),
   // roll it forward by +24h in the UI. Banner offers a one-tap reset to the raw route prediction.
@@ -166,9 +196,23 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // session is still open (End Tour forgotten) gets a card at the
   // top of this screen. Detection is one lookup on load, here;
   // the card itself (shared/CloseYesterdayCard) does the rest.
-  // Orphans surface one at a time, oldest first; "Not now"
-  // snoozes one for the rest of today and it returns tomorrow.
+  // Orphans surface one at a time, oldest first.
+  //
+  // Build .105 (checklist item 108): "Not now" snoozes the WHOLE
+  // backlog for the rest of today, not just the shown day, so a
+  // carrier with a deep backlog is not chained through all of
+  // them at the time clock. The full found list is kept in
+  // allOrphanDays (snoozed or not); while no card is showing and
+  // the backlog is non-empty, a quiet line where the card sits
+  // names the count and offers a way back in, so the carrier can
+  // work through the days on their own time. orphanReopen is the
+  // session-level override behind that line: it shows the oldest
+  // orphan despite its snooze stamp, without clearing the
+  // stamps, so a fresh app open the same day still starts
+  // snoozed with just the line.
   const [orphanDays, setOrphanDays] = useState([]);
+  const [allOrphanDays, setAllOrphanDays] = useState([]);
+  const [orphanReopen, setOrphanReopen] = useState(false);
   const [orphanReload, setOrphanReload] = useState(0);
   useEffect(() => {
     let cancelled = false;
@@ -177,6 +221,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         const found = await findOrphanedStreetDays();
         if (cancelled) return;
         const todayKey = getLocalDateString();
+        setAllOrphanDays(found || []);
         setOrphanDays((found || []).filter((o) => {
           let snoozedOn = null;
           try { snoozedOn = window.localStorage.getItem(orphanSnoozeKey(o.routeId, o.date)); } catch { /* no storage, show the card */ }
@@ -190,11 +235,22 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     return () => { cancelled = true; };
   }, [orphanReload]);
   const handleOrphanSnooze = (orphan) => {
+    // Stamp every orphan in the full found list (build .105):
+    // the whole backlog waits until tomorrow. The shown day is
+    // the fallback if the full list is somehow not loaded yet.
+    const backlog = allOrphanDays.length > 0 ? allOrphanDays : [orphan];
     try {
-      window.localStorage.setItem(orphanSnoozeKey(orphan.routeId, orphan.date), getLocalDateString());
-    } catch { /* storage unavailable: the state filter below still hides it for this visit */ }
-    setOrphanDays((prev) => prev.filter((o) => !(o.routeId === orphan.routeId && o.date === orphan.date)));
+      for (const stamp of orphanSnoozeStamps(backlog, getLocalDateString())) {
+        window.localStorage.setItem(stamp.key, stamp.value);
+      }
+    } catch { /* storage unavailable: the state updates below still hide them for this visit */ }
+    setOrphanReopen(false);
+    setOrphanDays([]);
   };
+  // The orphan the card shows: the next unsnoozed one in the
+  // normal morning flow, or, behind the entry line's override,
+  // the oldest in the full list despite its snooze stamp.
+  const shownOrphan = orphanDays[0] || (orphanReopen ? allOrphanDays[0] : null) || null;
   const handleOrphanClosed = () => {
     // Re-run detection: the next orphaned day, if any, surfaces,
     // and the closed one is gone from the lookup for good.
@@ -205,6 +261,12 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   const [showWorkOffRouteModal, setShowWorkOffRouteModal] = useState(false);
   const [pmOfficeSession, setPmOfficeSession] = useState(null);
   const [pmOfficeTime, setPmOfficeTime] = useState(0);
+  // A PM office session left open from before today (build .98,
+  // checklist item 97): held here, unadopted, until the carrier
+  // answers the morning card (shared/StalePmOfficeCard).
+  // loadActiveSession fills it; it never renders as today's
+  // timer and never sets routeStarted.
+  const [stalePmSession, setStalePmSession] = useState(null);
   // Back to Office split day (Dana, Dec 24, 2026): the mid-day 722
   // segment, the 722/744 choice prompt, and whether the running 744
   // came from Back to Office (only that 744 grows a Back Out button;
@@ -323,17 +385,36 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     return () => clearTimeout(timer);
   }, []);
 
+  // Start Route landing (build .91, checklist item 92).
+  // EVERY Start Route lands on the Street page: the tap means
+  // "I am now on the street," so the carrier's eyes go to the
+  // street tab, with the rw-focus-street-strip flag left for
+  // the .88 slim strip's amber ring. Dana's ruling, Dec 29,
+  // 2026 night call, reversing .86's Office-timer landing for
+  // Start Route only (Start 744 and End Tour still land on
+  // their Office timers below). Build .88 first shipped this
+  // landing as the Stop Loading fork's scoped exception, armed
+  // one start at a time; .91 makes the exception the rule and
+  // deletes the arming, so the fork path and the regular path
+  // land identically. landFromStartRoute is the single place
+  // that decides, called from the pop-up's OK and from the
+  // restart branch.
+  const landFromStartRoute = () => {
+    try { sessionStorage.setItem(FOCUS_STREET_STRIP_FLAG, '1'); } catch {}
+    if (onOpenWaypoints) onOpenWaypoints();
+  };
+
   // Timer landing (build .86, checklist item 83; Dana, Dec 29,
   // 2026: "when we hit Start Route or End Tour or Start 744, I
   // want it to go right to the timer on the office page"). This
   // screen IS the Office page, so a tap here lands by scrolling
   // the timer card into view and flashing the amber ring, the
   // rw-focus-744 treatment: focusTimerTarget does that for the
-  // in-page taps (called from handleStartRoute, the Start Route
-  // pop-up's OK, and handleStartPmOffice), and the three effects
-  // below consume the matching sessionStorage flag when a tap
-  // started on another screen and this page mounted fresh, the
-  // same handoff pattern as rw-focus-744.
+  // in-page taps (Start 744 and End Tour since build .91 took
+  // Start Route to the Street page instead), and the three
+  // effects below consume the matching sessionStorage flag
+  // when a tap started on another screen and this page mounted
+  // fresh, the same handoff pattern as rw-focus-744.
   const focusTimerTarget = (id, setHighlight) => {
     setTimeout(() => {
       const el = document.getElementById(id);
@@ -404,39 +485,48 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     return () => { cancelled = true; };
   }, [currentRouteId, today]);
 
-  // The fork's two buttons are the day's only two next steps.
-  // Start 744 runs the plain Start 744 machinery, exactly like the
-  // Route In Progress card's button; the fork then steps aside on
-  // its own because a 744 is running. End Tour opens the normal
-  // completion flow with PM office pre-answered as none recorded
-  // (build .84): 744 is optional, so this path never stops at the
-  // "PM Office (744) missing" modal.
+  // The fork's three doors (build .99, checklist item 101; the
+  // fork itself is build .84, item 80). Dana's design, Dec 30,
+  // 2026: the last stop is not the end of the day, and the time
+  // after it has to land in a named bucket, so the screen that
+  // meets the carrier at the final-stop tap offers every honest
+  // next step and nothing else:
+  //   Sent back out: the plain street-side off-route flow,
+  //     the identical two calls the Route In Progress card's
+  //     button makes (target 'street', the shared modal). No
+  //     second implementation; the modal's own stages (activity,
+  //     expected time, its timer) are the follow-on options.
+  //   Start 744: the plain Start 744 machinery, exactly like the
+  //     Route In Progress card's button; the fork then steps
+  //     aside on its own because a 744 is running.
+  //   End Tour: a two-step door now. The first tap swaps the
+  //     fork to its "Are you sure?" face; only Yes there opens
+  //     the normal completion flow with PM office pre-answered
+  //     as none recorded (build .84: 744 is optional, so this
+  //     path never stops at the "PM Office (744) missing"
+  //     modal). No on the confirm returns to the fork.
+  // Nothing here, and nothing in the completion tap that raises
+  // the fork, stops or pauses the 721: street time keeps
+  // counting until a door is chosen. That is the design's teeth.
+  const handleFinishForkSentBackOut = () => {
+    setFinishForkConfirmEndTour(false);
+    setWorkOffRouteTarget('street');
+    setShowWorkOffRouteModal(true);
+  };
+
   const handleFinishForkStart744 = () => {
+    setFinishForkConfirmEndTour(false);
     handleStartPmOfficeNormal();
   };
 
   const handleFinishForkEndTour = () => {
-    handleCompleteRouteClick({ pmOfficePreAnsweredNone: true });
+    setFinishForkConfirmEndTour(true);
   };
 
-  // Load today's stuck flags for the End-of-Day Review each time the
-  // End Tour dialog opens, the same way History reads them
-  // (listStuckFlags merged + stuckFlagsByDate). Read-only: a failed
-  // load just leaves the review's flag list empty.
-  useEffect(() => {
-    if (!showCompletionDialog) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const byDate = stuckFlagsByDate(await listStuckFlags(currentRouteId));
-        if (!cancelled) setTodayStuckFlags(byDate.get(today) || []);
-      } catch (error) {
-        console.warn('Failed to load stuck flags for End-of-Day Review:', error);
-        if (!cancelled) setTodayStuckFlags([]);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [showCompletionDialog, currentRouteId]);
+  const handleFinishForkEndTourConfirmed = () => {
+    setFinishForkConfirmEndTour(false);
+    handleCompleteRouteClick({ pmOfficePreAnsweredNone: true });
+  };
 
   // Hydrate critical inputs from Supabase in case mobile storage gets wiped mid-day.
   useEffect(() => {
@@ -565,9 +655,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     }
 
     const interval = setInterval(() => {
-      const currentSegmentDuration = streetTimeService.calculateCurrentDuration(streetTimeSession);
-      // Total = accumulated from previous segments + current segment
-     setStreetTime(Math.floor(accumulatedStreetSeconds + currentSegmentDuration)); // ✅ Force to whole seconds
+      // Total = accumulated from previous segments + current
+      // segment, through the shared street-clock math the
+      // Street page's strip reads too (build .88, item 87).
+      setStreetTime(streetDisplaySeconds({ accumulatedSeconds: accumulatedStreetSeconds, session: streetTimeSession, nowMs: Date.now() }));
     }, 1000);
 
     return () => clearInterval(interval);
@@ -612,6 +703,26 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   const loadActiveSession = async () => {
     try {
       const session = await pmOfficeService.getActiveSession();
+      // A PM session left open from before today is NOT adopted
+      // as today's timer (build .98, checklist item 97): before
+      // this build every load adopted it silently and marked
+      // the route started, so a forgotten 744 became the next
+      // morning's live timer. A stale session now waits on the
+      // morning card (StalePmOfficeCard) until the carrier
+      // answers, unless he already chose Keep it running for
+      // this session on this device, in which case it adopts
+      // exactly as before. A same-day session loads exactly as
+      // it always has. Nothing here closes anything: the card
+      // asks, the carrier decides.
+      if (session && isStalePmSession(session)) {
+        let keep = false;
+        try { keep = !!window.localStorage.getItem(stalePmKeepKey(session.id)); } catch { /* no storage: show the card */ }
+        if (!keep) {
+          setStalePmSession(session);
+          return;
+        }
+      }
+      setStalePmSession(null);
       setPmOfficeSession(session);
       if (session) {
         setNotes(session.notes || '');
@@ -622,6 +733,29 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     } catch (error) {
       console.error('Error loading active session:', error);
     }
+  };
+
+  // Morning card answers (build .98, item 97). Thrown away:
+  // the card already deleted the row on the server and showed
+  // its own confirmation; the state simply steps aside.
+  const handleStalePmThrownAway = () => {
+    setStalePmSession(null);
+  };
+
+  // Keep it running: record the per-session dismiss on this
+  // device (the card does not ask again for this session), then
+  // adopt the session as today's timer exactly as a same-day
+  // load does, route started and all. Its minutes then belong
+  // to the day the carrier ends them on, as they always have.
+  const handleStalePmKeepRunning = () => {
+    if (!stalePmSession) return;
+    try { window.localStorage.setItem(stalePmKeepKey(stalePmSession.id), getLocalDateString()); } catch { /* storage unavailable: the adoption below still stands for this visit */ }
+    const session = stalePmSession;
+    setStalePmSession(null);
+    setPmOfficeSession(session);
+    setNotes(session.notes || '');
+    setPmOfficeTime(pmOfficeService.calculateCurrentDuration(session));
+    setRouteStarted(true);
   };
 
   const loadAmOfficeSession = async () => {
@@ -646,20 +780,27 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       
       const totalMinutes = await offRouteService.getTotalStreetTimeToday(currentRouteId);
       const preload = Math.max(0, Number(useRouteStore.getState().streetPreloadSeconds || 0) || 0);
-      const totalSeconds = Math.floor(totalMinutes * 60) + preload; // include pre-route load seconds
+      // The accumulation math is shared with the Street page's
+      // strip (utils/streetClock, build .88): banked segments
+      // plus the preload, minus the open segment's elapsed for
+      // the accumulated figure; with no open segment the
+      // accumulated figure is the whole total.
+      setAccumulatedStreetSeconds(streetAccumulatedSeconds({
+        totalMinutes,
+        preloadSeconds: preload,
+        session,
+        nowMs: Date.now(),
+      }));
       
       if (session) {
-        const currentSegmentDuration = streetTimeService.calculateCurrentDuration(session);
-        const accumulated = Math.floor(Math.max(0, totalSeconds - currentSegmentDuration)); // ✅ Force to whole seconds
-        setAccumulatedStreetSeconds(accumulated);
         setRouteStarted(true);
-      } else {
-        // No active session - all time is accumulated.
-        // IMPORTANT: Do NOT auto-end the day just because there is no currently-running timer.
-        // Carriers may stop 721 to run 744, or stop timers briefly, and still need the End Tour flow
-        // (EOD report + assistance prompt).
-        setAccumulatedStreetSeconds(totalSeconds);
       }
+      // No active session: the accumulated figure set above is
+      // the whole total. IMPORTANT: Do NOT auto-end the day
+      // just because there is no currently-running timer.
+      // Carriers may stop 721 to run 744, or stop timers
+      // briefly, and still need the End Tour flow (EOD report
+      // + assistance prompt).
     } catch (error) {
       console.error('Error loading street time session:', error);
     }
@@ -1082,7 +1223,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       // load-truck preload either; it rides the day total all day.
       const carriedPreloadSeconds = Math.max(preloadSeconds, Number(streetPreloadSeconds || 0) || 0);
       setStreetPreloadSeconds(carriedPreloadSeconds);
-      const accumulatedSeconds = Math.max(0, Math.floor(priorStreetMinutes * 60)) + carriedPreloadSeconds;
+      const accumulatedSeconds = streetAccumulatedSeconds({ totalMinutes: priorStreetMinutes, preloadSeconds: carriedPreloadSeconds, session: null, nowMs: Date.now() });
       setAccumulatedStreetSeconds(accumulatedSeconds);
       setStreetTime(accumulatedSeconds);
 
@@ -1101,10 +1242,13 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         if (preRouteLoadingMinutes > 0) {
           useRouteStore.getState().setPreRouteLoadingMinutes(0);
         }
-        // A restart lands on the running street timer too
-        // (build .86, checklist item 83); no pop-up on this path,
-        // so the landing happens right here.
-        focusStreetTimer();
+        // A restart lands on the Street page too (build
+        // .91, checklist item 92: every Start Route lands
+        // there); no pop-up on this path, so the landing
+        // happens right here. (The fork's street arm never
+        // reaches this branch: the load card is gated to
+        // before the first start.)
+        landFromStartRoute();
         return;
       }
 
@@ -1166,19 +1310,153 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     }
   };
 
-  // Start Route pop-up OK: close it and land on the running
-  // street timer on this (Office) page (build .86, checklist
-  // item 83). Through build .85 this went straight to the Street
-  // screen (Dana's Dec 27, 2026 ruling); on Dec 29, 2026 Dana
-  // replaced it: Start Route, Start 744, and End Tour taps go
-  // right to the timer on the Office page.
+  // Start Route pop-up OK: close it and land on the Street
+  // page (build .91, checklist item 92). Through build .85
+  // this went straight to the Street screen (Dana's Dec 27,
+  // 2026 ruling); build .86 replaced it with the Office
+  // street timer; on the Dec 29, 2026 night call Dana
+  // reversed .86 for Start Route: OK lands on the Street
+  // page every time, like the fork path has since .88.
   const handleStartRoutePopupOk = () => {
     setStartRoutePopup(null);
-    focusStreetTimer();
+    landFromStartRoute();
+  };
+
+  // Stop Loading fork (build .88, checklist item 86), Office
+  // door: ending a load from the Office card below asks the
+  // fork's question. The casing arm is the load end that
+  // already happened and nothing more (morning office time is
+  // derived; nothing needs to start for casing to count). The
+  // street arm runs Start Route whole, snapshot pop-up
+  // included (Dana's rulings, Dec 29, 2026); its landing is
+  // the Street page, which since build .91 is where every
+  // Start Route lands, so the arm needs no special marking.
+  const handleOfficeEndLoadTruck = async () => {
+    // Pass routeStore so loading time is saved for 721 street time.
+    await endLoadTruck(authUser?.id, useRouteStore);
+    setShowLoadFork(true);
+  };
+
+  const handleLoadForkCasing = () => {
+    setShowLoadFork(false);
+  };
+
+  const handleLoadForkStreet = () => {
+    setShowLoadFork(false);
+    handleStartRoute();
+  };
+
+  // The same fork's street arm, tapped on the Timers tab,
+  // used to leave the rw-fork-start-route flag and switch to
+  // this tab; run it here, once, while the flag is fresh. A
+  // stale flag (an app closed mid-handoff) is dropped, never
+  // acted on: a route must not start itself on a later open.
+  // Build .92 closed the Timers door, so nothing sets the
+  // flag anymore; the consumer stays, inert, on the same
+  // footing as the setter-less rw-focus-street flag above.
+  const forkStartConsumedRef = useRef(false);
+  useEffect(() => {
+    if (forkStartConsumedRef.current) return;
+    let raw = null;
+    try { raw = sessionStorage.getItem(FORK_START_ROUTE_FLAG); } catch {}
+    if (!raw) return;
+    try { sessionStorage.removeItem(FORK_START_ROUTE_FLAG); } catch {}
+    forkStartConsumedRef.current = true;
+    const tappedAt = Number(raw) || 0;
+    if (!tappedAt || Date.now() - tappedAt > FORK_START_ROUTE_MAX_AGE_MS) return;
+    if (routeStarted) return;
+    handleStartRoute();
+  }, []);
+
+  // Office load card support: the expected-load line reads the
+  // same smart-load history the Timers card reads, and the
+  // running card shows the same December-aware estimate.
+  useEffect(() => {
+    if (authUser?.id) {
+      loadSmartLoadHistory(authUser.id);
+    }
+  }, [authUser?.id, loadSmartLoadHistory]);
+
+  useEffect(() => {
+    if (loadTruckActive && loadTruckPackageCount > 0) {
+      getExpectedLoadTimeInfo(loadTruckPackageCount).then((info) => {
+        setOfficeExpectedMins(Math.floor(info.seconds / 60));
+        setOfficeExpectedPool(info.pool);
+      });
+    }
+  }, [loadTruckActive, loadTruckPackageCount, getExpectedLoadTimeInfo]);
+
+  const formatLoadClock = (seconds) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
+
+  // The Office load card's count-box prefill (build .93,
+  // checklist item 94, the other half of Dana's "either one
+  // should update"): the latest load count entered today
+  // wins when there is one (the .69 latest-total rule: a
+  // second load starts from the day's standing total);
+  // otherwise today's scanner total, when one is entered,
+  // so a total typed into Morning Inputs is already sitting
+  // in the box. The carrier can always type over it, and
+  // starting the load uses the number the box shows.
+  const officeCountPrefill = loadCountPrefill(loadDay, getLocalDateString(), todayInputs.scannerTotal);
+  const officeCountShown = officeCountEdited
+    ? officePackageCount
+    : officeCountPrefill > 0
+      ? String(officeCountPrefill)
+      : '';
+
+  const handleOfficeStartLoadTruck = async () => {
+    const count = parseInt(officeCountShown, 10);
+    if (await startLoadTruck(count)) {
+      setOfficePackageCount('');
+      setOfficeCountEdited(false);
+      // Load count -> Morning Inputs SCANNER TOTAL (build
+      // .93, checklist item 94). Dana phone-checked build
+      // .90, which wrote the count into parcels, and
+      // corrected what the count is: his total package
+      // number, parcels and SPRs together, the number the
+      // scanner gives him. So the start writes today's
+      // scannerTotal through the Scanner Total field's own
+      // patch (scannerTotalPatchForValue, utils/sprSplit),
+      // exactly as if the carrier had typed the number into
+      // the field: with no manual split the total auto-splits
+      // at the learned share; with a manual split the
+      // carrier's parcels are kept and SPRs take the
+      // remainder of the new total. The load path names
+      // neither parcels nor sprs itself, so it cannot land
+      // the day anywhere a typed total would not. It rides
+      // the field's own save path (updateTodayInputs plus
+      // the volumes autosave), so the day's row, the
+      // frozen-capture inputs, and every derived consumer
+      // read the one number. A second load's count replaces
+      // the total, never adds (the .69 rule). A refused
+      // count (the store's boolean) syncs nothing, and
+      // nothing syncs on load end or on a recovered load:
+      // this handler is the only road in.
+      const patch = scannerTotalPatchForValue(todayInputs, count, sprShare.share);
+      updateTodayInputs(patch);
+      scheduleVolumesAutosave({ ...todayInputs, ...patch });
+    }
   };
 
   const handleCancelRoute = async () => {
-    if (!confirm('Cancel route start? This will stop the 721 timer. Your mail volume data will be kept.')) {
+    // Cancel Route takes the 744 with it (build .98, checklist
+    // item 97): before this build the handler stopped the 721
+    // and a mid-day 722 and cleared route state, but never
+    // touched the PM office session, so a cancelled day's 744
+    // kept running and was re-adopted on the next load. An open
+    // PM session (the adopted one, or a stale one still waiting
+    // on the morning card) is now DELETED, never ended: a
+    // cancelled route's 744 has no day to belong to, and any
+    // duration written on it would leak into the uncapped week
+    // totals. The confirm names the 744 only when one is open.
+    const pmOpen = pmOfficeSession || stalePmSession;
+    if (!confirm(pmOpen
+      ? 'Cancel route start? This will stop the 721 and 744 timers. Your mail volume data will be kept.'
+      : 'Cancel route start? This will stop the 721 timer. Your mail volume data will be kept.')) {
       return;
     }
 
@@ -1198,6 +1476,29 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       // Continue clearing local UI state anyway.
     }
 
+    // The 744 delete is verified on the server (deleteSession
+    // reads the row back). If it does not go through, the local
+    // state still clears (the cancel stands), the failure is
+    // said out loud below, and the surviving row is its own
+    // flag: the next load either re-adopts it (same-day) or
+    // offers it on the morning card (stale), so the carrier is
+    // asked about that timer again instead of it running
+    // silently. A 744 paused by off-route work is deleted the
+    // same way; the off-route row is a separate record and is
+    // not touched here.
+    let pmDeleteFailed = false;
+    if (pmOpen) {
+      try {
+        await pmOfficeService.deleteSession(pmOpen.id);
+      } catch (e) {
+        console.error('Could not delete PM office session on cancel:', e);
+        pmDeleteFailed = true;
+      }
+      setPmOfficeSession(null);
+      setPmOfficeTime(0);
+      setStalePmSession(null);
+    }
+
     setBackToOffice744Flag(false);
     setRouteStarted(false);
     setStreetPreloadSeconds(0);
@@ -1213,6 +1514,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       leaveOfficeTime: '',
       actualOfficeTime: 0,
     });
+
+    if (pmDeleteFailed) {
+      alert('The route is cancelled, but the PM office timer is still on the server. Open RouteWise again when you have signal and it will ask you about that timer.');
+    }
   };
 
   const totalStreetMinutesFromEnded = (endedSession, accumulatedSeconds) => {
@@ -1803,7 +2108,6 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         amSegments,
       );
       const actualTotalMinutes = officeMinutesFinal + actualStreetTime + pmOfficeTimeMinutes;
-      const actualOvertime = Math.max(0, actualTotalMinutes - tourLengthMinutes);
 
       // The clock-out this completed day records (prediction study
       // recommendation 7, Dec 27, 2026): the time entered in the
@@ -1816,6 +2120,44 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       // always records one; a day that never reaches this save
       // still records none.
       const actualClockOut = resolveCompletionClockOut(completionData.actualClockOut, new Date());
+
+      // The stored overtime answers to the clock (Dana, Dec 29,
+      // 2026, build .95): the same anchor the Daily Timeline
+      // total (.94) and the paid figures (.95) run on -- the
+      // begin as the day was figured from (startTimeStr, the
+      // same start the morning capture freezes), the clock-out
+      // just resolved, lunch out by the one rule on the day's
+      // own gross -- past a paid eight. The old write summed the
+      // timer pieces past the tour length, so the stored figure
+      // carried the same shortfall the timeline showed: Dana's
+      // Dec 29, 2026 stored 2 against the 24 his time card paid.
+      // A day whose clock cannot anchor (an end missing or
+      // unusable) keeps the piece formula, so the write never
+      // invents a figure. Rows already stored keep their values;
+      // only new saves anchor. The lunch floor gross here is the
+      // day's own-route pieces: today's helping rows are fetched
+      // after this save for the review cards, and on any day
+      // whose own pieces cross six hours the figure is the same.
+      const actualOvertime = (() => {
+        const gross = grossDayMinutes({
+          '722': officeMinutesFinal,
+          '721': actualStreetTime,
+          '744': pmOfficeTimeMinutes,
+        });
+        const lunch = lunchDeduction({
+          grossMinutes: gross,
+          lunchMinutes: currentRoute?.lunchDuration ?? 30,
+          noLunch: isNoLunch({ dailyLog: todayInputs.dailyLog }),
+        });
+        const anchored = clockAnchoredTotal({
+          beginTime: startTimeStr,
+          clockOutTime: actualClockOut,
+          lunchMinutes: lunch,
+        });
+        return anchored != null
+          ? Math.max(0, anchored - PAID_DAY_MINUTES)
+          : Math.max(0, actualTotalMinutes - tourLengthMinutes);
+      })();
 
       // Morning capture fallback (Dec 27, 2026, build .62): the
       // capture normally freezes at the Leave Post Office tap on
@@ -2113,20 +2455,42 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         // (utils/dayMarks.js grossDayMinutes): the day as saved
         // (722 + 721 + 744) plus today's recorded helping (732/736),
         // the same gross History computes for this day, so the lunch
-        // call matches on every screen (Dana, Dec 26, 2026). The
-        // lunch is this route's, and the log carries any marks
+        // call matches on every screen (Dana, Dec 26, 2026). Since
+        // build .95 the gross handed down is the day's clock span
+        // when the day recorded both ends of it (see the grossMinutes
+        // computation below), so the card's lunch call and net read
+        // the clock-true day; the piece gross above is its fallback.
+        // The lunch is this route's, and the log carries any marks
         // already set today. The card does the lunch math and the
         // saving.
         dayDetails: {
           routeId: currentRouteId,
           routeLabel: currentRoute?.routeNumber || null,
           date: historyData.date,
-          grossMinutes: grossDayMinutes({
-            '722': historyData.officeTime || 0,
-            '721': historyData.streetTime || 0,
-            '744': historyData.pmOfficeTime || 0,
-            '736': todayOffRoute.minutes || 0,
-          }),
+          // The gross the card reads (build .95): the clock span
+          // when the day recorded both ends of it (the same begin
+          // and clock-out the overtime write above anchors on),
+          // so the card's own lunch rule takes lunch out of the
+          // span and the day details read the same clock-true net
+          // as the Daily Timeline total (.94). The old piece sum
+          // read short by the same minutes the timeline lost.
+          // A day missing an end of the clock keeps the piece
+          // gross, the day as saved plus today's helping, exactly
+          // as before.
+          grossMinutes: (() => {
+            const pieces = grossDayMinutes({
+              '722': historyData.officeTime || 0,
+              '721': historyData.streetTime || 0,
+              '744': historyData.pmOfficeTime || 0,
+              '736': todayOffRoute.minutes || 0,
+            });
+            const span = clockAnchoredTotal({
+              beginTime: startTimeStr,
+              clockOutTime: historyData.actualClockOut,
+              lunchMinutes: 0,
+            });
+            return span != null ? span : pieces;
+          })(),
           lunchMinutes: currentRoute?.lunchDuration ?? 30,
           dailyLog: historyData.dailyLog || null,
         },
@@ -2234,7 +2598,6 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       { label: 'Break #2', ...reviewPauses.break2 },
     ],
     lunch: reviewPauses.lunch,
-    stuckFlags: todayStuckFlags,
   };
 
   const handleBannerSnooze = () => {
@@ -2519,14 +2882,46 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       {/* Close yesterday (Dec 27, 2026): sits above the morning
           prediction, because closing yesterday is the first job
           of the morning. One orphan at a time, oldest first. */}
-      {orphanDays.length > 0 ? (
+      {shownOrphan ? (
         <CloseYesterdayCard
-          key={`${orphanDays[0].routeId}|${orphanDays[0].date}`}
-          orphan={orphanDays[0]}
-          routeLabel={routes?.[orphanDays[0].routeId]?.routeNumber || null}
+          key={`${shownOrphan.routeId}|${shownOrphan.date}`}
+          orphan={shownOrphan}
+          routeLabel={routes?.[shownOrphan.routeId]?.routeNumber || null}
           onClosed={handleOrphanClosed}
           onDeleted={handleOrphanClosed}
           onSnooze={handleOrphanSnooze}
+        />
+      ) : null}
+
+      {/* The way back in (build .105, checklist item 108): the
+          backlog is snoozed for today, so no card is up, but the
+          days are still there. A quiet line in the card's spot
+          names the count and reopens the flow for this visit, so
+          a carrier can finish the days on their own time. The
+          snooze stamps stay as they are; a fresh app open today
+          still starts with just this line. */}
+      {unfinishedLineVisible(allOrphanDays.length, !!shownOrphan) ? (
+        <Card className="border border-gray-200 shadow-sm">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm text-gray-700">{unfinishedDaysLine(allOrphanDays.length)}</p>
+            <Button variant="secondary" onClick={() => setOrphanReopen(true)}>
+              Finish one now
+            </Button>
+          </div>
+        </Card>
+      ) : null}
+
+      {/* A PM office timer left open overnight (build .98,
+          checklist item 97): sits with the Close Yesterday card
+          at the top of the morning. Until the carrier answers,
+          the stale session is not today's timer (loadActiveSession
+          holds it back) and the day below starts clean. */}
+      {stalePmSession ? (
+        <StalePmOfficeCard
+          key={stalePmSession.id}
+          session={stalePmSession}
+          onThrownAway={handleStalePmThrownAway}
+          onKeepRunning={handleStalePmKeepRunning}
         />
       ) : null}
 
@@ -2708,46 +3103,22 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
             type="number"
             value={todayInputs.scannerTotal || ''}
             onChange={(e) => {
-              const value = parseInt(e.target.value) || 0;
-
-              if (value <= 0) {
-                updateTodayInputs({
-                  scannerTotal: 0,
-                  parcels: 0,
-                  sprs: 0,
-                  packagesManuallyUpdated: false,
-                });
-                return;
-              }
-
-              // If the user already manually set parcels, keep parcels and recompute SPRs as the remainder.
-              const existingParcels = parseInt(todayInputs.parcels, 10) || 0;
-              const hasManualSplit = !!todayInputs.packagesManuallyUpdated;
-
-              if (hasManualSplit && existingParcels > 0) {
-                const parcels = Math.min(existingParcels, value);
-                const sprs = Math.max(0, value - parcels);
-                updateTodayInputs({
-                  scannerTotal: value,
-                  parcels,
-                  sprs,
-                  packagesManuallyUpdated: true,
-                });
-                return;
-              }
-
-              // Default auto-split: the route's learned SPR share
-              // (utils/sprSplit), not a flat percentage for every
-              // route. Until the carrier enters a parcel count the
-              // split is an estimate, and the breakdown below says
-              // so on both lines.
-              const { sprs, parcels } = autoSplitPackages(value, sprShare.share);
-              updateTodayInputs({
-                scannerTotal: value,
-                sprs,
-                parcels,
-                packagesManuallyUpdated: false,
-              });
+              // The patch for setting the day's scanner total
+              // lives in utils/sprSplit (scannerTotalPatchForValue)
+              // and is shared verbatim with the Load Truck start
+              // (build .93, checklist item 94): typing a total
+              // here and starting a load with that count land
+              // the day in exactly the same state. Its rules,
+              // unchanged from when this handler computed them
+              // inline: a cleared total zeroes the split; with
+              // a manual split on the day, parcels are kept and
+              // SPRs recompute as the remainder; otherwise the
+              // total auto-splits at the route's learned share
+              // and the split stays an estimate until the
+              // carrier enters a parcel count.
+              updateTodayInputs(
+                scannerTotalPatchForValue(todayInputs, parseInt(e.target.value) || 0, sprShare.share)
+              );
             }}
             placeholder="103"
             helperText="Enter total packages (parcels + SPRs)"
@@ -3508,6 +3879,75 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         </Card>
       )}
 
+      {/* Load Truck on the Office page (build .88, checklist
+          item 88): the morning flow's load card, and since
+          build .92 the only one (the Timers tab's twin card
+          closed with the tab's slimming). Same breakStore
+          timer, same package-count entry, same FINISH
+          LOADING, gated to before Start Route. Starting it
+          starts the load and only the load: the 721 clock
+          starts at Start Route, never here. */}
+      {!routeStarted && (
+        <Card className="mb-4">
+          <div className="flex items-center gap-3 mb-3">
+            <div className="text-3xl">🚚</div>
+            <div className="flex-1">
+              <h3 className="font-bold text-gray-900">Load Truck Timer</h3>
+              <p className="text-sm text-gray-600">Track pre-route loading time</p>
+              <p className="text-xs text-gray-500">Time will be included in 721 street time</p>
+            </div>
+          </div>
+          {loadTruckActive ? (
+            <div className="space-y-3">
+              <div className="text-center py-2">
+                <div className="text-4xl font-bold text-green-600 font-mono tabular-nums">
+                  {formatLoadClock(loadTruckTime)}
+                </div>
+                <p className="text-sm text-gray-600 mt-1">
+                  Loading {loadTruckPackageCount} packages
+                </p>
+                {officeExpectedMins !== null && (
+                  <p className="text-xs text-gray-500">
+                    {officeExpectedPool === 'December'
+                      ? `Load est. (December, ${loadTruckPackageCount} pkgs): ~${officeExpectedMins} minutes`
+                      : `Expected: ~${officeExpectedMins} minutes`}
+                  </p>
+                )}
+              </div>
+              <Button onClick={handleOfficeEndLoadTruck} className="w-full bg-green-600 hover:bg-green-700">
+                ✅ FINISH LOADING
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <Input
+                label="Package Count"
+                type="number"
+                min="1"
+                placeholder="Enter total packages"
+                value={officeCountShown}
+                onChange={(e) => {
+                  setOfficeCountEdited(true);
+                  setOfficePackageCount(e.target.value);
+                }}
+              />
+              {hasLoadSessionToday(loadDay, getLocalDateString()) && (
+                <p className="text-xs text-gray-500">
+                  Second load today: enter the new TOTAL package count. Load time from both loads counts.
+                </p>
+              )}
+              <Button
+                onClick={handleOfficeStartLoadTruck}
+                className="w-full bg-green-600 hover:bg-green-700"
+                disabled={!officeCountShown || parseInt(officeCountShown, 10) <= 0}
+              >
+                Start Loading Timer
+              </Button>
+            </div>
+          )}
+        </Card>
+      )}
+
       <Card>
         <h3 className="text-lg font-bold text-gray-900 mb-4">
           {routeStarted ? 'Route In Progress' : 'Route Start'}
@@ -3600,25 +4040,41 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
                 </Button>
               </div>
             )}
-            <Button
-              onClick={() => {
-                setWorkOffRouteTarget('street');
-                setShowWorkOffRouteModal(true);
-              }}
-              variant="secondary"
-              className="w-full"
-            >
-              🔧 Work Off Route
-            </Button>
-            <div className="grid grid-cols-2 gap-3">
+            {/* While the 744 runs, this card keeps only Cancel
+                Route (build .89, checklist item 89): the PM office
+                card above already owns Work Off Route and End Tour
+                (stop 744) in every 744 state, running, paused, and
+                back-to-office, so the street copies here just
+                duplicated them. Dana, looking at the two cards
+                stacked: "isn't that a little redundant to have two
+                work off routes there and two end tours?" Cancel
+                Route stays: it is the bad-day bail-out, and the PM
+                card has no copy of it. Keyed on the same
+                pmOfficeSession condition the PM card renders on;
+                no 744, and this card is exactly as it was. */}
+            {!pmOfficeSession && (
+              <Button
+                onClick={() => {
+                  setWorkOffRouteTarget('street');
+                  setShowWorkOffRouteModal(true);
+                }}
+                variant="secondary"
+                className="w-full"
+              >
+                🔧 Work Off Route
+              </Button>
+            )}
+            <div className={pmOfficeSession ? '' : 'grid grid-cols-2 gap-3'}>
               <Button onClick={handleCancelRoute} variant="secondary" className="w-full">
                 Cancel Route
               </Button>
-              <div id="today-end-tour" className={highlightEndTour ? 'rounded-lg ring-4 ring-amber-400 transition-shadow' : 'rounded-lg'}>
-                <Button onClick={handleCompleteRouteClick} className="w-full">
-                  End Tour
-                </Button>
-              </div>
+              {!pmOfficeSession && (
+                <div id="today-end-tour" className={highlightEndTour ? 'rounded-lg ring-4 ring-amber-400 transition-shadow' : 'rounded-lg'}>
+                  <Button onClick={handleCompleteRouteClick} className="w-full">
+                    End Tour
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -3632,24 +4088,44 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         finalStopDone,
         daySaved,
         pmOfficeRunning: !!pmOfficeSession,
-        flowOpen: showCompletionDialog || showForgotRouteDialog || showAssistancePrompt || showPmOfficePrompt || showEodReport,
+        flowOpen: showCompletionDialog || showForgotRouteDialog || showAssistancePrompt || showPmOfficePrompt || showEodReport || showWorkOffRouteModal || !!offRouteSession,
       }) && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
           <div className="bg-white rounded-lg max-w-lg w-full overflow-hidden">
-            <div className="p-6">
-              <h2 className="text-xl font-bold text-gray-900 mb-4">That's the last stop. You're not done yet.</h2>
-              <p className="text-sm text-gray-700 mb-6">
-                Start your PM office time if you have any, or end the tour now. Either way, <strong>End Tour</strong> is the tap that saves today into your history and your pay, and gets your morning number graded. 744 is optional.
-              </p>
-              <div className="space-y-3">
-                <Button onClick={handleFinishForkStart744} className="w-full py-4 text-lg">
-                  Start 744
-                </Button>
-                <Button onClick={handleFinishForkEndTour} variant="secondary" className="w-full py-4 text-lg">
-                  End Tour
-                </Button>
+            {finishForkConfirmEndTour ? (
+              <div className="p-6">
+                <h2 className="text-xl font-bold text-gray-900 mb-4">Are you sure?</h2>
+                <p className="text-sm text-gray-700 mb-6">
+                  End Tour is the tap that saves today into your history and your pay, and gets your morning number graded.
+                </p>
+                <div className="space-y-3">
+                  <Button onClick={handleFinishForkEndTourConfirmed} className="w-full py-4 text-lg">
+                    Yes, end tour
+                  </Button>
+                  <Button onClick={() => setFinishForkConfirmEndTour(false)} variant="secondary" className="w-full py-4 text-lg">
+                    No, go back
+                  </Button>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="p-6">
+                <h2 className="text-xl font-bold text-gray-900 mb-4">That's the last stop. You're not done yet.</h2>
+                <p className="text-sm text-gray-700 mb-6">
+                  Your street time is still counting, and it keeps counting until you pick one. <strong>Sent back out</strong> covers being sent to help on another route or run collections. Start your PM office time (744) if you have any. Or end the tour now: <strong>End Tour</strong> is the tap that saves today into your history and your pay, and gets your morning number graded. 744 is optional.
+                </p>
+                <div className="space-y-3">
+                  <Button onClick={handleFinishForkSentBackOut} variant="secondary" className="w-full py-4 text-lg">
+                    Sent back out
+                  </Button>
+                  <Button onClick={handleFinishForkStart744} className="w-full py-4 text-lg">
+                    Start 744
+                  </Button>
+                  <Button onClick={handleFinishForkEndTour} variant="secondary" className="w-full py-4 text-lg">
+                    End Tour
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -3684,6 +4160,13 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           </div>
         </div>
       )}
+
+      {/* Stop Loading fork, Office door (build .88, item 86). */}
+      <LoadForkModal
+        open={showLoadFork}
+        onBackToCasing={handleLoadForkCasing}
+        onOutToStreet={handleLoadForkStreet}
+      />
 
       {showBackToOfficeChoice && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">

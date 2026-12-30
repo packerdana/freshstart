@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Plus, Edit2, Trash2, Check } from 'lucide-react';
+import { Plus, Edit2, Trash2, Check, BarChart3 } from 'lucide-react';
 import useRouteStore from '../../stores/routeStore';
 import useAuthStore from '../../stores/authStore';
 import Card from '../shared/Card';
@@ -7,13 +7,18 @@ import Button from '../shared/Button';
 import AddRouteFlow from '../shared/AddRouteFlow';
 import EditRouteModal from '../shared/EditRouteModal';
 import DeleteRouteDialog from '../shared/DeleteRouteDialog';
+import RouteStatsScreen from './RouteStatsScreen';
 
 export default function RoutesScreen() {
-  const { routes, currentRouteId, updateRoute, switchToRoute, loadUserRoutes } = useRouteStore();
+  const { routes, currentRouteId, todayInputs, updateRoute, switchToRoute, loadUserRoutes } = useRouteStore();
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [selectedRoute, setSelectedRoute] = useState(null);
   const [routeToDelete, setRouteToDelete] = useState(null);
+  // Per-route Stats panel (checklist item 102, Build 1): local
+  // state only. Opening a route's stats never switches the active
+  // route and never touches the day in progress.
+  const [statsRoute, setStatsRoute] = useState(null);
 
   const routesList = Object.values(routes);
 
@@ -84,6 +89,17 @@ export default function RoutesScreen() {
       switchToRoute(routeId);
     }
   };
+
+  if (statsRoute) {
+    return (
+      <RouteStatsScreen
+        route={statsRoute}
+        onBack={() => setStatsRoute(null)}
+        todayInputs={statsRoute?.id === currentRouteId ? todayInputs : null}
+        isCurrentRoute={statsRoute?.id === currentRouteId}
+      />
+    );
+  }
 
   return (
     <div className="p-4 max-w-4xl mx-auto pb-20">
@@ -187,6 +203,13 @@ export default function RoutesScreen() {
                 </div>
 
                 <div className="flex gap-2 ml-4">
+                  <button
+                    onClick={() => setStatsRoute(route)}
+                    className="p-2 text-gray-600 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+                    title="Route stats"
+                  >
+                    <BarChart3 size={20} />
+                  </button>
                   <button
                     onClick={() => handleEditClick(route)}
                     className="p-2 text-gray-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"

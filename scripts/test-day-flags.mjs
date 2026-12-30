@@ -209,7 +209,7 @@ function makePlainDays(rareCount) {
   assert.equal(summary.insufficient, false);
   const advoLine = summary.lines.find((l) => l.key === `flag:${FLAG_ADVO}`);
   assert.ok(advoLine, 'Stats has an ADVO row');
-  assert.match(advoLine.text, /ADVO days \(\d+ logged\): \+25 min average street time/);
+  assert.match(advoLine.text, /ADVO days: adds about 25 min that day \(from \d+ days logged\)/);
 
   const learningDays = makeDays({ count: 30 }).map((d) => ({ ...d, dayFlags: [] }));
   [2, 10].forEach((idx) => {

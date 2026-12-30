@@ -39,6 +39,14 @@ export default function EstimatedPayCard({ reportData }) {
     streetTime: Number(reportData.actualStreetTime) || 0,
     pmOfficeTime: Number(reportData.officeTime744) || 0,
     dailyLog: reportData.dayDetails?.dailyLog || null,
+    // The day's recorded clock-out rides along (build .95): the
+    // shared paid rule anchors on the day's clock span when both
+    // ends are recorded, and the begin already rides inside the
+    // daily log's morning capture. Without the clock-out here,
+    // tonight's estimate would price off the timer pieces and
+    // drift from the figure the same day shows tomorrow as a
+    // history row, the drift this card's header promises against.
+    actualClockOut: reportData.actualClockOut || null,
   };
   const lunchMinutes = reportData.dayDetails?.lunchMinutes;
   const todayMinutes = dayPaidMinutes(todayEntry, lunchMinutes);

@@ -35,8 +35,11 @@ import {
  * evidence in plain words, and one confirm tap closes the 721
  * and runs the day through the normal End of Day save. "Pick a
  * different time" opens a time picker starting from the evidence
- * time. "Not now" snoozes the card for the rest of today only;
- * it returns the next morning until the day is closed.
+ * time. "Not now" snoozes the whole backlog for the rest of
+ * today only (build .105, checklist item 108); the days return
+ * the next morning until each one is closed, and a quiet line
+ * on the Office screen lets the carrier reopen the flow on
+ * their own time the same day.
  *
  * The same sanity warnings End Tour shows apply to the saved
  * totals: an unusual recovered day asks before it saves.

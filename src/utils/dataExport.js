@@ -21,8 +21,6 @@ import { estimateEntryDayPay, hourlyRateFor, isPayConfigured } from './payEstima
 const csvCell = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
 const toCsv = (rows) => rows.map((r) => r.map(csvCell).join(',')).join('\n') + '\n';
 
-export const EXPORT_KINDS = ['history', 'notes', 'pay', 'waypoints'];
-
 export function exportFileName(kind, from, to) {
   const range = from && to ? `${from}-to-${to}` : 'all-time';
   return `routewise-${kind}-${range}.csv`;

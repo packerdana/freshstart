@@ -100,16 +100,16 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 
   // The one button is plainly OK, glove sized like the Back to
   // Office pop-up, and its handler closes the pop-up and lands
-  // on the street timer (build .86; through .85 it went to the
-  // Street screen — that landing is pinned in
-  // scripts/test-timer-landing.mjs).
+  // through the landing helper (the Street page since build
+  // .91; the Office street timer in .86-.90 — that landing is
+  // pinned in scripts/test-start-route-landing.mjs).
   assert.ok(pop.includes('onClick={handleStartRoutePopupOk}'), 'the pop-up button runs the OK handler');
   assert.ok(/<Button onClick=\{handleStartRoutePopupOk\} className="w-full py-4 text-lg">\s*OK\s*<\/Button>/.test(pop), 'the button is a full-width glove-size OK');
   const okAt = today.indexOf('const handleStartRoutePopupOk');
   const okBody = today.slice(okAt, today.indexOf('};', okAt));
   assert.ok(okBody.includes('setStartRoutePopup(null)'), 'OK closes the pop-up');
-  assert.ok(okBody.includes('focusStreetTimer();'), 'OK lands on the running street timer (build .86)');
-  assert.ok(!okBody.includes('onOpenWaypoints'), 'OK no longer jumps to the Street screen (build .86)');
+  assert.ok(okBody.includes('landFromStartRoute();'), 'OK lands through the landing helper: the Street page (build .91; the fork path landed there since .88, every start since .91)');
+  assert.ok(!okBody.includes('onOpenWaypoints'), 'OK does not switch tabs itself: the landing helper owns the landing');
 }
 
 // ---------- Source pins: App wires both TodayScreen render sites ----------
@@ -136,4 +136,4 @@ const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
   assert.ok(text.includes('Street screen'), 'the release names the move to the Street screen');
 }
 
-console.log('start-route-popup ok: snapshot frozen at tap, fires once on first start, OK lands on the street timer');
+console.log('start-route-popup ok: snapshot frozen at tap, fires once on first start, OK lands through the landing helper');

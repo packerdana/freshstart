@@ -2,7 +2,7 @@ import { supabase } from '../lib/supabase';
 import { fetchRestJSON, getAccessTokenFromStorage, withTimeout } from './supabaseRestFallback';
 import { deriveOfficeTimeMinutes, findFirst721 } from '../utils/deriveOfficeTime';
 import { mergeHistoryDays } from '../utils/historySummary';
-import { lunchDeduction, grossDayMinutes } from '../utils/dayMarks';
+import { lunchDeduction, grossDayMinutes, clockAnchoredTotal } from '../utils/dayMarks';
 
 /**
  * Street Time History Service
@@ -47,7 +47,7 @@ export async function getStreetTimeSummaryByDate(currentRouteId) {
   // Volumes: dps pieces, flats/letters FEET, parcels, spurs (= SPRs).
   // Optional columns (boxholder etc.) were added later, so if the full
   // select fails, retry core -- volumes must never blank History again.
-  const RH_CORE = 'date,street_time,office_time,actual_office_time,office_722_time,pm_office_time,exclude_from_averages,exclusion_reason,auxiliary_assistance,assistance_minutes,dps,flats,letters,parcels,spurs,day_type';
+  const RH_CORE = 'date,street_time,office_time,actual_office_time,office_722_time,pm_office_time,exclude_from_averages,exclusion_reason,auxiliary_assistance,assistance_minutes,dps,flats,letters,parcels,spurs,day_type,actual_clock_out';
   const RH = RH_CORE + ',has_boxholder,cased_boxholder,curtailed_letters,curtailed_flats,daily_log,boxholder_count,cased_boxholder_count';
   const queryRH = async (cols) => {
     const { data, error } = await withTimeout(
@@ -114,8 +114,15 @@ export async function getStreetTimeSummaryByDate(currentRouteId) {
         const codes = { ...r.codes, '722': derived };
         const gross = grossDayMinutes(codes);
         const lunch = lunchDeduction({ grossMinutes: gross, lunchMinutes: routeLunchDuration, noLunch: r.no_lunch });
+        // A clock-anchored day (build .94) keeps its clock total
+        // through this recompute: the derived office minutes are
+        // inside the begin-to-clock-out span already, so the total
+        // is the span minus the recomputed lunch, never the gross
+        // sum. Unanchored days take the gross total as before.
+        const anchored = clockAnchoredTotal({ beginTime: r.begin_time, clockOutTime: r.actual_clock_out, lunchMinutes: lunch });
         return { ...r, codes, gross_minutes: gross, lunch_minutes: lunch,
-                 total_minutes: gross - lunch };
+                 total_minutes: anchored != null ? anchored : gross - lunch,
+                 total_from_clock: anchored != null };
       }
     }
     return r;

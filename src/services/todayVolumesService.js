@@ -119,3 +119,39 @@ export async function upsertTodayVolumes({
   if (res.error) throw res.error;
   return res.data;
 }
+
+/**
+ * The upsertTodayVolumes argument built from a todayInputs-shaped
+ * object: the one field list every volumes save goes through.
+ * TodayScreen's debounced autosave builds this same shape inline;
+ * a screen that must write the day's volumes through at once
+ * builds it here instead, so its write carries every field the
+ * autosave would and can never zero out a field it did not mean
+ * to touch. (Its first write-through caller was the Timers
+ * tab's load-count sync, build .90; build .92 closed that door
+ * and the Office door's autosave carries the sync now.)
+ * Field-for-field the autosave's payload, coercions included.
+ */
+export function todayVolumesPayload(routeId, date, inputs = {}) {
+  return {
+    routeId,
+    date,
+    dps: inputs.dps || 0,
+    flats: inputs.flats || 0,
+    letters: inputs.letters || 0,
+    parcels: inputs.parcels || 0,
+    sprs: inputs.sprs || 0,
+    scannerTotal: inputs.scannerTotal || 0,
+    packagesManuallyUpdated: !!inputs.packagesManuallyUpdated,
+    safetyTalk: inputs.safetyTalk || 0,
+    hasBoxholder: inputs.hasBoxholder || false,
+    boxholderCount: inputs.boxholderCount ?? null,
+    casedBoxholder: inputs.casedBoxholder || false,
+    casedBoxholderType: inputs.casedBoxholderType || '',
+    casedBoxholderCount: inputs.casedBoxholderCount ?? null,
+    curtailedLetters: inputs.curtailedLetters || 0,
+    curtailedFlats: inputs.curtailedFlats || 0,
+    dailyLog: inputs.dailyLog || null,
+    dayFlags: inputs.dayFlags || [],
+  };
+}

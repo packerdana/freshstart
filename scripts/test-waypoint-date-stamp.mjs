@@ -97,11 +97,13 @@ assert.ok(recovery.includes('date: today,'), 'the recovery path still stamps its
 
 /* ---- What's New ---- */
 
-assert.equal(RELEASES[0].id, '2026.12.87', "What's New 2026.12.87 is on top");
-const text = RELEASES[0].bullets.join(' ');
+assert.equal(RELEASES[0].id, '2026.12.105', "What's New entry for the current build is on top");
+const own = RELEASES.find((r) => r.id === '2026.12.87');
+assert.ok(own, 'the 2026.12.87 release entry is still in the list');
+const text = own.bullets.join(' ');
 assert.ok(text.includes('vanished'), 'the release names the vanishing stop');
 assert.ok(text.includes('starter stops'), 'the release names the new-route starter stops');
-for (const b of RELEASES[0].bullets) {
+for (const b of own.bullets) {
   assert.ok(!b.includes('—'), 'no em dashes in the release bullets');
 }
 

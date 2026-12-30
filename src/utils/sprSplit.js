@@ -146,3 +146,56 @@ export function splitSourceFor({ scannerTotal = 0, parcels = 0, sprs = 0, packag
   }
   return null;
 }
+
+/**
+ * The todayInputs patch for setting the day's scanner total,
+ * shared verbatim by the Scanner Total field's own change
+ * handler and the Load Truck start (build .93, checklist
+ * item 94). Dana phone-checked build .90, which wrote the
+ * load count into parcels, and corrected what the count IS:
+ * "I want to be able to put my total package number into the
+ * load truck timer. And then have that total packages go
+ * into the scanner total because those are all just packages,
+ * parcels and SPRs. So it's not going to screw up the manual
+ * split." He is right, and this function is why: the load
+ * start now writes the total through the very patch a typed
+ * total produces, so the downstream split is whatever manual
+ * total entry produces today, in each mode:
+ *
+ * - Estimated split (no parcels entered yet): the total is
+ *   split at the route's learned share (autoSplitPackages),
+ *   parcels and SPRs both estimated, mark stays estimated.
+ * - Entered split (parcels typed by hand): the carrier's
+ *   parcels are KEPT (clamped only if they exceed the new
+ *   total, exactly as the field clamps) and SPRs recompute
+ *   as the remainder of the new total; the mark stays
+ *   entered. The manual split is never re-estimated.
+ * - Zero or invalid total: everything zeroes, the field's
+ *   own clear. The load path never reaches this branch,
+ *   because breakStore refuses a count of zero or less and
+ *   the start handler gates on its awaited result.
+ *
+ * The count REPLACES the total, never adds (the .69
+ * latest-total rule). This helper replaces build .90's
+ * parcelsPatchForLoadCount, which wrote the count into
+ * parcels directly; that patch and its call sites are gone,
+ * and the load path names neither parcels nor sprs itself.
+ */
+export function scannerTotalPatchForValue(inputs, value, share) {
+  const total = Math.max(0, Math.trunc(num(value)) || 0);
+  if (total <= 0) {
+    return { scannerTotal: 0, parcels: 0, sprs: 0, packagesManuallyUpdated: false };
+  }
+  const existingParcels = parseInt(inputs?.parcels, 10) || 0;
+  if (inputs?.packagesManuallyUpdated && existingParcels > 0) {
+    const parcels = Math.min(existingParcels, total);
+    return {
+      scannerTotal: total,
+      parcels,
+      sprs: Math.max(0, total - parcels),
+      packagesManuallyUpdated: true,
+    };
+  }
+  const { sprs, parcels } = autoSplitPackages(total, share);
+  return { scannerTotal: total, sprs, parcels, packagesManuallyUpdated: false };
+}
