@@ -10,6 +10,17 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.97',
+    date: 'December 30, 2026',
+    title: 'What moves your street time, in plainer words',
+    bullets: [
+      'The Stats card that shows what moves your street time now says what its numbers stand on. Everything on the card compares with your average day, and the averages at the bottom of the card are headed Your average day so the comparison has a home.',
+      'Extra mail is written out in words. DPS reads 500 extra pieces, about so many minutes longer on the street, and parcels and SPRs say counted together, because their extra pieces are the two added up.',
+      'A boxholder day now reads as what it is, a flat add-on for that day, instead of wearing the same shape as the extra-mail lines.',
+      'The numbers themselves did not change. Same history, same fit, same minutes. Only the words moved.',
+    ],
+  },
+  {
     id: '2026.12.96',
     date: 'December 30, 2026',
     title: 'Penalty time now says Penalty',

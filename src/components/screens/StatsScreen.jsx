@@ -719,38 +719,45 @@ export default function StatsScreen() {
         </div>
         {routeImpact && !routeImpact.insufficient ? (
           <>
-            <p className="text-base font-semibold text-indigo-900 mb-3">
-              On this route, {routeImpact.biggestDriver.label} moves street time the most.
+            <p className="text-base font-semibold text-indigo-900 mb-2">
+              On this route, {routeImpact.biggestDriver.label}{' '}
+              {routeImpact.biggestDriver.key === 'dps' ? 'moves' : 'move'} street time the most.{' '}
+              {routeImpact.biggestDriver.key === 'dps' ? 'Its' : 'Their'} count swings the most from
+              day to day.
+            </p>
+            <p className="text-sm text-gray-600 mb-3">
+              Everything below compares with your average day, shown at the bottom of this card.
             </p>
             <div className="space-y-1.5 mb-4">
               {routeImpact.lines.map((l) => (
                 <p key={l.key} className="text-sm text-gray-800 bg-white/70 rounded-lg px-3 py-2">{l.text}</p>
               ))}
               {routeImpact.lines.length === 0 && (
-                <p className="text-sm text-gray-700">No single factor stands out yet on this route — most days run close to its average.</p>
+                <p className="text-sm text-gray-700">No single factor stands out yet on this route. Most days run close to its average.</p>
               )}
             </div>
+            <p className="text-sm font-semibold text-gray-700 mb-2">Your average day</p>
             <div className="grid grid-cols-4 gap-2 text-center">
               <div className="bg-white/70 rounded-lg p-2">
-                <p className="text-xs text-gray-600">Typical DPS</p>
+                <p className="text-xs text-gray-600">Average DPS</p>
                 <p className="text-base font-bold text-gray-900">{routeImpact.averages.dps}</p>
               </div>
               <div className="bg-white/70 rounded-lg p-2">
-                <p className="text-xs text-gray-600">Typical parcels</p>
+                <p className="text-xs text-gray-600">Average parcels</p>
                 <p className="text-base font-bold text-gray-900">{routeImpact.averages.parcels}</p>
               </div>
               <div className="bg-white/70 rounded-lg p-2">
-                <p className="text-xs text-gray-600">Typical SPRs</p>
+                <p className="text-xs text-gray-600">Average SPRs</p>
                 <p className="text-base font-bold text-gray-900">{routeImpact.averages.sprs}</p>
               </div>
               <div className="bg-white/70 rounded-lg p-2">
-                <p className="text-xs text-gray-600">Typical street</p>
+                <p className="text-xs text-gray-600">Average street</p>
                 <p className="text-base font-bold text-gray-900">{formatMinutesAsTime(routeImpact.averages.streetTime)}</p>
               </div>
             </div>
             <p className="text-sm text-gray-500 mt-3">
               From {routeImpact.cleanDays} days of this route's own history, help days included help-adjusted (assistance minutes added back at 1.15×).
-              Letters and flats don't move street time on any route with enough data — they're office time.
+              Letters and flats don't move street time on any route with enough data. They're office time.
             </p>
             {routeImpact.streetResetDate ? (
               <p className="text-sm text-gray-500 mt-1">
