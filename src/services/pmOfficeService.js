@@ -60,6 +60,38 @@ export const pmOfficeService = {
     return data;
   },
 
+  /**
+   * Hard-delete a PM office session by id (build .98, checklist
+   * item 97). The way out for a session that should not exist:
+   * a Cancel Route bail-out, or a stale session the carrier
+   * throws away on the morning card. Delete, never close: any
+   * duration written on the row is read uncapped by the week,
+   * today, and month totals and by salvage evidence, so a
+   * closed-with-minutes (or even zero-minute) row keeps lying
+   * to those readers; a gone row is gone for every consumer,
+   * the item 78 timer-void precedent.
+   *
+   * Verified, fail loud (the .74 lesson): after the delete the
+   * row is read back, and a row still standing is an error the
+   * caller must show the carrier, because a delete that
+   * silently leaves the row recreates the runaway-timer bug.
+   * A row already gone (deleted on a second device) reads back
+   * absent and is a success: gone is the goal.
+   */
+  async deleteSession(sessionId) {
+    const { error } = await supabase
+      .from('pm_office_sessions')
+      .delete()
+      .eq('id', sessionId);
+
+    if (error) throw error;
+
+    const stillThere = await this.getSessionById(sessionId);
+    if (stillThere) {
+      throw new Error('The PM office session is still on the server');
+    }
+  },
+
   async pauseSession(sessionId) {
     const session = await this.getSessionById(sessionId);
     if (!session) throw new Error('Session not found');

@@ -59,6 +59,8 @@ import { decemberNumbersLine } from '../../services/perRouteModelService';
 import { listDayFlags, createDayFlag } from '../../services/dayFlagsService';
 import { getSegmentReviewForDate } from '../../services/segmentTossService';
 import CloseYesterdayCard from '../shared/CloseYesterdayCard';
+import StalePmOfficeCard from '../shared/StalePmOfficeCard';
+import { isStalePmSession, stalePmKeepKey } from '../../utils/pmOfficeStale';
 import { findOrphanedStreetDays } from '../../services/recoveredDayService';
 import { orphanSnoozeKey, isOrphanSnoozed } from '../../utils/recoveredDay';
 import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
@@ -230,6 +232,12 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   const [showWorkOffRouteModal, setShowWorkOffRouteModal] = useState(false);
   const [pmOfficeSession, setPmOfficeSession] = useState(null);
   const [pmOfficeTime, setPmOfficeTime] = useState(0);
+  // A PM office session left open from before today (build .98,
+  // checklist item 97): held here, unadopted, until the carrier
+  // answers the morning card (shared/StalePmOfficeCard).
+  // loadActiveSession fills it; it never renders as today's
+  // timer and never sets routeStarted.
+  const [stalePmSession, setStalePmSession] = useState(null);
   // Back to Office split day (Dana, Dec 24, 2026): the mid-day 722
   // segment, the 722/744 choice prompt, and whether the running 744
   // came from Back to Office (only that 744 grows a Back Out button;
@@ -657,6 +665,26 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   const loadActiveSession = async () => {
     try {
       const session = await pmOfficeService.getActiveSession();
+      // A PM session left open from before today is NOT adopted
+      // as today's timer (build .98, checklist item 97): before
+      // this build every load adopted it silently and marked
+      // the route started, so a forgotten 744 became the next
+      // morning's live timer. A stale session now waits on the
+      // morning card (StalePmOfficeCard) until the carrier
+      // answers, unless he already chose Keep it running for
+      // this session on this device, in which case it adopts
+      // exactly as before. A same-day session loads exactly as
+      // it always has. Nothing here closes anything: the card
+      // asks, the carrier decides.
+      if (session && isStalePmSession(session)) {
+        let keep = false;
+        try { keep = !!window.localStorage.getItem(stalePmKeepKey(session.id)); } catch { /* no storage: show the card */ }
+        if (!keep) {
+          setStalePmSession(session);
+          return;
+        }
+      }
+      setStalePmSession(null);
       setPmOfficeSession(session);
       if (session) {
         setNotes(session.notes || '');
@@ -667,6 +695,29 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     } catch (error) {
       console.error('Error loading active session:', error);
     }
+  };
+
+  // Morning card answers (build .98, item 97). Thrown away:
+  // the card already deleted the row on the server and showed
+  // its own confirmation; the state simply steps aside.
+  const handleStalePmThrownAway = () => {
+    setStalePmSession(null);
+  };
+
+  // Keep it running: record the per-session dismiss on this
+  // device (the card does not ask again for this session), then
+  // adopt the session as today's timer exactly as a same-day
+  // load does, route started and all. Its minutes then belong
+  // to the day the carrier ends them on, as they always have.
+  const handleStalePmKeepRunning = () => {
+    if (!stalePmSession) return;
+    try { window.localStorage.setItem(stalePmKeepKey(stalePmSession.id), getLocalDateString()); } catch { /* storage unavailable: the adoption below still stands for this visit */ }
+    const session = stalePmSession;
+    setStalePmSession(null);
+    setPmOfficeSession(session);
+    setNotes(session.notes || '');
+    setPmOfficeTime(pmOfficeService.calculateCurrentDuration(session));
+    setRouteStarted(true);
   };
 
   const loadAmOfficeSession = async () => {
@@ -1354,7 +1405,20 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   };
 
   const handleCancelRoute = async () => {
-    if (!confirm('Cancel route start? This will stop the 721 timer. Your mail volume data will be kept.')) {
+    // Cancel Route takes the 744 with it (build .98, checklist
+    // item 97): before this build the handler stopped the 721
+    // and a mid-day 722 and cleared route state, but never
+    // touched the PM office session, so a cancelled day's 744
+    // kept running and was re-adopted on the next load. An open
+    // PM session (the adopted one, or a stale one still waiting
+    // on the morning card) is now DELETED, never ended: a
+    // cancelled route's 744 has no day to belong to, and any
+    // duration written on it would leak into the uncapped week
+    // totals. The confirm names the 744 only when one is open.
+    const pmOpen = pmOfficeSession || stalePmSession;
+    if (!confirm(pmOpen
+      ? 'Cancel route start? This will stop the 721 and 744 timers. Your mail volume data will be kept.'
+      : 'Cancel route start? This will stop the 721 timer. Your mail volume data will be kept.')) {
       return;
     }
 
@@ -1374,6 +1438,29 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       // Continue clearing local UI state anyway.
     }
 
+    // The 744 delete is verified on the server (deleteSession
+    // reads the row back). If it does not go through, the local
+    // state still clears (the cancel stands), the failure is
+    // said out loud below, and the surviving row is its own
+    // flag: the next load either re-adopts it (same-day) or
+    // offers it on the morning card (stale), so the carrier is
+    // asked about that timer again instead of it running
+    // silently. A 744 paused by off-route work is deleted the
+    // same way; the off-route row is a separate record and is
+    // not touched here.
+    let pmDeleteFailed = false;
+    if (pmOpen) {
+      try {
+        await pmOfficeService.deleteSession(pmOpen.id);
+      } catch (e) {
+        console.error('Could not delete PM office session on cancel:', e);
+        pmDeleteFailed = true;
+      }
+      setPmOfficeSession(null);
+      setPmOfficeTime(0);
+      setStalePmSession(null);
+    }
+
     setBackToOffice744Flag(false);
     setRouteStarted(false);
     setStreetPreloadSeconds(0);
@@ -1389,6 +1476,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       leaveOfficeTime: '',
       actualOfficeTime: 0,
     });
+
+    if (pmDeleteFailed) {
+      alert('The route is cancelled, but the PM office timer is still on the server. Open RouteWise again when you have signal and it will ask you about that timer.');
+    }
   };
 
   const totalStreetMinutesFromEnded = (endedSession, accumulatedSeconds) => {
@@ -2762,6 +2853,20 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           onClosed={handleOrphanClosed}
           onDeleted={handleOrphanClosed}
           onSnooze={handleOrphanSnooze}
+        />
+      ) : null}
+
+      {/* A PM office timer left open overnight (build .98,
+          checklist item 97): sits with the Close Yesterday card
+          at the top of the morning. Until the carrier answers,
+          the stale session is not today's timer (loadActiveSession
+          holds it back) and the day below starts clean. */}
+      {stalePmSession ? (
+        <StalePmOfficeCard
+          key={stalePmSession.id}
+          session={stalePmSession}
+          onThrownAway={handleStalePmThrownAway}
+          onKeepRunning={handleStalePmKeepRunning}
         />
       ) : null}
 

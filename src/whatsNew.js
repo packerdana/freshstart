@@ -10,6 +10,17 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.98',
+    date: 'December 30, 2026',
+    title: 'A PM office timer left on can no longer run all night',
+    bullets: [
+      'Left your PM office timer running? Cancel Route now stops it too, and if one is ever left on overnight, the app asks you about it in the morning instead of letting it run.',
+      'When a PM office timer is open, the Cancel Route question names both timers, the 721 and the 744. The old timer is deleted, not just stopped, so none of its hours can land in your week totals.',
+      'The morning card says Your PM office timer is still running, with when you started it and how long it has been going. Throw it away clears it out and today starts clean. Keep it running makes it today\'s timer, and the app will not ask about that timer again.',
+      'Nothing is ever stopped by the clock. If you are really working late, even past midnight, your timer keeps running until you answer.',
+    ],
+  },
+  {
     id: '2026.12.97',
     date: 'December 30, 2026',
     title: 'What moves your street time, in plainer words',

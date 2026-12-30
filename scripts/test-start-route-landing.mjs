@@ -111,7 +111,7 @@ assert.ok(
 
 /* ---- What's New ---- */
 
-assert.equal(RELEASES[0].id, '2026.12.97', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.98', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.91');
 assert.ok(own, 'the 2026.12.91 release entry exists');
 const text = own.bullets.join(' ');
