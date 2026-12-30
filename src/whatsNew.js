@@ -10,6 +10,17 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.105',
+    date: 'December 30, 2026',
+    title: 'Not now means the whole backlog, and there is a way back in',
+    bullets: [
+      'The Not now button on the Close Yesterday card now puts off every unfinished day you have, not just the one on the card. A long backlog no longer chains you through day after day in the morning.',
+      'Closing a day still moves you to the next one, so if you want to work through the whole backlog in one sitting, you still can.',
+      'While the days are put off, the Office screen keeps a quiet line where the card sits: how many unfinished days you have, and a Finish one now button. Tap it any time, at home or off the clock, and the same close-out opens, oldest day first.',
+      'Nothing about the days themselves changed. The finish time the card suggests, the save, and your pay all work the same as before.',
+    ],
+  },
+  {
     id: '2026.12.104',
     date: 'December 30, 2026',
     title: 'Your route day, in a picture',

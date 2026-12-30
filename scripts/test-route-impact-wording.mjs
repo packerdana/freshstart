@@ -178,6 +178,6 @@ function danaCardDays() {
 
 // ── What's New on top ───────────────────────────────────────────────
 {
-  assert.equal(RELEASES[0].id, '2026.12.104', "What's New entry for the current build is on top");
+  assert.equal(RELEASES[0].id, '2026.12.105', "What's New entry for the current build is on top");
   console.log('OK: What\'s New 2026.12.102 on top');
 }

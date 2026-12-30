@@ -85,7 +85,7 @@ assert.equal(today.split('const handleCancelRoute =').length - 1, 1, 'one cancel
 
 /* ---- What's New ---- */
 
-assert.equal(RELEASES[0].id, '2026.12.104', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.105', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.89');
 assert.ok(own, 'the 2026.12.89 release entry is in the list');
 const text = own.bullets.join(' ');

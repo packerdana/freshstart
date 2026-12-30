@@ -60,7 +60,7 @@ import CloseYesterdayCard from '../shared/CloseYesterdayCard';
 import StalePmOfficeCard from '../shared/StalePmOfficeCard';
 import { isStalePmSession, stalePmKeepKey } from '../../utils/pmOfficeStale';
 import { findOrphanedStreetDays } from '../../services/recoveredDayService';
-import { orphanSnoozeKey, isOrphanSnoozed } from '../../utils/recoveredDay';
+import { orphanSnoozeKey, isOrphanSnoozed, orphanSnoozeStamps, unfinishedDaysLine, unfinishedLineVisible } from '../../utils/recoveredDay';
 import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { activeDayFlags, applyFlagToggle, canAddDayFlag, isUsuallyOn, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX } from '../../utils/dayFlags';
 import { learnedSprShare, autoSplitPackages, normalizeSprHandling, splitSourceFor, scannerTotalPatchForValue } from '../../utils/sprSplit';
@@ -196,9 +196,23 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // session is still open (End Tour forgotten) gets a card at the
   // top of this screen. Detection is one lookup on load, here;
   // the card itself (shared/CloseYesterdayCard) does the rest.
-  // Orphans surface one at a time, oldest first; "Not now"
-  // snoozes one for the rest of today and it returns tomorrow.
+  // Orphans surface one at a time, oldest first.
+  //
+  // Build .105 (checklist item 108): "Not now" snoozes the WHOLE
+  // backlog for the rest of today, not just the shown day, so a
+  // carrier with a deep backlog is not chained through all of
+  // them at the time clock. The full found list is kept in
+  // allOrphanDays (snoozed or not); while no card is showing and
+  // the backlog is non-empty, a quiet line where the card sits
+  // names the count and offers a way back in, so the carrier can
+  // work through the days on their own time. orphanReopen is the
+  // session-level override behind that line: it shows the oldest
+  // orphan despite its snooze stamp, without clearing the
+  // stamps, so a fresh app open the same day still starts
+  // snoozed with just the line.
   const [orphanDays, setOrphanDays] = useState([]);
+  const [allOrphanDays, setAllOrphanDays] = useState([]);
+  const [orphanReopen, setOrphanReopen] = useState(false);
   const [orphanReload, setOrphanReload] = useState(0);
   useEffect(() => {
     let cancelled = false;
@@ -207,6 +221,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         const found = await findOrphanedStreetDays();
         if (cancelled) return;
         const todayKey = getLocalDateString();
+        setAllOrphanDays(found || []);
         setOrphanDays((found || []).filter((o) => {
           let snoozedOn = null;
           try { snoozedOn = window.localStorage.getItem(orphanSnoozeKey(o.routeId, o.date)); } catch { /* no storage, show the card */ }
@@ -220,11 +235,22 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     return () => { cancelled = true; };
   }, [orphanReload]);
   const handleOrphanSnooze = (orphan) => {
+    // Stamp every orphan in the full found list (build .105):
+    // the whole backlog waits until tomorrow. The shown day is
+    // the fallback if the full list is somehow not loaded yet.
+    const backlog = allOrphanDays.length > 0 ? allOrphanDays : [orphan];
     try {
-      window.localStorage.setItem(orphanSnoozeKey(orphan.routeId, orphan.date), getLocalDateString());
-    } catch { /* storage unavailable: the state filter below still hides it for this visit */ }
-    setOrphanDays((prev) => prev.filter((o) => !(o.routeId === orphan.routeId && o.date === orphan.date)));
+      for (const stamp of orphanSnoozeStamps(backlog, getLocalDateString())) {
+        window.localStorage.setItem(stamp.key, stamp.value);
+      }
+    } catch { /* storage unavailable: the state updates below still hide them for this visit */ }
+    setOrphanReopen(false);
+    setOrphanDays([]);
   };
+  // The orphan the card shows: the next unsnoozed one in the
+  // normal morning flow, or, behind the entry line's override,
+  // the oldest in the full list despite its snooze stamp.
+  const shownOrphan = orphanDays[0] || (orphanReopen ? allOrphanDays[0] : null) || null;
   const handleOrphanClosed = () => {
     // Re-run detection: the next orphaned day, if any, surfaces,
     // and the closed one is gone from the lookup for good.
@@ -2856,15 +2882,33 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       {/* Close yesterday (Dec 27, 2026): sits above the morning
           prediction, because closing yesterday is the first job
           of the morning. One orphan at a time, oldest first. */}
-      {orphanDays.length > 0 ? (
+      {shownOrphan ? (
         <CloseYesterdayCard
-          key={`${orphanDays[0].routeId}|${orphanDays[0].date}`}
-          orphan={orphanDays[0]}
-          routeLabel={routes?.[orphanDays[0].routeId]?.routeNumber || null}
+          key={`${shownOrphan.routeId}|${shownOrphan.date}`}
+          orphan={shownOrphan}
+          routeLabel={routes?.[shownOrphan.routeId]?.routeNumber || null}
           onClosed={handleOrphanClosed}
           onDeleted={handleOrphanClosed}
           onSnooze={handleOrphanSnooze}
         />
+      ) : null}
+
+      {/* The way back in (build .105, checklist item 108): the
+          backlog is snoozed for today, so no card is up, but the
+          days are still there. A quiet line in the card's spot
+          names the count and reopens the flow for this visit, so
+          a carrier can finish the days on their own time. The
+          snooze stamps stay as they are; a fresh app open today
+          still starts with just this line. */}
+      {unfinishedLineVisible(allOrphanDays.length, !!shownOrphan) ? (
+        <Card className="border border-gray-200 shadow-sm">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm text-gray-700">{unfinishedDaysLine(allOrphanDays.length)}</p>
+            <Button variant="secondary" onClick={() => setOrphanReopen(true)}>
+              Finish one now
+            </Button>
+          </div>
+        </Card>
       ) : null}
 
       {/* A PM office timer left open overnight (build .98,

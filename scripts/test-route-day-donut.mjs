@@ -25,7 +25,7 @@
 //     above the tiles, the center reads Avg overtime, the legend
 //     renders the helper's labels, the still-learning gate is on
 //     the chart, and the tiles below are untouched.
-//  4. What's New 2026.12.104 on top, no em dashes in its text.
+//  4. What's New 2026.12.104 entry present, no em dashes in its text.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -129,7 +129,7 @@ console.log('route day donut wiring ok');
 
 // --- 4. What's New ---------------------------------------------------
 {
-  assert.equal(RELEASES[0].id, '2026.12.104', "What's New entry for the current build is on top");
+  assert.equal(RELEASES[0].id, '2026.12.105', "What's New entry for the current build is on top");
   const own = RELEASES.find((r) => r.id === '2026.12.104');
   const text = [own.title, ...own.bullets].join('\n');
   assert.ok(!text.includes('—'), "the .104 What's New text carries no em dashes");
