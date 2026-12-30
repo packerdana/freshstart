@@ -77,6 +77,39 @@
 // finalStopCompleted and finishForkVisible are unchanged, and
 // the fork still disappears on its own the moment the stop is
 // pending again, because its visibility is this state rule.
+//
+// Build .110 (checklist item 127, Dana's own design, Dec 30,
+// 2026) adds a fifth door: Cancel. The Mistake door covers a
+// wrong tap; Cancel covers a right tap at the wrong moment —
+// the carrier is back, tapped Return, and then remembers an
+// unscanned pickup. Cancel dismisses the fork with NO state
+// change: the final stop stays completed, nothing is
+// committed, street time keeps counting. Because the fork's
+// visibility is the state rule above, dismissing needs a
+// marker for the CURRENT completion: the helpers below key a
+// device-local stamp to the final stop's delivery time (the
+// .105 Close Yesterday snooze is the in-app precedent for a
+// stamp like this). The stamp holds only while that same
+// completion stands: undo the stop or complete it again and
+// the delivery time no longer matches, so the fork returns on
+// its own; and the Street screen clears the stamp outright
+// when the carrier taps the completed final stop, which is
+// the tap that re-opens the fork.
+
+export function forkDismissalKey(routeId, date) {
+  return `rw-fork-dismissed-${routeId}-${date}`;
+}
+
+export function forkDismissalStamp(finalStop) {
+  if (!finalStop || finalStop.status !== 'completed') return null;
+  return finalStop.delivery_time || 'completed';
+}
+
+export function isForkDismissed(storedStamp, finalStop) {
+  if (!storedStamp) return false;
+  const stamp = forkDismissalStamp(finalStop);
+  return stamp != null && storedStamp === stamp;
+}
 
 export function finalStopOf(stops) {
   const dayStops = (stops || []).filter((w) => w?.status !== 'skipped');

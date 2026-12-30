@@ -396,7 +396,7 @@ assert.equal(MIN_DECEMBER_DAY_AFTER_HOLIDAY_DAYS, 2, "Dana's lowered December DA
   assert.ok(src.includes("countType('monday')"), 'Monday term resolves through the guard');
   assert.ok(src.includes("countType('saturday')"), 'Saturday term resolves through the guard');
   assert.ok(src.includes("countType('day-after-holiday')"), 'DAH term resolves through the guard');
-  assert.equal(RELEASES[0].id, '2026.12.109', "What's New entry for the current build is on top");
+  assert.equal(RELEASES[0].id, '2026.12.110', "What's New entry for the current build is on top");
 }
 
 console.log(

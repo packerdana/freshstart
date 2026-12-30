@@ -164,3 +164,26 @@ export async function syncPmOfficeToHistory({
     operationCodeId: opRes?.data?.id || null,
   };
 }
+
+/**
+ * Remove the deterministic 744 operation_codes row for a day
+ * (build .110, checklist item 118). The Fix Day editor writes
+ * pm_office_time including 0 to route_history, but the sync
+ * above only ever ran for a positive value, so zeroing the 744
+ * left the old row standing and the History daily timeline
+ * (which reads this row) disagreed with the day's record.
+ * Deleting the row is the zero case of the same sync: no row,
+ * no 744 block on the timeline, matching the 0 in the record.
+ */
+export async function removePmOfficeFromHistory({ routeId, date }) {
+  if (!routeId) throw new Error('Missing routeId');
+  if (!date) throw new Error('Missing date');
+
+  const sessionId = `rw_744_${routeId}_${date}`;
+  const { error } = await supabase
+    .from('operation_codes')
+    .delete()
+    .eq('session_id', sessionId);
+
+  if (error) throw error;
+}

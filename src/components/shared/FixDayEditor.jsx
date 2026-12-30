@@ -4,8 +4,8 @@ import Button from './Button';
 import Input from './Input';
 import useRouteStore from '../../stores/routeStore';
 import useFixDayStore from '../../stores/fixDayStore';
-import { updateRouteHistory, moveDayToRoute } from '../../services/routeHistoryService';
-import { syncPmOfficeToHistory } from '../../services/pmOfficeSyncService';
+import { updateRouteHistory, moveDayToRoute, getTodayRouteHistory } from '../../services/routeHistoryService';
+import { syncPmOfficeToHistory, removePmOfficeFromHistory } from '../../services/pmOfficeSyncService';
 import { saveManualDay, deleteManualDay } from '../../services/manualDayService';
 import {
   MANUAL_DAY_KINDS,
@@ -227,11 +227,32 @@ export default function FixDayEditor() {
                       try {
                         setMoving(true);
 
-                        // If destination already has data, offer overwrite.
-                        // We don't pre-check via API here; just ask if they want overwrite when needed.
-                        let overwrite = window.confirm(
-                          `If the selected route already has data for ${fixDayRecord.date}, should we overwrite it?\n\nOK = overwrite if needed\nCancel = do not overwrite`
-                        );
+                        // Build .110 (checklist item 121): ask the
+                        // overwrite question ONLY when the
+                        // destination actually has a record for
+                        // this date. Before this build the question
+                        // was asked blind and Cancel still moved
+                        // the day whenever the destination was
+                        // empty, so one button did two different
+                        // things depending on data the carrier
+                        // could not see. Now: an empty destination
+                        // just moves, and Cancel on the question
+                        // means do not move. If the pre-check
+                        // itself fails, fall through with overwrite
+                        // false; moveDayToRoute still refuses to
+                        // overwrite without it.
+                        let overwrite = false;
+                        try {
+                          const destRecord = await getTodayRouteHistory(fixDayMoveRouteId, fixDayRecord.date);
+                          if (destRecord) {
+                            overwrite = window.confirm(
+                              `The selected route already has data for ${fixDayRecord.date}. Overwrite it?\n\nOK = overwrite\nCancel = do not move the day`
+                            );
+                            if (!overwrite) return;
+                          }
+                        } catch (preCheckError) {
+                          console.warn('[FixDayEditor] Move-day destination pre-check failed:', preCheckError?.message || preCheckError);
+                        }
 
                         await moveDayToRoute({
                           fromRouteId: currentRouteId,
@@ -447,17 +468,27 @@ export default function FixDayEditor() {
                   }
 
                   // If the carrier fixed 744 minutes manually, backfill an operation_codes row so
-                  // the History -> Daily Timeline can display 744.
+                  // the History -> Daily Timeline can display 744. Build .110 (checklist
+                  // item 118): the zero case is part of the same sync. Zeroing the 744
+                  // used to leave the old row standing, so the timeline kept showing
+                  // minutes the day's record said were gone; now the row is removed.
                   try {
                     const fixed744 = Number(updates.pm_office_time || 0) || 0;
-                    if (fixed744 > 0 && currentRouteId && fixDayRecord?.date) {
-                      await syncPmOfficeToHistory({
-                        routeId: currentRouteId,
-                        date: fixDayRecord.date,
-                        minutes: fixed744,
-                        startedAt: null,
-                        endedAt: null,
-                      });
+                    if (currentRouteId && fixDayRecord?.date) {
+                      if (fixed744 > 0) {
+                        await syncPmOfficeToHistory({
+                          routeId: currentRouteId,
+                          date: fixDayRecord.date,
+                          minutes: fixed744,
+                          startedAt: null,
+                          endedAt: null,
+                        });
+                      } else {
+                        await removePmOfficeFromHistory({
+                          routeId: currentRouteId,
+                          date: fixDayRecord.date,
+                        });
+                      }
                     }
                   } catch (e) {
                     // Non-fatal; route_history already saved.

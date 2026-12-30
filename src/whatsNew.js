@@ -10,6 +10,18 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.110',
+    date: 'December 30, 2026',
+    title: 'Traps fixed: timers that could not be escaped, and days that could not be switched',
+    bullets: [
+      'Work off your route (collections or helping another route) can no longer run forever. At 3 times the expected time the app ends it for real and records the time, your End of Day Report flags it and lets you fix the minutes, ending your tour ends a timer you left running, and if you started one by mistake the timer screen now has a Started by mistake? Void it button. The forgot-to-end fix now records the expected minutes you see on the screen, not the hours that actually went by.',
+      'Started 744 and need to go back out? The PM Office card now has a Back Out to Street button for every 744, not just ones started through Back to Office. And Back to Office no longer marks your day a split day until you actually pick office work; backing out leaves the day alone.',
+      'Started the load truck timer or a break by mistake? Both cards now have a Started by mistake? Void it button, same as lunch. Voiding records nothing.',
+      'You can no longer switch routes in the middle of a day, on either screen. The day belongs to the route it started on. Finish it or cancel it first, then switch. Cancelling your route now ends a running off-route timer as part of the cancel and says so up front.',
+      'The screen that comes up when you tap your last stop now has a Cancel button: it puts the screen away with nothing changed and your street time still counting, and tapping the finished last stop again brings it back. Fixing a day in History got safer too: PM Office set to 0 clears the 744 off the day timeline, and moving a day only asks about overwriting when the other route really has a day there.',
+    ],
+  },
+  {
     id: '2026.12.109',
     date: 'December 30, 2026',
     title: 'Break timers now show they are running',

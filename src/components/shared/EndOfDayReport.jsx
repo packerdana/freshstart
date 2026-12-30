@@ -11,6 +11,7 @@ import SlowestStretchCard from './eod/SlowestStretchCard';
 import EstimatedPayCard from './eod/EstimatedPayCard';
 import DayDetailsCard from './eod/DayDetailsCard';
 import SegmentFlagsCard from './eod/SegmentFlagsCard';
+import AutoEndedOffRouteCard from './eod/AutoEndedOffRouteCard';
 
 export default function EndOfDayReport({ reportData, onClose }) {
   const {
@@ -301,6 +302,8 @@ export default function EndOfDayReport({ reportData, onClose }) {
             <DayDetailsCard reportData={reportData} />
             {/* Segment times that look off (Dana, Dec 26 2026): today's wild segment samples, flagged only, carrier taps to toss. Standalone card. */}
             <SegmentFlagsCard reportData={reportData} />
+            {/* Off-route sessions the app ended on its own today (build .110, item 114): flagged by name, minutes fixable on the spot. Standalone card, renders nothing when there are none. */}
+            <AutoEndedOffRouteCard items={reportData.autoEndedOffRoute} />
 
             {/* Today's timeline (Dana, Dec 24 2026): every timer block
                 the day ran, in order, so a forgotten Back Out or any

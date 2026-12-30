@@ -10,7 +10,7 @@ import DeleteRouteDialog from '../shared/DeleteRouteDialog';
 import RouteStatsScreen from './RouteStatsScreen';
 
 export default function RoutesScreen() {
-  const { routes, currentRouteId, todayInputs, updateRoute, switchToRoute, loadUserRoutes } = useRouteStore();
+  const { routes, currentRouteId, todayInputs, updateRoute, switchToRoute, routeStarted, loadUserRoutes } = useRouteStore();
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [selectedRoute, setSelectedRoute] = useState(null);
@@ -83,6 +83,14 @@ export default function RoutesScreen() {
 
   const handleRouteSelect = (routeId) => {
     if (!routeId || routeId === currentRouteId) return;
+    // Build .110 (checklist item 123): the same refusal as the
+    // Office tab's route picker. A day in progress belongs to
+    // the route it started on; switching here mid-day retagged
+    // the day's records onto the new route.
+    if (routeStarted) {
+      alert("You can't switch routes while a day is in progress. Today belongs to the route it started on. End Tour or Cancel Route first, then switch.");
+      return;
+    }
     const route = routes?.[routeId] || routesList.find((r) => r?.id === routeId) || null;
     const rn = route?.routeNumber || route?.route_number || '—';
     if (window.confirm(`Are you sure you want to switch to Route ${rn}?`)) {

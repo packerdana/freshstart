@@ -16,6 +16,7 @@ import { createLatestRunGuard } from '../../utils/latestRunGuard';
 import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCapture';
 import { finalStopCompleted, finishForkVisible } from '../../utils/finishCard';
 import { finalStopOf } from '../../utils/finishCard';
+import { forkDismissalKey, forkDismissalStamp, isForkDismissed } from '../../utils/finishCard';
 import { getWaypointsForRoute, markWaypointPending, updateWaypoint } from '../../services/waypointsService';
 import { buildStartRouteSnapshot } from '../../utils/startRouteSnapshot';
 import { streetAccumulatedSeconds, streetDisplaySeconds } from '../../utils/streetClock';
@@ -88,6 +89,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   const loadDay = useBreakStore((state) => state.loadDay);
   const startLoadTruck = useBreakStore((state) => state.startLoadTruck);
   const endLoadTruck = useBreakStore((state) => state.endLoadTruck);
+  const cancelLoadTruck = useBreakStore((state) => state.cancelLoadTruck);
   const getExpectedLoadTimeInfo = useBreakStore((state) => state.getExpectedLoadTimeInfo);
   const loadSmartLoadHistory = useBreakStore((state) => state.loadSmartLoadHistory);
   // Break/lunch state as recorded, for the 30-Second End-of-Day Review
@@ -181,6 +183,17 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // screen's undoBusyId guards the toggle undo there, so a
   // double tap cannot run the undo twice.
   const [finishForkUndoBusy, setFinishForkUndoBusy] = useState(false);
+  // Finish fork, build .110 (checklist item 127): the fifth
+  // door, Cancel, dismisses the fork for the CURRENT completion
+  // only. The dismissal is a device-local stamp keyed to the
+  // final stop's delivery time (utils/finishCard), read on
+  // every landing beside the fork's other facts; it holds
+  // while that same completion stands and falls away on its
+  // own when the stop is undone or completed again. The Street
+  // screen clears the stamp outright when the carrier taps the
+  // completed final stop, which is the tap that re-opens the
+  // fork.
+  const [forkDismissed, setForkDismissed] = useState(false);
 
   // Expected time sanity: if the predicted return time appears to be "yesterday" (common after midnight),
   // roll it forward by +24h in the UI. Banner offers a one-tap reset to the raw route prediction.
@@ -486,7 +499,15 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         const rows = await getWaypointsForRoute(currentRouteId, today);
         if (!cancelled) {
           setFinalStopDone(finalStopCompleted(rows));
-          setFinalStop(finalStopOf(rows));
+          const stop = finalStopOf(rows);
+          setFinalStop(stop);
+          // The Cancel dismissal for this completion (build
+          // .110, item 127): read beside the stop it belongs to,
+          // so a stamp from an earlier completion never holds
+          // this one down.
+          let stored = null;
+          try { stored = window.localStorage.getItem(forkDismissalKey(currentRouteId, today)); } catch { /* no storage, no dismissal */ }
+          setForkDismissed(isForkDismissed(stored, stop));
         }
       } catch (e) {
         console.warn('[TodayScreen] Finish fork stop lookup failed:', e?.message || e);
@@ -592,6 +613,31 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     } finally {
       setFinishForkUndoBusy(false);
     }
+  };
+
+  // The fork's fifth door (build .110, checklist item 127,
+  // Dana's own design): Cancel. The tap was right but the
+  // carrier is not ready to choose — an unscanned pickup, a
+  // forgotten something — so this door commits NOTHING: the
+  // final stop stays completed, no timer is touched, street
+  // time keeps counting exactly as the fork's rule says it
+  // does until a real door is chosen. It stamps the dismissal
+  // for this completion (keyed to the stop's delivery time, so
+  // it can never hold down a later completion) and lands the
+  // carrier on the Street tab, where tapping the completed
+  // final stop again clears the stamp and brings the fork
+  // back. Distinct from the Mistake door above: Mistake undoes
+  // the tap; Cancel just steps aside.
+  const handleFinishForkCancel = () => {
+    setFinishForkConfirmEndTour(false);
+    try {
+      const stamp = forkDismissalStamp(finalStop);
+      if (stamp != null) {
+        window.localStorage.setItem(forkDismissalKey(currentRouteId, today), stamp);
+      }
+    } catch { /* no storage: the state below still dismisses for this visit */ }
+    setForkDismissed(true);
+    if (onOpenWaypoints) onOpenWaypoints();
   };
 
   // Hydrate critical inputs from Supabase in case mobile storage gets wiped mid-day.
@@ -1403,6 +1449,15 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     setShowLoadFork(true);
   };
 
+  // Build .110 (checklist item 122): the running load's void.
+  // FINISH LOADING was the only exit, and finishing records the
+  // load; this throws a mistaken start away instead, the same
+  // discard lunch and breaks have.
+  const handleOfficeVoidLoadTruck = async () => {
+    if (!confirm("Void this load timer? It comes out of today's record completely.")) return;
+    await cancelLoadTruck();
+  };
+
   const handleLoadForkCasing = () => {
     setShowLoadFork(false);
   };
@@ -1520,10 +1575,45 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     // duration written on it would leak into the uncapped week
     // totals. The confirm names the 744 only when one is open.
     const pmOpen = pmOfficeSession || stalePmSession;
-    if (!confirm(pmOpen
+    // Build .110 (checklist item 120): an off-route session left
+    // running is named in the confirm and ENDED as part of the
+    // cancel, recording the help time for real (voiding a
+    // mistaken session is item 119's door, used before
+    // cancelling). Before this build the cancel never touched
+    // it, so a live 732/736 kept accruing against a day that no
+    // longer existed. A fresh read decides; the screen's state
+    // is the fallback if the read fails.
+    let offRouteOpen = offRouteSession;
+    try {
+      offRouteOpen = (await offRouteService.getActiveOffRouteSession()) || offRouteOpen;
+    } catch { /* keep the screen's state */ }
+    const offRouteName = offRouteOpen
+      ? (offRouteOpen.code === '732' ? 'collections (732)' : 'relay assistance (736)')
+      : null;
+    const baseConfirm = pmOpen
       ? 'Cancel route start? This will stop the 721 and 744 timers. Your mail volume data will be kept.'
-      : 'Cancel route start? This will stop the 721 timer. Your mail volume data will be kept.')) {
+      : 'Cancel route start? This will stop the 721 timer. Your mail volume data will be kept.';
+    if (!confirm(offRouteOpen
+      ? `${baseConfirm}\n\nThe ${offRouteName} timer is still running. Cancelling ends it too, and its time is recorded.`
+      : baseConfirm)) {
       return;
+    }
+
+    // End the off-route session first, while its record of what
+    // it paused is intact. Street is not resumed (the day is
+    // being cancelled; a resumed segment would be a new timer
+    // with no day to belong to). A 744 this session paused
+    // resumes inside the end and is deleted with the rest below.
+    let offRouteEndFailed = false;
+    if (offRouteOpen) {
+      try {
+        await offRouteService.endOffRouteActivity({ resumeStreet: false });
+      } catch (e) {
+        console.error('Could not end off-route session on cancel:', e);
+        offRouteEndFailed = true;
+      }
+      setOffRouteSession(null);
+      setOffRouteTime(0);
     }
 
     try {
@@ -1550,8 +1640,8 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     // offers it on the morning card (stale), so the carrier is
     // asked about that timer again instead of it running
     // silently. A 744 paused by off-route work is deleted the
-    // same way; the off-route row is a separate record and is
-    // not touched here.
+    // same way; the off-route session itself was ended above
+    // (build .110, item 120), its help time recorded.
     let pmDeleteFailed = false;
     if (pmOpen) {
       try {
@@ -1583,6 +1673,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
 
     if (pmDeleteFailed) {
       alert('The route is cancelled, but the PM office timer is still on the server. Open RouteWise again when you have signal and it will ask you about that timer.');
+    }
+
+    if (offRouteEndFailed) {
+      alert('The route is cancelled, but the off-route timer could not be ended. It is still on the off-route card; end it there when you have signal.');
     }
   };
 
@@ -1646,8 +1740,13 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   /**
    * Back to Office: bank the running street segment, persist the
    * morning 722 as a real segment (before any mid-day 722 exists, so
-   * the history synthesis cannot lose it), mark the day split, then
-   * ask the carrier what the trip back in is for.
+   * the history synthesis cannot lose it), then ask the carrier what
+   * the trip back in is for. The split-day stamp is NOT written
+   * here (build .110, checklist item 117): it used to land at this
+   * tap, before the choice, so backing out with "Never mind" still
+   * cost the day its street learning. It now lands in the two
+   * committing choices below (stampSplitDay), and Never Mind
+   * leaves the day unsplit.
    */
   const handleBackToOffice = async () => {
     try {
@@ -1700,13 +1799,6 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         console.warn('[TodayScreen] Could not persist morning 722 segment:', e?.message || e);
       }
 
-      // Mark the day split right away, the same write-through the
-      // volumes autosave uses, so the marker is durable in
-      // route_history even if the day never reaches End Tour cleanly.
-      const nextLog = withSplitDay(todayInputs.dailyLog, new Date().toISOString());
-      updateTodayInputs({ dailyLog: nextLog });
-      scheduleVolumesAutosave({ ...todayInputs, dailyLog: nextLog });
-
       setShowBackToOfficeChoice(true);
     } catch (error) {
       console.error('Error going back to office:', error);
@@ -1714,7 +1806,23 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     }
   };
 
+  // The split-day stamp (build .110, checklist item 117): the
+  // same write-through the volumes autosave uses, so the marker
+  // is durable in route_history even if the day never reaches
+  // End Tour cleanly. Called only by the two committing Back to
+  // Office choices; withSplitDay keeps the first stamp, so a
+  // second trip in never moves it.
+  const stampSplitDay = () => {
+    const nextLog = withSplitDay(todayInputs.dailyLog, new Date().toISOString());
+    updateTodayInputs({ dailyLog: nextLog });
+    scheduleVolumesAutosave({ ...todayInputs, dailyLog: nextLog });
+  };
+
   const handleBackToOffice722 = async () => {
+    // The pick is the commitment (item 117): the stamp lands
+    // here, not on the Back to Office tap that opened the
+    // choice, and not in handleBackToOffice.
+    stampSplitDay();
     try {
       const session = await amOfficeService.startSession(currentRouteId);
       setAmOfficeSession(session);
@@ -1726,6 +1834,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   };
 
   const handleBackToOffice744 = async () => {
+    stampSplitDay();
     setBackToOffice744Flag(true);
     setShowBackToOfficeChoice(false);
     await handleStartPmOffice();
@@ -1734,12 +1843,21 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   /**
    * Back Out to Street: close whichever office segment the Back to
    * Office flow opened, then start the next 721 segment. A 722
-   * segment ENDS (its minutes are banked as office time). A 744 from
-   * this flow PAUSES instead of ending: the same session resumes
-   * when the carrier is back in for the night, and pmOfficeService
+   * segment ENDS (its minutes are banked as office time). A 744
+   * PAUSES instead of ending: the same session resumes when the
+   * carrier is back in for the night, and pmOfficeService
    * already keeps paused time out of its duration. Also serves as
    * the choice prompt's "never mind" path, where no office segment
    * is running yet and only the street start happens.
+   *
+   * Build .110 (checklist item 116): the 744 pause no longer
+   * requires the Back-to-Office flag. A plainly started 744 (the
+   * Route In Progress card's Start 744, the fork's Start 744)
+   * clears the flag, and its card offered no way back to street
+   * at all, so any street work after a mistaken Start 744 landed
+   * in the 744 bucket. The PM card now shows this door for every
+   * running 744, and this handler pauses whichever 744 is
+   * running, flagged or not.
    */
   const handleBackOutToStreet = async () => {
     try {
@@ -1748,8 +1866,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         setAmOfficeSession(null);
         setAmOfficeTime(0);
       }
-      if (pmOfficeSession && backToOffice744) {
-        await pmOfficeService.pauseSession(pmOfficeSession.id);
+      if (pmOfficeSession) {
+        if (!pmOfficeSession.is_paused) {
+          await pmOfficeService.pauseSession(pmOfficeSession.id);
+        }
         setBackToOffice744Flag(false);
         await loadActiveSession();
       }
@@ -1881,10 +2001,14 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         await useBreakStore.getState().endPickup(null, Date.now());
       }
 
-      // ✅ NEW: Auto-end any active off-route timers first
+      // ✅ NEW: Auto-end any active off-route timers first.
+      // Build .110 (checklist item 114): the end is stamped
+      // auto-ended (reason end_tour), so the End of Day Report
+      // flags the session the carrier never ended by hand and
+      // offers the fix there. No timer survives the day.
       const activeOffRoute = await offRouteService.getActiveOffRouteSession();
       if (activeOffRoute) {
-        await offRouteService.endOffRouteActivity({ resumeStreet: false }); // completing: never invent a 721 tail
+        await offRouteService.endOffRouteActivity({ resumeStreet: false, autoEnded: 'end_tour' }); // completing: never invent a 721 tail
       
       // Reload sessions to update UI
       await loadStreetTimeSession();
@@ -2445,6 +2569,26 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       // routes line, next to the help this route received.
       const todayHelpingRoutes = helpingRoutesOf((offRouteRows || []).filter((r) => r?.date === historyData.date));
 
+      // Off-route sessions the app ended on its own today (build
+      // .110, checklist item 114): the 3x auto-end in the modal
+      // and the End Tour backstop above both stamp their rows
+      // (metadata.auto_ended). The End of Day Report flags them
+      // by name and lets the carrier fix the recorded minutes
+      // there, which is what the modal's auto-ended screen has
+      // always promised.
+      const autoEndedOffRoute = (offRouteRows || [])
+        .filter((r) => r?.date === historyData.date && r?.metadata?.auto_ended)
+        .map((r) => ({
+          id: r.id,
+          code: r.code,
+          minutes: Math.round(Number(r.duration_minutes) || 0),
+          startTime: r.start_time,
+          endTime: r.end_time,
+          reason: r.metadata?.auto_end_reason || null,
+          helpingRoute: r.metadata?.helping_route || null,
+          location: r.metadata?.location || null,
+        }));
+
       // Today's timeline for the End of Day Review: every timer
       // block the day actually ran, in order. Read-only display; a
       // failed read just leaves the review without the card. Break
@@ -2509,6 +2653,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         penaltyOvertime: 0,
         workOffRouteTime: todayOffRoute.minutes,
         helpingRoutes: todayHelpingRoutes,
+        autoEndedOffRoute,
         auxiliaryAssistance: historyData.auxiliaryAssistance || false,
         assistanceMinutes: historyData.assistanceMinutes || 0,
         mailNotDelivered: historyData.mailNotDelivered || false,
@@ -2905,6 +3050,17 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               onChange={(e) => {
                 const nextId = e.target.value;
                 if (!nextId || nextId === currentRouteId) return;
+                // Build .110 (checklist item 123): no switching
+                // routes with a day in progress. The day's timers
+                // and records belong to the route the day started
+                // on; operation-code rows are written with
+                // whatever route is current when a timer ends, so
+                // a mid-day switch quietly retagged the whole day.
+                // End Tour or Cancel Route first, then switch.
+                if (routeStarted) {
+                  alert("You can't switch routes while a day is in progress. Today belongs to the route it started on. End Tour or Cancel Route first, then switch.");
+                  return;
+                }
                 const nextLabel = routeOptions.find((o) => o.value === nextId)?.label || 'that route';
                 if (window.confirm(`Are you sure you want to switch to ${nextLabel}?`)) {
                   switchToRoute(nextId);
@@ -3879,7 +4035,12 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
             </Button>
           )}
 
-          {backToOffice744 && !pmOfficeSession.is_paused && (
+          {/* Back Out to Street for EVERY running 744 (build
+              .110, checklist item 116): this used to render only
+              for a 744 started through Back to Office, so a
+              plainly started 744 trapped the carrier in the
+              office bucket with no road back to street. */}
+          {!pmOfficeSession.is_paused && (
             <Button
               onClick={handleBackOutToStreet}
               variant="secondary"
@@ -3983,6 +4144,12 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               <Button onClick={handleOfficeEndLoadTruck} className="w-full bg-green-600 hover:bg-green-700">
                 ✅ FINISH LOADING
               </Button>
+              <button
+                onClick={handleOfficeVoidLoadTruck}
+                className="w-full py-2 text-gray-600 hover:text-gray-800 text-sm font-medium"
+              >
+                Started by mistake? Void it
+              </button>
             </div>
           ) : (
             <div className="space-y-3">
@@ -4155,7 +4322,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         daySaved,
         pmOfficeRunning: !!pmOfficeSession,
         flowOpen: showCompletionDialog || showForgotRouteDialog || showAssistancePrompt || showPmOfficePrompt || showEodReport || showWorkOffRouteModal || !!offRouteSession,
-      }) && (
+      }) && !forkDismissed && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
           <div className="bg-white rounded-lg max-w-lg w-full overflow-hidden">
             {finishForkConfirmEndTour ? (
@@ -4191,6 +4358,9 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
                   </Button>
                   <Button onClick={handleFinishForkUndoTap} variant="secondary" className="w-full py-4 text-lg" disabled={finishForkUndoBusy}>
                     That tap was a mistake
+                  </Button>
+                  <Button onClick={handleFinishForkCancel} variant="secondary" className="w-full py-4 text-lg">
+                    Cancel
                   </Button>
                 </div>
               </div>
@@ -4256,7 +4426,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               </div>
 
               <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg p-3 mt-4">
-                Pausing here makes today a split day. The app will not learn street times from today. Your totals and pay still count, and office casing still counts.
+                Picking office work makes today a split day. The app will not learn street times from today. Your totals and pay still count, and office casing still counts. Never mind takes you back out with no split.
               </p>
 
               <Button

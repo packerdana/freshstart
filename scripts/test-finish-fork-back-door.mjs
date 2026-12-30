@@ -132,8 +132,8 @@ assert.ok(
   'the boolean leg still comes from the shared state rule'
 );
 assert.ok(
-  todayScreen.includes('setFinalStop(finalStopOf(rows));'),
-  'the stop itself comes from the same landing rows'
+  todayScreen.includes('const stop = finalStopOf(rows);') && todayScreen.includes('setFinalStop(stop);'),
+  'the stop itself comes from the same landing rows (build .110, item 127: held in a local first so the fork dismissal can be read against it)'
 );
 
 /* ---- The handler: the Street undo, run from the fork. */
@@ -207,7 +207,7 @@ assert.ok(!waypointsScreen.includes('handleFinishForkUndoTap'), 'no fork machine
 /* ---- What's New: the build has its entry, on top. */
 assert.ok(whatsNew.includes("id: '2026.12.108'"), "What's New 2026.12.108 is present");
 const { RELEASES } = await import('../src/whatsNew.js');
-assert.equal(RELEASES[0].id, '2026.12.109', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.110', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.108');
 assert.ok(own.bullets.length >= 3 && own.bullets.length <= 5, 'the .108 entry carries 3-5 bullets');
 assert.ok(!JSON.stringify(own).includes('—'), 'the .108 entry has no em dashes');

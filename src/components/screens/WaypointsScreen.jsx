@@ -10,6 +10,7 @@ import { createLatestRunGuard } from '../../utils/latestRunGuard';
 import { isReturnToOfficeWaypoint } from '../../utils/recoveredDay';
 import { computeEndOfTourTimes } from '../../utils/endOfTour';
 import { isFinalStopCompletion } from '../../utils/finishCard';
+import { finalStopOf, forkDismissalKey } from '../../utils/finishCard';
 import useStreetClock from '../../hooks/useStreetClock';
 import { streetTimeService } from '../../services/streetTimeService';
 import { FOCUS_STREET_STRIP_FLAG } from '../../utils/loadFork';
@@ -132,6 +133,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   const cancelLunch = useBreakStore((state) => state.cancelLunch);
   const startBreak = useBreakStore((state) => state.startBreak);
   const endBreak = useBreakStore((state) => state.endBreak);
+  const cancelBreak = useBreakStore((state) => state.cancelBreak);
   const comfortStops = useBreakStore((state) => state.comfortStops || []);
   const logComfortStop = useBreakStore((state) => state.logComfortStop);
   const endComfortStop = useBreakStore((state) => state.endComfortStop);
@@ -157,11 +159,22 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   // 110): the store's discard (cancelLunch, build .82) shipped
   // unwired, so a running lunch's only way out was End, which
   // records it as taken. This wires the discard to the orange
-  // timer card below, lunch only; a running break keeps the card
-  // exactly as it was.
+  // timer card below, lunch only. A running break's void is
+  // build .110's handleVoidBreak below (checklist item 124).
   const handleVoidLunch = async () => {
     if (!confirm("Void this lunch? It comes out of today's record completely.")) return;
     await cancelLunch();
+  };
+
+  // Void a break started by mistake (build .110, checklist
+  // item 124): the same discard for a running non-lunch break,
+  // wired to the store's cancelBreak (the path startBreak's own
+  // comment always pointed at). Before this build End was the
+  // only exit from a fat-fingered break start, and End records
+  // the break as taken.
+  const handleVoidBreak = async () => {
+    if (!confirm("Void this break? It comes out of today's record completely.")) return;
+    await cancelBreak();
   };
 
   const pausedSecondsBefore = (tsMs) => {
@@ -1354,12 +1367,34 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
     // the mode went on can still be undone.
     if (sidewaysOn && waypoint.status !== 'completed' && !isSidewaysAnchor(waypoint)) return;
     if (waypoint.status === 'completed') {
-      const when = waypoint.delivery_time ? format(new Date(waypoint.delivery_time), 'h:mm a') : null;
-      const ok = confirm(
-        `Undo #${waypoint.sequence_number} ${waypoint.address}?` +
-        (when ? `\n\nIts ${when} time comes off and the stop goes back to not delivered.` : '')
-      );
-      if (ok) handleMarkPending(waypoint);
+      const undoIt = () => {
+        const when = waypoint.delivery_time ? format(new Date(waypoint.delivery_time), 'h:mm a') : null;
+        const ok = confirm(
+          `Undo #${waypoint.sequence_number} ${waypoint.address}?` +
+          (when ? `\n\nIts ${when} time comes off and the stop goes back to not delivered.` : '')
+        );
+        if (ok) handleMarkPending(waypoint);
+      };
+      // Build .110 (checklist item 127): tapping the completed
+      // FINAL stop while the day is still open routes to the
+      // finish fork instead of the undo confirm. The tap clears
+      // the fork's Cancel dismissal and lands on the Office
+      // tab, where the fork re-opens; its Mistake door carries
+      // the undo. Once the day is saved the fork is gone for
+      // good, so the tap falls through to the plain undo.
+      if (onOpenToday && finalStopOf(waypoints)?.id === waypoint.id) {
+        (async () => {
+          const rh = await getTodayRouteHistory(currentRouteId, getLocalDateString()).catch(() => null);
+          if (!rh?.actualClockOut) {
+            try { window.localStorage.removeItem(forkDismissalKey(currentRouteId, getLocalDateString())); } catch { /* best effort */ }
+            onOpenToday();
+          } else {
+            undoIt();
+          }
+        })();
+        return;
+      }
+      undoIt();
     } else {
       handleMarkCompleted(waypoint.id);
     }
@@ -1747,6 +1782,16 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
             <div className="mt-2 flex justify-end">
               <button
                 onClick={handleVoidLunch}
+                className="px-3 py-2.5 rounded-lg border border-gray-300 bg-white text-gray-600 text-sm font-semibold text-center active:bg-gray-100"
+              >
+                Started by mistake? Void it
+              </button>
+            </div>
+          )}
+          {!lunchActive && breakActive && (
+            <div className="mt-2 flex justify-end">
+              <button
+                onClick={handleVoidBreak}
                 className="px-3 py-2.5 rounded-lg border border-gray-300 bg-white text-gray-600 text-sm font-semibold text-center active:bg-gray-100"
               >
                 Started by mistake? Void it

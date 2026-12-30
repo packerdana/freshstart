@@ -13,14 +13,18 @@
  * The marker rides the day's daily_log JSON (route_history.daily_log,
  * mapped both ways as dailyLog), the same as the sideways marker, so
  * there is no new column and no migration. Two keys:
- *  - splitDay: set the first time the carrier taps Back to Office
- *    and never unset that day.
- *  - splitDayAt: ISO time Back to Office was first tapped.
+ *  - splitDay: set the first time the carrier PICKS office work
+ *    (722 or 744) from the Back to Office choice, and never unset
+ *    that day. (Build .110, checklist item 117: the stamp used to
+ *    land on the Back to Office tap itself, before the choice, so
+ *    backing out with "Never mind" still cost the day its street
+ *    learning. Backing out now leaves the day unsplit.)
+ *  - splitDayAt: ISO time the carrier first picked office work.
  *
  * The carrier is told this at the Back to Office step, in the app:
- * pausing makes today a split day, the app will not learn street
- * times from today, totals and pay still count, and office casing
- * still counts.
+ * picking office work makes today a split day, the app will not
+ * learn street times from today, totals and pay still count, and
+ * office casing still counts.
  *
  * Learning rule (Dana, Dec 24, 2026), applied everywhere a street
  * pool is built, the same places sideways days are handled:

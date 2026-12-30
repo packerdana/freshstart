@@ -57,8 +57,8 @@ assert.ok(
 );
 assert.equal(
   screen.split('Started by mistake? Void it').length - 1,
-  1,
-  'exactly one void button was added, on the orange card only'
+  2,
+  'two void buttons on the orange card: the .107 lunch void, plus the running-break void build .110 added (checklist item 124)'
 );
 
 /* The other two lunchActive readers were checked and left alone:
@@ -172,7 +172,7 @@ console.log('lunch void button: store replay ok');
 /* ---- What's New ---------------------------------------------- */
 
 const { RELEASES } = await import('../src/whatsNew.js');
-assert.equal(RELEASES[0].id, '2026.12.109', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.110', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.107');
 assert.ok(own, 'the .107 entry is still in the list');
 assert.ok(own.bullets.length >= 3 && own.bullets.length <= 5, 'the .107 entry carries 3-5 bullets');

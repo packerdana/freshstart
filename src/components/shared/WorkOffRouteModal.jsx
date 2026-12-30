@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Card from './Card';
 import Button from './Button';
 import { offRouteService } from '../../services/offRouteService';
@@ -27,6 +27,12 @@ export default function WorkOffRouteModal({ onClose, onSessionChange, pauseTarge
   // really waiting; before a start, the pauseTarget prop speaks.
   const [pausedTimer, setPausedTimer] = useState(null);
   const pausedIsPmOffice = (pausedTimer || pauseTarget) === 'pmOffice';
+  // Build .110 (checklist item 114): the 3x auto-end is REAL now.
+  // The summary is what the server actually recorded, read back
+  // from the ended row, and the guard keeps the effect from
+  // ending the same session twice while the end is in flight.
+  const [autoEndedSummary, setAutoEndedSummary] = useState(null);
+  const autoEndAttemptedRef = useRef(false);
 
   useEffect(() => {
     if (!timerActive || !startTime) return;
@@ -69,8 +75,40 @@ export default function WorkOffRouteModal({ onClose, onSessionChange, pauseTarge
       setStage('prompt-2x');
       setTimerActive(false);
     } else if (elapsedTime >= expectedSeconds * 3) {
-      setStage('auto-ended');
+      // Build .110 (checklist item 114): reaching 3x used to only
+      // flip the stage while the server session kept running, so
+      // the auto-ended screen announced an ending that never
+      // happened. Now the activity really ends through the same
+      // end path as the End button (stamped auto-ended, so the
+      // End of Day Report flags it and the carrier can fix the
+      // time there), and only then does the stage show, with the
+      // recorded times read back from the ended row. If the end
+      // fails (no signal), the timer goes back to running so the
+      // carrier can end it by hand instead of being told a lie.
+      if (autoEndAttemptedRef.current) return;
+      autoEndAttemptedRef.current = true;
       setTimerActive(false);
+      (async () => {
+        try {
+          const result = await offRouteService.endOffRouteActivity({ autoEnded: 'three_x_expected' });
+          const ended = result?.endedOffRouteSession;
+          setAutoEndedSummary({
+            startedAt: ended?.start_time ? new Date(ended.start_time) : startTime,
+            endedAt: ended?.end_time ? new Date(ended.end_time) : new Date(),
+            durationMinutes: Number.isFinite(Number(ended?.duration_minutes))
+              ? Math.round(Number(ended.duration_minutes))
+              : Math.round(elapsedTime / 60),
+          });
+          setStage('auto-ended');
+          if (onSessionChange) {
+            onSessionChange();
+          }
+        } catch (error) {
+          console.error('Error auto-ending off-route activity:', error);
+          autoEndAttemptedRef.current = false;
+          setTimerActive(true);
+        }
+      })();
     }
   }, [elapsedTime, expectedDuration, timerActive, promptShown2x]);
 
@@ -146,23 +184,30 @@ export default function WorkOffRouteModal({ onClose, onSessionChange, pauseTarge
     }
   };
 
+  // The completed stage's facts, read back from the ended server
+  // row (shared by the End button and the forgot-to-end
+  // correction, so both stages show what was actually recorded).
+  const applyEndedSummary = (result) => {
+    const ended = result?.endedOffRouteSession;
+    const startedAt = ended?.start_time ? new Date(ended.start_time) : startTime;
+    const endedAt = ended?.end_time ? new Date(ended.end_time) : new Date();
+    const durationMinutes = Number(ended?.duration_minutes);
+
+    setCompletedSummary({
+      startedAt,
+      endedAt,
+      durationMinutes: Number.isFinite(durationMinutes) ? Math.round(durationMinutes) : Math.round(elapsedTime / 60),
+      code: ended?.code || (activityType === 'collections' ? '732' : '736'),
+      metadata: ended?.metadata || {},
+    });
+  };
+
   const handleEndActivity = async () => {
     try {
 
       const result = await offRouteService.endOffRouteActivity();
 
-      const ended = result?.endedOffRouteSession;
-      const startedAt = ended?.start_time ? new Date(ended.start_time) : startTime;
-      const endedAt = ended?.end_time ? new Date(ended.end_time) : new Date();
-      const durationMinutes = Number(ended?.duration_minutes);
-
-      setCompletedSummary({
-        startedAt,
-        endedAt,
-        durationMinutes: Number.isFinite(durationMinutes) ? Math.round(durationMinutes) : Math.round(elapsedTime / 60),
-        code: ended?.code || (activityType === 'collections' ? '732' : '736'),
-        metadata: ended?.metadata || {},
-      });
+      applyEndedSummary(result);
 
       setTimerActive(false);
       setStage('completed');
@@ -185,16 +230,45 @@ export default function WorkOffRouteModal({ onClose, onSessionChange, pauseTarge
 
   const handleCorrectToExpected = async () => {
     try {
-      await offRouteService.endOffRouteActivity();
+      // Build .110 (checklist item 115): the button promises the
+      // expected duration, so the expected minutes go to the
+      // server as an explicit override. Before this build the end
+      // recorded the real elapsed span (about 2x by the time this
+      // prompt appears) while the screen showed the expected
+      // minutes, and the correction corrected nothing.
+      const result = await offRouteService.endOffRouteActivity({
+        overrideDurationMinutes: expectedDuration,
+      });
+      applyEndedSummary(result);
       setElapsedTime(expectedDuration * 60);
+      setTimerActive(false);
       setStage('completed');
-      
+
       if (onSessionChange) {
         onSessionChange();
       }
     } catch (error) {
       console.error('Error correcting activity:', error);
       alert(`Failed to correct activity: ${error.message}`);
+    }
+  };
+
+  // Build .110 (checklist item 119): a start tapped by mistake
+  // can be taken back on the spot. The void deletes the open
+  // session and resumes the paused timer without recording
+  // anything, the same discard lunch got in build .82/.107.
+  const handleVoidActivity = async () => {
+    if (!confirm("Void this off-route timer? It comes out of today's record completely, and your paused timer picks back up.")) return;
+    try {
+      await offRouteService.voidOffRouteActivity();
+      setTimerActive(false);
+      if (onSessionChange) {
+        onSessionChange();
+      }
+      onClose();
+    } catch (error) {
+      console.error('Error voiding off-route activity:', error);
+      alert(`Failed to void activity: ${error.message}`);
     }
   };
 
@@ -459,6 +533,17 @@ export default function WorkOffRouteModal({ onClose, onSessionChange, pauseTarge
           >
             🛑 Force Stop
           </button>
+
+          {/* Build .110 (checklist item 119): the on-the-spot
+              void, the same door lunch and breaks have. It
+              deletes the session outright; Force Stop above
+              still ends and records. */}
+          <button
+            onClick={handleVoidActivity}
+            className="w-full mt-2 py-2 text-gray-600 hover:text-gray-800 text-sm font-medium"
+          >
+            Started by mistake? Void it
+          </button>
         </div>
       </div>
     );
@@ -506,7 +591,7 @@ export default function WorkOffRouteModal({ onClose, onSessionChange, pauseTarge
             🛑 {activityType === 'collections' ? 'Collections' : 'Relay Assistance'} Auto-Ended
           </h2>
           <p className="text-sm text-gray-600 mb-4">
-            This activity was automatically ended after {Math.round(elapsedTime / 60)} minutes
+            This activity was automatically ended after {autoEndedSummary?.durationMinutes ?? Math.round(elapsedTime / 60)} minutes
             (3x the expected {expectedDuration} minutes).
           </p>
           <p className="text-sm text-gray-600 mb-4">
@@ -515,9 +600,9 @@ export default function WorkOffRouteModal({ onClose, onSessionChange, pauseTarge
           <div className="bg-gray-50 rounded-lg p-4 mb-4">
             <p className="text-sm text-gray-700 mb-1">Recorded:</p>
             <ul className="text-sm text-gray-600 space-y-1">
-              <li>• Start: {startTime?.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</li>
-              <li>• End: {new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} (auto)</li>
-              <li>• Duration: {Math.round(elapsedTime / 60)} minutes ⚠️</li>
+              <li>• Start: {(autoEndedSummary?.startedAt || startTime)?.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</li>
+              <li>• End: {(autoEndedSummary?.endedAt || new Date()).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} (auto)</li>
+              <li>• Duration: {autoEndedSummary?.durationMinutes ?? Math.round(elapsedTime / 60)} minutes ⚠️</li>
             </ul>
           </div>
           <p className="text-xs text-gray-500 mb-6">

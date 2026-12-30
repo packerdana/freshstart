@@ -1172,6 +1172,32 @@ const useBreakStore = create(
     stopAutoSave(); // ADDED: Stop auto-save
   },
 
+  // Discard a RUNNING load started by mistake (build .110,
+  // checklist item 122). Before this build FINISH LOADING was
+  // the only exit from a running load, and finishing writes the
+  // load minutes into 721 and a loading_history learning row.
+  // A running load has written neither (endLoadTruck is the
+  // only writer), so voiding is pure local state clearing, the
+  // cancelLunch shape: no load minutes, no learning row, no
+  // Today's Breaks entry. Like cancelLunch it saves the cleared
+  // state instead of nulling the server blob, so the day's
+  // other timers survive it. The scanner total the start wrote
+  // into Morning Inputs stays: it is a typed number in a field
+  // the carrier can edit, not part of the load's record.
+  cancelLoadTruck: async () => {
+    if (!get().loadTruckActive) return { ok: false };
+    stopAlarm(set);
+    set({
+      loadTruckActive: false,
+      loadTruckTime: 0,
+      loadTruckStartTime: null,
+      loadTruckPackageCount: 0,
+      loadTruckWarning: false,
+    });
+    await saveBreakState(get());
+    return { ok: true };
+  },
+
   // === PACKAGE PICKUP TIMER (build .71, Dana, Dec 28, 2026) ===
   // A big pickup gets its own timer so its minutes stop teaching
   // the segment it fell inside, and the day's record can answer a

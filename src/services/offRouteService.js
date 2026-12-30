@@ -95,12 +95,26 @@ export const offRouteService = {
    */
   async endOffRouteActivity(opts = {}) {
     // Old callers pass a session id / null here; only an object counts.
-    const resumeStreet = (opts && typeof opts === 'object' ? opts.resumeStreet : undefined) !== false;
+    const options = (opts && typeof opts === 'object') ? opts : {};
+    const resumeStreet = options.resumeStreet !== false;
+    // Build .110 (checklist items 115 and 114): the end can carry
+    // an explicit recorded duration (the modal's "forgot to end"
+    // correction records the EXPECTED minutes it shows the
+    // carrier, the way endBreak accepts overrideMinutes), and an
+    // auto-end flag (the 3x auto-end and the End Tour backstop
+    // stamp the row so the End of Day Report can flag it).
+    const overrideDurationMinutes = options.overrideDurationMinutes != null
+      ? Math.max(0, Math.round(Number(options.overrideDurationMinutes) || 0))
+      : null;
+    const autoEnded = options.autoEnded || null;
     const { data: { session } } = await supabase.auth.getSession();
     if (!session?.user) throw new Error('Not authenticated');
-    
+
     // Step 1: End active off-route timer (732 or 736)
-    const endedOffRouteSession = await this._endActiveOffRouteTimer();
+    const endedOffRouteSession = await this._endActiveOffRouteTimer({
+      overrideDurationMinutes,
+      autoEnded,
+    });
     
     if (!endedOffRouteSession) {
       throw new Error('No active off-route timer found');
@@ -139,6 +153,83 @@ export const offRouteService = {
       resumedStreetSession,
       resumedPmOfficeSession
     };
+  },
+
+  /**
+   * Void the active off-route activity (build .110, checklist
+   * item 119): a start tapped by mistake is taken back on the
+   * spot. The open 732/736 row is DELETED, never ended, so
+   * nothing about it records; whichever timer the start paused
+   * (721 or 744) resumes exactly as an end would resume it.
+   * Mirrors breakStore.cancelLunch, which discards a running
+   * lunch the same way. Returns null when nothing is running.
+   */
+  async voidOffRouteActivity() {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.user) throw new Error('Not authenticated');
+
+    const active = await this.getActiveOffRouteSession();
+    if (!active) return null;
+
+    const { error } = await supabase
+      .from('operation_codes')
+      .delete()
+      .eq('id', active.id);
+
+    if (error) throw error;
+
+    let resumedStreetSession = null;
+    if (active.metadata?.paused_street) {
+      resumedStreetSession = await this._resumeStreetTimer(active.route_id);
+    }
+
+    let resumedPmOfficeSession = null;
+    if (active.metadata?.paused_pm_office) {
+      resumedPmOfficeSession = await this._resumePmOfficeTimer();
+    }
+
+    return {
+      voidedOffRouteSession: active,
+      resumedStreetSession,
+      resumedPmOfficeSession
+    };
+  },
+
+  /**
+   * Rewrite a recorded off-route session's duration (build .110,
+   * checklist item 114): the End of Day Report's fix for a
+   * session the app auto-ended. The end time moves with the
+   * duration (end = start + minutes), so the row's span and its
+   * duration_minutes agree, the same shape the item 115 override
+   * writes at end time.
+   */
+  async updateOffRouteDuration(sessionId, minutes) {
+    const safeMinutes = Math.max(0, Math.round(Number(minutes) || 0));
+
+    const { data: row, error: readError } = await supabase
+      .from('operation_codes')
+      .select('*')
+      .eq('id', sessionId)
+      .maybeSingle();
+
+    if (readError) throw readError;
+    if (!row) throw new Error('That off-route record is no longer there.');
+
+    const endedAt = new Date(new Date(row.start_time).getTime() + safeMinutes * 60000);
+
+    const { data, error } = await supabase
+      .from('operation_codes')
+      .update({
+        end_time: endedAt.toISOString(),
+        duration_minutes: safeMinutes,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', sessionId)
+      .select()
+      .single();
+
+    if (error) throw error;
+    return data;
   },
   
   /**
@@ -277,15 +368,22 @@ export const offRouteService = {
   
   /**
    * PRIVATE: End active off-route timer (732 or 736)
+   *
+   * opts.overrideDurationMinutes (build .110, item 115): record
+   * exactly this many minutes, with the end time at start +
+   * minutes, instead of the actual elapsed span. opts.autoEnded
+   * (build .110, item 114): stamp the row's metadata
+   * (auto_ended + auto_end_reason) so the End of Day Report can
+   * flag a session the app ended on its own.
    */
-  async _endActiveOffRouteTimer() {
+  async _endActiveOffRouteTimer(opts = {}) {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session?.user) return null;
-    
+
     const user = session.user;
     const today = getLocalDateString();
     const sessionPattern = `rw_%_${user.email?.split('@')[0] || user.id}`;
-    
+
     // Find active off-route session
     const { data: activeOffRouteSession } = await supabase
       .from('operation_codes')
@@ -296,25 +394,41 @@ export const offRouteService = {
       .is('end_time', null)
       .order('start_time', { ascending: false })
       .maybeSingle();
-    
+
     if (!activeOffRouteSession) return null;
-    
+
     // End this session
-    const endedAt = new Date();
     const startedAt = new Date(activeOffRouteSession.start_time);
-    const durationMinutes = Math.round((endedAt - startedAt) / 1000 / 60);
-    
+    let endedAt;
+    let durationMinutes;
+    if (opts.overrideDurationMinutes != null) {
+      durationMinutes = opts.overrideDurationMinutes;
+      endedAt = new Date(startedAt.getTime() + durationMinutes * 60000);
+    } else {
+      endedAt = new Date();
+      durationMinutes = Math.round((endedAt - startedAt) / 1000 / 60);
+    }
+
+    const update = {
+      end_time: endedAt.toISOString(),
+      duration_minutes: durationMinutes,
+      updated_at: new Date().toISOString(),
+    };
+    if (opts.autoEnded) {
+      update.metadata = {
+        ...(activeOffRouteSession.metadata || {}),
+        auto_ended: true,
+        auto_end_reason: opts.autoEnded,
+      };
+    }
+
     const { data: endedSession, error } = await supabase
       .from('operation_codes')
-      .update({
-        end_time: endedAt.toISOString(),
-        duration_minutes: durationMinutes,
-        updated_at: new Date().toISOString(),
-      })
+      .update(update)
       .eq('id', activeOffRouteSession.id)
       .select()
       .single();
-    
+
     if (error) throw error;
     return endedSession;
   },
@@ -370,7 +484,7 @@ export const offRouteService = {
     if (!routeId) return [];
     try {
       let q = supabase.from('operation_codes')
-        .select('date, code, start_time, end_time, duration_minutes, metadata')
+        .select('id, date, code, start_time, end_time, duration_minutes, metadata')
         .eq('route_id', routeId).in('code', OFF_ROUTE_CODES);
       if (dates?.length) q = q.in('date', dates);
       else {

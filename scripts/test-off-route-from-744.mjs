@@ -95,8 +95,8 @@ assert.ok(
 const clickAt = today.indexOf('const handleCompleteRouteClick');
 const clickBody = today.slice(clickAt, today.indexOf('const handleCompleteRoute =', clickAt));
 assert.ok(
-  clickBody.includes('endOffRouteActivity({ resumeStreet: false })'),
-  'End Tour still auto-ends a running off-route activity without inventing a 721 tail'
+  clickBody.includes("endOffRouteActivity({ resumeStreet: false, autoEnded: 'end_tour' })"),
+  'End Tour still auto-ends a running off-route activity without inventing a 721 tail (build .110, item 114: the end is stamped auto-ended for the End of Day Report)'
 );
 assert.ok(
   today.includes("if (offRouteSession) {\n      alert('Off-route work is still running."),

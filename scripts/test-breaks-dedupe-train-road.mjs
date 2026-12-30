@@ -189,7 +189,7 @@ assert.ok(migration.includes("'BRK_BATH'") && migration.includes("'BRK_BREAK'"),
 
 /* ---- What's New ------------------------------------------------- */
 
-assert.equal(RELEASES[0].id, '2026.12.109', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.110', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.102');
 assert.ok(own.bullets.some((b) => b.includes('Stop for train') && b.includes('Road blocked')),
   'the release names both new buttons');
