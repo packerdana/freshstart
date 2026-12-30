@@ -146,3 +146,37 @@ export function splitSourceFor({ scannerTotal = 0, parcels = 0, sprs = 0, packag
   }
   return null;
 }
+
+/**
+ * The todayInputs patch a Load Truck package count makes
+ * (build .90, checklist item 90, Dana, Dec 29, 2026): "when
+ * you put in the package count, that also updates the
+ * packages on the scanner total under morning inputs." The
+ * count a carrier types at the truck IS the Parcels number
+ * under Morning Inputs (the bigger-than-SPR pieces scanned
+ * in Load Truck), so starting a load writes it there too:
+ * one entry instead of two.
+ *
+ * The patch is the Parcels field's own patch, shared so the
+ * load start and the field can never land the day in
+ * different states: with a scanner total on the day, parcels
+ * take the count, SPRs take the remainder of the total, and
+ * the split is marked entered; with no total yet, only
+ * parcels moves, exactly as a parcels-only field entry does.
+ * The count REPLACES (the .69 latest-total rule), never
+ * adds. The scanner total itself is never in the patch: it
+ * is the scanner's number, SPRs derive from it, and writing
+ * the load count into it would corrupt the split.
+ */
+export function parcelsPatchForLoadCount(inputs, count) {
+  const parcels = Math.max(0, Math.round(num(count)));
+  const scannerTotal = Math.max(0, Math.round(num(inputs?.scannerTotal)));
+  if (scannerTotal > 0) {
+    return {
+      parcels,
+      sprs: Math.max(0, scannerTotal - parcels),
+      packagesManuallyUpdated: true,
+    };
+  }
+  return { parcels };
+}

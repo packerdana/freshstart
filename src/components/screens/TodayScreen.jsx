@@ -63,7 +63,7 @@ import { findOrphanedStreetDays } from '../../services/recoveredDayService';
 import { orphanSnoozeKey, isOrphanSnoozed } from '../../utils/recoveredDay';
 import { loadSetupProfile, saveSetupProfile, blankSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { activeDayFlags, applyFlagToggle, canAddDayFlag, isUsuallyOn, WEEKDAY_LABELS, DAY_FLAG_NAME_MAX } from '../../utils/dayFlags';
-import { learnedSprShare, autoSplitPackages, normalizeSprHandling, splitSourceFor } from '../../utils/sprSplit';
+import { learnedSprShare, autoSplitPackages, normalizeSprHandling, splitSourceFor, parcelsPatchForLoadCount } from '../../utils/sprSplit';
 
 /** @param {{ onOpenWaypoints?: () => void }} [props] */
 export default function TodayScreen({ onOpenWaypoints } = {}) {
@@ -1297,10 +1297,28 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  const handleOfficeStartLoadTruck = () => {
+  const handleOfficeStartLoadTruck = async () => {
     const count = parseInt(officePackageCount, 10);
-    if (startLoadTruck(count)) {
+    if (await startLoadTruck(count)) {
       setOfficePackageCount('');
+      // Load count -> Morning Inputs parcels (build .90,
+      // checklist item 90, Dana, Dec 29, 2026): the count
+      // typed at the truck is the Parcels number under
+      // Morning Inputs, so starting a load writes it there
+      // too, one entry instead of two. The patch is the
+      // Parcels field's own patch (utils/sprSplit) and it
+      // rides the field's own save path, updateTodayInputs
+      // plus the volumes autosave, so the day's row, the
+      // frozen-capture inputs, and the street model's
+      // parcel volume all read the one number. A second
+      // load replaces it with the new total (the .69 rule).
+      // The Timers door does the same from its own start
+      // handler. Nothing writes back the other way: a hand
+      // edit in Morning Inputs stands until the next load
+      // start, which is the carrier's own fresh entry.
+      const patch = parcelsPatchForLoadCount(todayInputs, count);
+      updateTodayInputs(patch);
+      scheduleVolumesAutosave({ ...todayInputs, ...patch });
     }
   };
 

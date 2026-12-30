@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.90',
+    date: 'December 29, 2026',
+    title: 'Your load count fills in Parcels for you',
+    bullets: [
+      'Type your package count once. When you start Load Truck, the count you enter now also becomes your Parcels number under Morning Inputs, so the same count never gets typed in two places.',
+      'It works from either Load Truck card, the one on the Office page or the one on the Timers tab. Load a second time and enter the new total, and Parcels updates to that new total.',
+      'Your scanner total is not touched, and SPRs still come off it the usual way. Adjust Parcels by hand afterward and your number stands, until the next time you start a load.',
+    ],
+  },
+  {
     id: '2026.12.89',
     date: 'December 29, 2026',
     title: 'One set of buttons while the 744 runs',

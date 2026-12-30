@@ -10,6 +10,9 @@ import useRouteStore from '../../stores/routeStore';
 import useAuthStore from '../../stores/authStore';
 import { getLocalDateString } from '../../utils/time';
 import { hasLoadSessionToday } from '../../utils/loadDay';
+import { parcelsPatchForLoadCount } from '../../utils/sprSplit';
+import { getTodayRouteHistory } from '../../services/routeHistoryService';
+import { upsertTodayVolumes, todayVolumesPayload } from '../../services/todayVolumesService';
 import { matchEventForTodaysBreaksEntry } from '../../utils/timerVoid';
 
 /** @param {{ onOpenToday?: () => void }} [props] */
@@ -181,10 +184,73 @@ export default function BreaksScreen({ onOpenToday } = {}) {
     { id: 'other', label: 'Other', icon: '⏸️', countDown: false },
   ];
 
-  const handleStartLoadTruck = () => {
+  // Load count -> Morning Inputs parcels (build .90, checklist
+  // item 90, Dana, Dec 29, 2026): the count typed at the truck
+  // IS the Parcels number under Morning Inputs, so a load start
+  // writes it there too, one entry instead of two. The Office
+  // door does the same through TodayScreen's volumes autosave,
+  // but that screen is unmounted while this tab is up, so this
+  // write-through follows the Waypoints sideways toggle's
+  // shape: update the store at once, then upsert the day's full
+  // volumes row. When the store holds no volumes yet, the
+  // effective inputs merge over the saved row first, so the
+  // write can never zero out a field it did not mean to touch
+  // (a frozen morning capture rides dailyLog through untouched;
+  // the patch itself never names it). The patch is the Parcels
+  // field's own patch (utils/sprSplit), so both doors land the
+  // day in the state the field would have, and a second load
+  // replaces the count with the new total (the .69 rule).
+  const syncLoadCountToParcels = async (count) => {
+    const routeState = useRouteStore.getState();
+    const routeId = routeState.currentRouteId;
+    if (!routeId) return;
+    const todayKey = getLocalDateString();
+    try {
+      const inputs = routeState.todayInputs || {};
+      const localHasVolumes = ['dps', 'flats', 'letters', 'parcels', 'sprs']
+        .some((k) => Number(inputs[k] || 0) > 0);
+      let effective = inputs;
+      if (!localHasVolumes) {
+        const rh = await getTodayRouteHistory(routeId, todayKey).catch(() => null);
+        if (rh) {
+          effective = {
+            ...inputs,
+            dps: rh.dps ?? inputs.dps,
+            flats: rh.flats ?? inputs.flats,
+            letters: rh.letters ?? inputs.letters,
+            parcels: rh.parcels ?? inputs.parcels,
+            sprs: rh.sprs ?? inputs.sprs,
+            scannerTotal: rh.scannerTotal ?? inputs.scannerTotal,
+            packagesManuallyUpdated: rh.splitSource === 'entered',
+            safetyTalk: rh.safetyTalk ?? inputs.safetyTalk,
+            hasBoxholder: rh.hasBoxholder ?? inputs.hasBoxholder,
+            boxholderCount: rh.boxholderCount ?? inputs.boxholderCount,
+            casedBoxholder: rh.casedBoxholder ?? inputs.casedBoxholder,
+            casedBoxholderType: rh.casedBoxholderType ?? inputs.casedBoxholderType,
+            casedBoxholderCount: rh.casedBoxholderCount ?? inputs.casedBoxholderCount,
+            curtailedLetters: rh.curtailedLetters ?? inputs.curtailedLetters,
+            curtailedFlats: rh.curtailedFlats ?? inputs.curtailedFlats,
+            dailyLog: rh.dailyLog ?? inputs.dailyLog,
+            dayFlags: Array.isArray(rh.dayFlags) && rh.dayFlags.length ? rh.dayFlags : inputs.dayFlags,
+          };
+        }
+      }
+      const nextInputs = { ...effective, ...parcelsPatchForLoadCount(effective, count) };
+      routeState.updateTodayInputs(nextInputs);
+      await upsertTodayVolumes(todayVolumesPayload(routeId, todayKey, nextInputs));
+    } catch (e) {
+      // Non-fatal: the store already carries the count, and
+      // the next volumes autosave from the Office tab writes
+      // the full row with it.
+      console.warn('[Breaks] Load-count parcels sync failed:', e?.message || e);
+    }
+  };
+
+  const handleStartLoadTruck = async () => {
     const count = parseInt(packageCount, 10);
-    if (startLoadTruck(count)) {
+    if (await startLoadTruck(count)) {
       setPackageCount('');
+      await syncLoadCountToParcels(count);
     }
   };
 
