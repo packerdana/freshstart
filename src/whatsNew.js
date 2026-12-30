@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.91',
+    date: 'December 29, 2026',
+    title: 'Start Route lands you on the Street page',
+    bullets: [
+      'Tap Start Route, tap OK on the snapshot, and you are on the Street page, where your stops are. Your street clock is running in the slim line at the top.',
+      'It works the same from the load fork: finish loading, choose Out to the street, and OK puts you on the Street page.',
+      'Start 744 and End Tour still land on their timers on the Office page, the way they did. Only the street start moved.',
+    ],
+  },
+  {
     id: '2026.12.90',
     date: 'December 29, 2026',
     title: 'Your load count fills in Parcels for you',

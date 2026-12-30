@@ -91,7 +91,7 @@ for (const [name, body] of [
 /* ---- The street arm runs Start Route whole, pop-up kept ---- */
 
 const officeStreet = bodyOf(today, 'const handleLoadForkStreet');
-assert.ok(officeStreet.includes('streetLandingArmedRef.current = true;'), 'the Office street arm arms the Street-page landing');
+assert.ok(!officeStreet.includes('streetLandingArmedRef'), 'the Office street arm arms nothing (build .91: the Street landing is the default)');
 assert.ok(officeStreet.includes('handleStartRoute();'), 'the Office street arm runs the existing Start Route machinery');
 assert.ok(!officeStreet.includes('setStartRoutePopup'), 'the Office street arm does not touch the snapshot pop-up: it is kept, not skipped');
 
@@ -108,19 +108,20 @@ assert.ok(app.includes('<BreaksScreen onOpenToday={() => setActiveTab(\'today\')
 assert.equal(FORK_START_ROUTE_FLAG, 'rw-fork-start-route');
 assert.ok(FORK_START_ROUTE_MAX_AGE_MS > 0 && FORK_START_ROUTE_MAX_AGE_MS <= 300000, 'the handoff flag is honored only while fresh');
 
-// The Office page consumes the flag once, arms the landing,
-// and runs the same machinery.
+// The Office page consumes the flag once and runs the same
+// machinery. (Build .91 deleted the landing arming this block
+// used to pin: every Start Route lands on the Street page.)
 const consumeAt = today.indexOf('sessionStorage.getItem(FORK_START_ROUTE_FLAG)');
 assert.ok(consumeAt > 0, 'the Office page consumes the handoff flag on mount');
 const consumeBlock = today.slice(consumeAt, consumeAt + 700);
 assert.ok(consumeBlock.includes('FORK_START_ROUTE_MAX_AGE_MS'), 'a stale flag is dropped, never acted on');
-assert.ok(consumeBlock.includes('streetLandingArmedRef.current = true;'), 'the consumed handoff arms the Street-page landing');
+assert.ok(!consumeBlock.includes('streetLandingArmedRef'), 'the consumed handoff arms nothing (build .91)');
 assert.ok(consumeBlock.includes('handleStartRoute();'), 'the consumed handoff runs Start Route');
 
-// The armed landing leaves the strip flag for the Street page.
+// The landing leaves the strip flag for the Street page.
 const landingAt = today.indexOf('const landFromStartRoute');
 const landingBody = today.slice(landingAt, today.indexOf('};', landingAt));
-assert.ok(landingBody.includes('sessionStorage.setItem(FOCUS_STREET_STRIP_FLAG, \'1\')'), 'the fork-path landing leaves the strip flag');
+assert.ok(landingBody.includes('sessionStorage.setItem(FOCUS_STREET_STRIP_FLAG, \'1\')'), 'the landing leaves the strip flag');
 assert.equal(FOCUS_STREET_STRIP_FLAG, 'rw-focus-street-strip');
 
 /* ---- The 721 does NOT start at the Load Truck tap ---- */
@@ -151,7 +152,7 @@ assert.ok(breaks.includes('Load time folds into your 721 total; the street clock
 
 /* ---- What's New ---- */
 
-assert.equal(RELEASES[0].id, '2026.12.90', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.91', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.88');
 const text = own.bullets.join(' ');
 assert.ok(text.includes('back to casing') && text.includes('out to the street'), 'the release names the fork');

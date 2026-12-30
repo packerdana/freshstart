@@ -157,7 +157,7 @@ assert.ok(storeStart.includes('if (!packageCount || packageCount <= 0)'), 'the s
 
 /* ---- What's New ---- */
 
-assert.equal(RELEASES[0].id, '2026.12.90', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.91', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.90');
 assert.ok(own, 'the 2026.12.90 release entry is in the list');
 assert.ok(own.bullets.some((b) => b.includes('Parcels')), 'the release notes name the Parcels fill-in');

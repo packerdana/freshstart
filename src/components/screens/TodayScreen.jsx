@@ -342,24 +342,23 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     return () => clearTimeout(timer);
   }, []);
 
-  // Stop Loading fork landing (build .88, checklist item 86).
-  // Armed only by the fork's street arm, this one Start Route
-  // lands on the Street page instead of the Office street
-  // timer: Dana's ruling, Dec 29, 2026, making the fork path
-  // the scoped exception to .86's Office-timer landing (every
-  // other Start Route keeps it), with the snapshot pop-up kept
-  // on the fork path too. landFromStartRoute is the single
-  // place that decides, called from the pop-up's OK and from
-  // the restart branch.
-  const streetLandingArmedRef = useRef(false);
+  // Start Route landing (build .91, checklist item 92).
+  // EVERY Start Route lands on the Street page: the tap means
+  // "I am now on the street," so the carrier's eyes go to the
+  // street tab, with the rw-focus-street-strip flag left for
+  // the .88 slim strip's amber ring. Dana's ruling, Dec 29,
+  // 2026 night call, reversing .86's Office-timer landing for
+  // Start Route only (Start 744 and End Tour still land on
+  // their Office timers below). Build .88 first shipped this
+  // landing as the Stop Loading fork's scoped exception, armed
+  // one start at a time; .91 makes the exception the rule and
+  // deletes the arming, so the fork path and the regular path
+  // land identically. landFromStartRoute is the single place
+  // that decides, called from the pop-up's OK and from the
+  // restart branch.
   const landFromStartRoute = () => {
-    if (streetLandingArmedRef.current) {
-      streetLandingArmedRef.current = false;
-      try { sessionStorage.setItem(FOCUS_STREET_STRIP_FLAG, '1'); } catch {}
-      if (onOpenWaypoints) onOpenWaypoints();
-      return;
-    }
-    focusStreetTimer();
+    try { sessionStorage.setItem(FOCUS_STREET_STRIP_FLAG, '1'); } catch {}
+    if (onOpenWaypoints) onOpenWaypoints();
   };
 
   // Timer landing (build .86, checklist item 83; Dana, Dec 29,
@@ -368,11 +367,11 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // screen IS the Office page, so a tap here lands by scrolling
   // the timer card into view and flashing the amber ring, the
   // rw-focus-744 treatment: focusTimerTarget does that for the
-  // in-page taps (called from handleStartRoute, the Start Route
-  // pop-up's OK, and handleStartPmOffice), and the three effects
-  // below consume the matching sessionStorage flag when a tap
-  // started on another screen and this page mounted fresh, the
-  // same handoff pattern as rw-focus-744.
+  // in-page taps (Start 744 and End Tour since build .91 took
+  // Start Route to the Street page instead), and the three
+  // effects below consume the matching sessionStorage flag
+  // when a tap started on another screen and this page mounted
+  // fresh, the same handoff pattern as rw-focus-744.
   const focusTimerTarget = (id, setHighlight) => {
     setTimeout(() => {
       const el = document.getElementById(id);
@@ -1148,12 +1147,12 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         if (preRouteLoadingMinutes > 0) {
           useRouteStore.getState().setPreRouteLoadingMinutes(0);
         }
-        // A restart lands on the running street timer too
-        // (build .86, checklist item 83); no pop-up on this path,
-        // so the landing happens right here. (The fork's street
-        // arm never reaches this branch: the load card is gated
-        // to before the first start. landFromStartRoute still
-        // honors an armed Street landing if one is ever set.)
+        // A restart lands on the Street page too (build
+        // .91, checklist item 92: every Start Route lands
+        // there); no pop-up on this path, so the landing
+        // happens right here. (The fork's street arm never
+        // reaches this branch: the load card is gated to
+        // before the first start.)
         landFromStartRoute();
         return;
       }
@@ -1216,16 +1215,15 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     }
   };
 
-  // Start Route pop-up OK: close it and land on the running
-  // street timer on this (Office) page (build .86, checklist
-  // item 83). Through build .85 this went straight to the Street
-  // screen (Dana's Dec 27, 2026 ruling); on Dec 29, 2026 Dana
-  // replaced it: Start Route, Start 744, and End Tour taps go
-  // right to the timer on the Office page.
+  // Start Route pop-up OK: close it and land on the Street
+  // page (build .91, checklist item 92). Through build .85
+  // this went straight to the Street screen (Dana's Dec 27,
+  // 2026 ruling); build .86 replaced it with the Office
+  // street timer; on the Dec 29, 2026 night call Dana
+  // reversed .86 for Start Route: OK lands on the Street
+  // page every time, like the fork path has since .88.
   const handleStartRoutePopupOk = () => {
     setStartRoutePopup(null);
-    // .86 landing, or the fork path's Street-page landing when
-    // the Stop Loading fork armed it (build .88, item 86).
     landFromStartRoute();
   };
 
@@ -1234,9 +1232,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // fork's question. The casing arm is the load end that
   // already happened and nothing more (morning office time is
   // derived; nothing needs to start for casing to count). The
-  // street arm arms the Street-page landing and runs Start
-  // Route whole, snapshot pop-up included (Dana's rulings,
-  // Dec 29, 2026).
+  // street arm runs Start Route whole, snapshot pop-up
+  // included (Dana's rulings, Dec 29, 2026); its landing is
+  // the Street page, which since build .91 is where every
+  // Start Route lands, so the arm needs no special marking.
   const handleOfficeEndLoadTruck = async () => {
     // Pass routeStore so loading time is saved for 721 street time.
     await endLoadTruck(authUser?.id, useRouteStore);
@@ -1249,7 +1248,6 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
 
   const handleLoadForkStreet = () => {
     setShowLoadFork(false);
-    streetLandingArmedRef.current = true;
     handleStartRoute();
   };
 
@@ -1269,7 +1267,6 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     const tappedAt = Number(raw) || 0;
     if (!tappedAt || Date.now() - tappedAt > FORK_START_ROUTE_MAX_AGE_MS) return;
     if (routeStarted) return;
-    streetLandingArmedRef.current = true;
     handleStartRoute();
   }, []);
 
