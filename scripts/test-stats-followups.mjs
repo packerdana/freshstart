@@ -59,7 +59,7 @@ assert.ok(RELEASES.some((r) => r.id === '2026.12.52'), 'What\'s New carries the 
 const statsScreen = read('src/components/screens/StatsScreen.jsx');
 const panelScreen = read('src/components/screens/RouteStatsScreen.jsx');
 const panelStats = read('src/utils/routePanelStats.js');
-assert.ok(panelScreen.includes('computeAverageTimes } from \'../../utils/routePanelStats\''),
+assert.ok(panelScreen.includes('computeAverageTimes, computeAverageOvertime, routeDayDonutSlices } from \'../../utils/routePanelStats\''),
   'the panel imports the shared composition from routePanelStats');
 assert.ok(panelScreen.includes('computeAverageTimes(rows, {'),
   'the panel runs the shared composition on its route rows');

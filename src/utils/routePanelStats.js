@@ -11,7 +11,7 @@
 // street-reset stamp, and its own recorded helping by date.
 
 import { helpAdjustedStreetMinutes, meanOfUsable } from './assistance.js';
-import { bestPerformanceDay } from './routeStats.js';
+import { bestPerformanceDay, usablePaidDays, PAID_DAY_MINUTES } from './routeStats.js';
 import { isBeforeRouteChange } from './routeChange.js';
 import { isSalvagedDay } from './recoveredDay.js';
 import { typicalPmOfficeMinutes } from './paidCrossings.js';
@@ -206,4 +206,46 @@ export function computeAverageTimes(history, { streetResetDate = null, offRouteM
     total: total == null ? null : Math.round(total),
     lunchDeductedMinutes: Math.round(lunchAvg),
   };
+}
+
+// The route-day donut (checklist item 107, build .104): the three
+// parts of the composition above, in display order, each with its
+// share of the day. The values ARE the composition's figures
+// (am722, street721, pm744Used), read off the object
+// computeAverageTimes returned: no second computation of any of
+// them, so the chart can never disagree with the tiles under it.
+// Null when there is no composition or no street figure (a changed
+// route with no post-change street day yet): the panel then shows
+// its still-learning or no-street-days wording instead of a chart.
+export function routeDayDonutSlices(times) {
+  if (!times || times.street721 == null || times.total == null) return null;
+  const parts = [
+    { key: 'office', label: 'AM office', minutes: times.am722 },
+    { key: 'street', label: 'Street time', minutes: times.street721 },
+    { key: 'pm', label: 'PM office', minutes: times.pm744Used },
+  ];
+  const total = parts.reduce((s, p) => s + p.minutes, 0);
+  if (!(total > 0)) return null;
+  return parts.map((p) => ({ ...p, share: p.minutes / total }));
+}
+
+// Average overtime per day for the donut's center (checklist item
+// 107, build .104), from the pay path and nothing else: the days
+// are usablePaidDays over the panel's loaded rows (the same pool
+// the workweek card and Hours by week read, paidHoursMinutesOfDay
+// and all its rulings: the clock anchor, the short-day fill, the
+// recovered and salvaged branches), and a day's overtime is its
+// paid minutes past a straight eight (PAID_DAY_MINUTES), the split
+// summarizeWorkweek makes. Days at or under eight count zero: the
+// average is per day over the whole pool, not per long day. NOT
+// the stats summary's avgOvertime above: that one is raw minutes
+// past the route's tour length off the piece sums, a different
+// figure with a different job (the Overview card). Null when the
+// pool is empty.
+export function computeAverageOvertime(history, { lunchMinutes = 30, offRouteMap = {} } = {}) {
+  if (!history || history.length === 0) return null;
+  const usable = usablePaidDays(history, new Date(), lunchMinutes, offRouteMap);
+  if (usable.length === 0) return null;
+  const total = usable.reduce((s, d) => s + Math.max(0, d.paidMinutes - PAID_DAY_MINUTES), 0);
+  return { avgOvertime: Math.round(total / usable.length), days: usable.length };
 }

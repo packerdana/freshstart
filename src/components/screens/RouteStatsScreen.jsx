@@ -5,7 +5,7 @@ import Card from '../shared/Card';
 import { getRouteHistory } from '../../services/routeHistoryService';
 import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate } from '../../utils/offRoute';
-import { computeRouteStatsSummary, computeAverageTimes } from '../../utils/routePanelStats';
+import { computeRouteStatsSummary, computeAverageTimes, computeAverageOvertime, routeDayDonutSlices } from '../../utils/routePanelStats';
 import { formatMinutesAsTime, parseLocalDate } from '../../utils/time';
 import { MIN_DAYS_FOR_MODEL, getRouteImpactSummary } from '../../services/perRouteModelService';
 import { listDayFlags } from '../../services/dayFlagsService';
@@ -27,6 +27,13 @@ function formatDurationMinutes(totalMinutes) {
   if (h <= 0) return `${m}m`;
   return `${h}h ${m}m`;
 }
+
+// The route-day donut's slice colors (checklist item 107): the
+// app's own accents, one per part, far enough apart to tell at a
+// glance on the light cards and the dark gradient cards alike.
+// Color is never the only carrier: the legend names every part
+// with its minutes and its share of the day.
+const DONUT_COLORS = { office: '#4F46E5', street: '#16A34A', pm: '#D97706' };
 
 // Per-route Stats panel (checklist item 102, Build 1; team memo
 // team-review-route-stats-and-history-tab-2026-12-30.md). Opened
@@ -89,6 +96,21 @@ export default function RouteStatsScreen({ route, onBack, todayInputs = null, is
       streetResetDate: route?.streetResetDate ?? null,
       offRouteMap,
       lunchMinutes: Number(route?.lunchDuration ?? 30) || 0,
+    });
+  }, [rows, route, offRouteMap]);
+
+  // The route-day donut (checklist item 107, build .104): slices
+  // read straight off the composition above, and the center figure
+  // is the pay path's average overtime over the same loaded rows
+  // (utils/routePanelStats.js). The donut is a drawing of the
+  // tiles, not a new set of numbers.
+  const donutSlices = useMemo(() => (times ? routeDayDonutSlices(times) : null), [times]);
+
+  const donutOvertime = useMemo(() => {
+    if (!rows) return null;
+    return computeAverageOvertime(rows, {
+      lunchMinutes: Number(route?.lunchDuration ?? 30) || 0,
+      offRouteMap,
     });
   }, [rows, route, offRouteMap]);
 
@@ -286,6 +308,13 @@ export default function RouteStatsScreen({ route, onBack, todayInputs = null, is
 
   const learning = (count) => count < MIN_DAYS_FOR_MODEL;
 
+  // The donut draws all three parts at once, so it waits for the
+  // slowest of them: it is still learning while either count the
+  // parts stand on (the composition's days, its street days) is
+  // under the floor, and the line below names the smaller count,
+  // the one actually holding the chart back.
+  const donutLearning = times != null && (learning(times.days) || learning(times.streetDays));
+
   return (
     <div className="p-4 max-w-4xl mx-auto pb-20">
       <button
@@ -315,6 +344,91 @@ export default function RouteStatsScreen({ route, onBack, todayInputs = null, is
         </Card>
       ) : (
         <>
+          {/* The route-day donut (checklist item 107, build .104):
+              the visual summary of the tiles below, drawn from
+              their own figures. Overtime is not a slice: it is
+              time past eight already inside the street and PM
+              minutes, so it sits in the center (Dana's ruling,
+              Dec 30, 2026). On a route with no logged days this
+              card does not render at all: times is null and the
+              panel's empty state below stands. */}
+          {times && (
+            <Card className="mt-6">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="font-bold text-gray-900">Your route day</h3>
+                <span className="text-sm text-gray-600">{times.days} days</span>
+              </div>
+              {donutLearning ? (
+                <p className="text-base font-semibold text-gray-700">
+                  still learning, {Math.min(times.days, times.streetDays)} of {MIN_DAYS_FOR_MODEL} days
+                </p>
+              ) : donutSlices ? (
+                <>
+                  <div className="flex items-center gap-4">
+                    <div className="relative shrink-0" style={{ width: 148, height: 148 }}>
+                      <svg viewBox="0 0 120 120" className="block w-full h-full">
+                        <g transform="rotate(-90 60 60)">
+                          {(() => {
+                            const C = 2 * Math.PI * 48;
+                            let acc = 0;
+                            return donutSlices.map((p) => {
+                              const len = p.share * C;
+                              const seg = Math.max(0, len - 1.5);
+                              const el = (
+                                <circle
+                                  key={p.key}
+                                  cx="60"
+                                  cy="60"
+                                  r="48"
+                                  fill="none"
+                                  stroke={DONUT_COLORS[p.key]}
+                                  strokeWidth="16"
+                                  strokeDasharray={`${seg} ${C - seg}`}
+                                  strokeDashoffset={-acc}
+                                />
+                              );
+                              acc += len;
+                              return el;
+                            });
+                          })()}
+                        </g>
+                      </svg>
+                      <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-4">
+                        <p className="text-[11px] font-medium text-gray-500 leading-tight">Avg overtime</p>
+                        <p className="text-lg font-bold text-gray-900 leading-tight">
+                          {donutOvertime ? formatDurationMinutes(donutOvertime.avgOvertime) : '--'}
+                        </p>
+                        <p className="text-[11px] text-gray-500 leading-tight">per day</p>
+                      </div>
+                    </div>
+                    <div className="flex-1 space-y-2">
+                      {donutSlices.map((p) => (
+                        <div key={p.key} className="flex items-center gap-2">
+                          <span
+                            className="inline-block w-3 h-3 rounded-sm shrink-0"
+                            style={{ backgroundColor: DONUT_COLORS[p.key] }}
+                          />
+                          <span className="text-sm text-gray-700 flex-1">{p.label}</span>
+                          <span className="text-sm font-bold text-gray-900">{p.minutes}m</span>
+                          <span className="text-sm text-gray-500 w-10 text-right">{Math.round(p.share * 100)}%</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <p className="text-xs text-gray-500 mt-3">
+                    Overtime is part of the street and PM office time, so it sits in the middle
+                    instead of getting its own slice.
+                    {donutOvertime
+                      ? ` Figured over your ${donutOvertime.days} paid ${donutOvertime.days === 1 ? 'day' : 'days'}.`
+                      : ''}
+                  </p>
+                </>
+              ) : (
+                <p className="text-sm font-semibold text-gray-700">No street days since the change yet</p>
+              )}
+            </Card>
+          )}
+
           <Card className="mt-6">
             <div className="grid grid-cols-2 gap-3">
               <div className="bg-gray-50 rounded-lg p-4">

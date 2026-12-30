@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.104',
+    date: 'December 30, 2026',
+    title: 'Your route day, in a picture',
+    bullets: [
+      'Open a route\'s Stats from the Routes tab and the panel now starts with a donut chart of your average day: AM office, street time, and PM office, each in its own color and named in a legend with its minutes and its share of the day.',
+      'Your average overtime per day sits in the middle of the donut. Overtime is part of the street and PM office time, so it does not get its own slice. A slice would count those minutes twice.',
+      'The chart draws the same averages the panel already showed, over the same days. Your pay and your morning number did not change.',
+    ],
+  },
+  {
     id: '2026.12.103',
     date: 'December 30, 2026',
     title: 'A tidy-up under the hood',
