@@ -10,6 +10,15 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.87',
+    date: 'December 29, 2026',
+    bullets: [
+      'Fixed a stop that vanished. A stop you added by hand in the evening could get stamped with tomorrow\'s date by the server clock, so it fell off today\'s list until morning. A stop you add today is on today\'s list now, and it stays there.',
+      'A brand-new route gets its starter stops. Open a new route\'s stops and the four starters are there: Leave Post Office, 1st Stop, Last Stop, and Return to Post Office. Typing your mail counts in first no longer talks the app out of loading them.',
+      'Routes you already run are untouched. Your saved stops load the same as always, and no starter stops are invented for a route that already has finished days.',
+    ],
+  },
+  {
     id: '2026.12.86',
     date: 'December 29, 2026',
     bullets: [

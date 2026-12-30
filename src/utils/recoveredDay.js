@@ -240,6 +240,17 @@ export function hasCompletionSave(day) {
 }
 
 /**
+ * The set-level form, for a caller holding a route's whole
+ * history (build .87, checklist item 85): true when ANY row
+ * carries a completion save. A route whose rows are all
+ * unresolved volumes-autosave rows has no saved day yet, which
+ * is what keeps it brand-new in the anchor-seeding test.
+ */
+export function hasAnyCompletionSave(rows) {
+  return (rows || []).some((row) => hasCompletionSave(row));
+}
+
+/**
  * The second detection branch (2026.12.85): group CLOSED 721
  * rows into unsaved street days, one entry per (route, date),
  * oldest first. A day lands here when its street time was

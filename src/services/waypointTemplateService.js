@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { getLocalDateString } from '../utils/time';
+import { hasAnyCompletionSave } from '../utils/recoveredDay';
 import {
   ANCHOR_WAYPOINTS,
   findTemplateMatch,
@@ -220,11 +221,15 @@ const ensureInFlight = new Map();
  * 1. Today already has rows -> return them, touch nothing.
  * 2. Route has a saved set -> load it for today.
  * 3. Brand-new route ONLY (no saved set, no waypoint rows on any date,
- *    no route history) -> create the 4 anchors as the saved set, then
- *    load them for today.
- * 4. Anything else (history or old waypoints, but no saved set) -> leave
- *    it alone. An established route never gets anchors invented for it
- *    just because today is empty.
+ *    and no completion-saved day in its history) -> create the 4
+ *    anchors as the saved set, then load them for today. A history
+ *    row with no completion save is only the volumes autosave
+ *    (build .87, checklist item 85): selecting a new route writes
+ *    one for today before this check runs, so it never counts as
+ *    history here.
+ * 4. Anything else (a saved day or old waypoints, but no saved set) ->
+ *    leave it alone. An established route never gets anchors
+ *    invented for it just because today is empty.
  *
  * Concurrent/double-effect calls for a route share one in-flight run, and
  * instantiateTemplates re-checks today before inserting.
@@ -252,14 +257,21 @@ export const ensureRouteWaypointsForToday = (routeId) => {
       return { waypoints, templates, createdAnchors: false };
     }
 
-    const [{ data: anyWaypoint, error: wpError }, { data: anyHistory, error: histError }] =
+    const [{ data: anyWaypoint, error: wpError }, { data: historyRows, error: histError }] =
       await Promise.all([
         supabase.from('waypoints').select('id').eq('route_id', routeId).limit(1),
-        supabase.from('route_history').select('id').eq('route_id', routeId).limit(1),
+        supabase
+          .from('route_history')
+          .select('id, actual_clock_out, daily_log')
+          .eq('route_id', routeId),
       ]);
     if (wpError) throw wpError;
     if (histError) throw histError;
-    if ((anyWaypoint && anyWaypoint.length > 0) || (anyHistory && anyHistory.length > 0)) {
+    // The whole history is read, not one row: the route is
+    // established only when some row carries a completion save
+    // (the .85 test in utils/recoveredDay). Autosave-only rows
+    // leave it brand-new, so the anchors below still seed.
+    if ((anyWaypoint && anyWaypoint.length > 0) || hasAnyCompletionSave(historyRows)) {
       return { waypoints: [], templates: [], createdAnchors: false };
     }
 
