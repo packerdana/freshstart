@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabase';
-import { getLocalDateString } from '../utils/time';
+import { getLocalDateString, withLocalDateIfMissing } from '../utils/time';
 import { fetchRestJSON, getAccessTokenFromStorage, restWrite, withTimeout } from './supabaseRestFallback';
 
 // Stop names are saved trimmed (build .70, Dec 28, 2026): a stray
@@ -53,7 +53,13 @@ export const getWaypointsForRoute = async (routeId, date = null) => {
 };
 
 export const createWaypoint = async (waypointDataRaw) => {
-  const waypointData = trimAddress(waypointDataRaw);
+  // Stamp the local date when the caller sent none (build .87,
+  // checklist item 84): left to the table's CURRENT_DATE default,
+  // an evening add lands on tomorrow's date and vanishes from
+  // today's list. Stamped once, here, so the supabase-js insert
+  // and the REST fallback carry the same row. An explicit date
+  // (the setup modal, template loading) is respected unchanged.
+  const waypointData = withLocalDateIfMissing(trimAddress(waypointDataRaw));
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
   const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 
@@ -272,7 +278,11 @@ export const removeDuplicateWaypoints = async (routeId, date = null) => {
 };
 
 export const bulkCreateWaypoints = async (waypointsRaw) => {
-  const waypoints = (waypointsRaw || []).map(trimAddress);
+  // Same date rule as createWaypoint, per row (build .87): the
+  // recovery path passes an explicit date on every row and keeps
+  // it; a dateless row is for today and gets the local date
+  // instead of the database's UTC one.
+  const waypoints = (waypointsRaw || []).map(trimAddress).map((row) => withLocalDateIfMissing(row));
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
   const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
 

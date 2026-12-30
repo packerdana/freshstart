@@ -14,6 +14,8 @@ import Reason3996Modal from '../shared/Reason3996Modal';
 import { confidenceToMinutes } from '../../utils/predictionConfidence';
 import { createLatestRunGuard } from '../../utils/latestRunGuard';
 import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCapture';
+import { finalStopCompleted, finishForkVisible } from '../../utils/finishCard';
+import { getWaypointsForRoute } from '../../services/waypointsService';
 import { buildStartRouteSnapshot } from '../../utils/startRouteSnapshot';
 import { resolveCompletionClockOut } from '../../utils/completionClockOut';
 import { applyExpectedTimeRolloverSanity } from '../../utils/liveExpected';
@@ -117,6 +119,26 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   const [date, setDate] = useState(new Date());
   const [showCompletionDialog, setShowCompletionDialog] = useState(false);
   const [highlight744, setHighlight744] = useState(false);
+  // Timer landing highlights (build .86, checklist item 83): the
+  // amber ring on the card a Start Route / Start 744 / End Tour
+  // tap lands the carrier on, same treatment as highlight744.
+  const [highlightStreet, setHighlightStreet] = useState(false);
+  const [highlightPmOffice, setHighlightPmOffice] = useState(false);
+  const [highlightEndTour, setHighlightEndTour] = useState(false);
+  // Which timer the Work Off Route modal pauses when it starts
+  // (build .86, checklist item 82): 'street' from the street-side
+  // buttons (the original 721 pause), 'pmOffice' from the PM
+  // office card's button (pause the running 744 instead).
+  const [workOffRouteTarget, setWorkOffRouteTarget] = useState('street');
+  // Finish fork (build .83 as a once-a-day card, checklist item 79;
+  // revised to Dana's fork in build .84, checklist item 80): the
+  // fork is a state, not a notification. On every landing this
+  // screen reads today's stops and today's history row: the fork
+  // stands whenever the final stop is completed, the day is not
+  // yet saved, and no 744 is running (utils/finishCard holds the
+  // rule). No per-day memory anywhere.
+  const [finalStopDone, setFinalStopDone] = useState(false);
+  const [daySaved, setDaySaved] = useState(false);
 
   // Expected time sanity: if the predicted return time appears to be "yesterday" (common after midnight),
   // roll it forward by +24h in the UI. Banner offers a one-tap reset to the raw route prediction.
@@ -300,6 +322,102 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     }, 350);
     return () => clearTimeout(timer);
   }, []);
+
+  // Timer landing (build .86, checklist item 83; Dana, Dec 29,
+  // 2026: "when we hit Start Route or End Tour or Start 744, I
+  // want it to go right to the timer on the office page"). This
+  // screen IS the Office page, so a tap here lands by scrolling
+  // the timer card into view and flashing the amber ring, the
+  // rw-focus-744 treatment: focusTimerTarget does that for the
+  // in-page taps (called from handleStartRoute, the Start Route
+  // pop-up's OK, and handleStartPmOffice), and the three effects
+  // below consume the matching sessionStorage flag when a tap
+  // started on another screen and this page mounted fresh, the
+  // same handoff pattern as rw-focus-744.
+  const focusTimerTarget = (id, setHighlight) => {
+    setTimeout(() => {
+      const el = document.getElementById(id);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setHighlight(true);
+        setTimeout(() => setHighlight(false), 2600);
+      }
+    }, 350);
+  };
+  const focusStreetTimer = () => focusTimerTarget('today-street-timer', setHighlightStreet);
+  const focusPmOfficeTimer = () => focusTimerTarget('today-pm-office-timer', setHighlightPmOffice);
+  const focusEndTourTarget = () => focusTimerTarget('today-end-tour', setHighlightEndTour);
+
+  useEffect(() => {
+    let wanted = null;
+    try { wanted = sessionStorage.getItem('rw-focus-street'); } catch {}
+    if (!wanted) return;
+    try { sessionStorage.removeItem('rw-focus-street'); } catch {}
+    focusStreetTimer();
+  }, []);
+
+  useEffect(() => {
+    let wanted = null;
+    try { wanted = sessionStorage.getItem('rw-focus-pm-office'); } catch {}
+    if (!wanted) return;
+    try { sessionStorage.removeItem('rw-focus-pm-office'); } catch {}
+    focusPmOfficeTimer();
+  }, []);
+
+  useEffect(() => {
+    let wanted = null;
+    try { wanted = sessionStorage.getItem('rw-focus-end-tour'); } catch {}
+    if (!wanted) return;
+    try { sessionStorage.removeItem('rw-focus-end-tour'); } catch {}
+    focusEndTourTarget();
+  }, []);
+
+  // Finish fork state (build .84, checklist item 80): read the
+  // day's own facts on landing — today's stops (is the final stop
+  // standing completed?) and today's history row (has the day been
+  // saved? a saved day carries its actual clock-out; the volumes
+  // autosave's row does not). The third leg, whether a 744 is
+  // running, is this screen's pmOfficeSession, loaded on the same
+  // landing. A failed lookup just means no fork; the day proceeds.
+  // The rw-focus-744 landing above is untouched.
+  useEffect(() => {
+    let cancelled = false;
+    if (!currentRouteId) {
+      setFinalStopDone(false);
+      setDaySaved(false);
+      return;
+    }
+    (async () => {
+      try {
+        const rows = await getWaypointsForRoute(currentRouteId, today);
+        if (!cancelled) setFinalStopDone(finalStopCompleted(rows));
+      } catch (e) {
+        console.warn('[TodayScreen] Finish fork stop lookup failed:', e?.message || e);
+      }
+      try {
+        const rh = await getTodayRouteHistory(currentRouteId, today);
+        if (!cancelled) setDaySaved(!!rh?.actualClockOut);
+      } catch (e) {
+        console.warn('[TodayScreen] Finish fork save lookup failed:', e?.message || e);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [currentRouteId, today]);
+
+  // The fork's two buttons are the day's only two next steps.
+  // Start 744 runs the plain Start 744 machinery, exactly like the
+  // Route In Progress card's button; the fork then steps aside on
+  // its own because a 744 is running. End Tour opens the normal
+  // completion flow with PM office pre-answered as none recorded
+  // (build .84): 744 is optional, so this path never stops at the
+  // "PM Office (744) missing" modal.
+  const handleFinishForkStart744 = () => {
+    handleStartPmOfficeNormal();
+  };
+
+  const handleFinishForkEndTour = () => {
+    handleCompleteRouteClick({ pmOfficePreAnsweredNone: true });
+  };
 
   // Load today's stuck flags for the End-of-Day Review each time the
   // End Tour dialog opens, the same way History reads them
@@ -983,6 +1101,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         if (preRouteLoadingMinutes > 0) {
           useRouteStore.getState().setPreRouteLoadingMinutes(0);
         }
+        // A restart lands on the running street timer too
+        // (build .86, checklist item 83); no pop-up on this path,
+        // so the landing happens right here.
+        focusStreetTimer();
         return;
       }
 
@@ -1044,11 +1166,15 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     }
   };
 
-  // Start Route pop-up OK: close it and go straight to the
-  // street screen, the move the carrier was about to make anyway.
+  // Start Route pop-up OK: close it and land on the running
+  // street timer on this (Office) page (build .86, checklist
+  // item 83). Through build .85 this went straight to the Street
+  // screen (Dana's Dec 27, 2026 ruling); on Dec 29, 2026 Dana
+  // replaced it: Start Route, Start 744, and End Tour taps go
+  // right to the timer on the Office page.
   const handleStartRoutePopupOk = () => {
     setStartRoutePopup(null);
-    if (onOpenWaypoints) onOpenWaypoints();
+    focusStreetTimer();
   };
 
   const handleCancelRoute = async () => {
@@ -1117,6 +1243,11 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
 
       const session = await pmOfficeService.startSession(notes || null);
       setPmOfficeSession(session);
+      // Land on the 744 timer just started (build .86, checklist
+      // item 83): every Start 744 path runs through here — the PM
+      // card's button, the finish fork's Start 744, and Back to
+      // Office's 744 choice alike.
+      focusPmOfficeTimer();
     } catch (error) {
       console.error('Error starting PM Office:', error);
       alert(error.message || 'Failed to start PM Office timer');
@@ -1264,6 +1395,9 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       await offRouteService.endOffRouteActivity(offRouteSession?.id || null);
       await loadOffRouteSession();
       await loadStreetTimeSession();
+      // A 744 paused for this off-route work resumed inside the
+      // end (build .86); reload it so the PM card shows it running.
+      await loadActiveSession();
 
       // If a stray duplicate is still active, clean it up.
       try {
@@ -1314,6 +1448,15 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   const handleResumePmOffice = async () => {
     if (!pmOfficeSession) return;
 
+    // While off-route work is running off this 744's pause
+    // (build .86, checklist item 82), the off-route end is what
+    // resumes the 744; a manual resume here would run both
+    // timers at once and double-count the overlap.
+    if (offRouteSession) {
+      alert('Off-route work is still running. End it first — the PM office timer resumes when the off-route work ends.');
+      return;
+    }
+
     try {
       await pmOfficeService.resumeSession(pmOfficeSession.id);
       loadActiveSession();
@@ -1347,7 +1490,17 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  const handleCompleteRouteClick = async () => {
+  const handleCompleteRouteClick = async (opts = {}) => {
+    // Finish fork path only (build .84, checklist item 80): the
+    // fork's End Tour button passes pmOfficePreAnsweredNone, which
+    // pre-answers the PM Office (744) missing check below as none
+    // recorded — the modal's Skip semantics — because 744 is
+    // optional and the fork already offered it. Every other caller
+    // (the PM card's End Tour, the Route In Progress and AM Office
+    // cards' End Tour, the banner) passes nothing or the click
+    // event, and gets the modal exactly as before. The assistance
+    // and Forgot Route detours below run on the fork path too.
+    const pmOfficePreAnsweredNone = opts?.pmOfficePreAnsweredNone === true;
     try {
       // Auto-close an open package pickup (build .71): a forgotten
       // pickup timer ends at the End Tour moment, capped there, so
@@ -1406,9 +1559,16 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       // We only prompt when something is "missing".
       const missingPmOffice = !pmOfficeSession && (pmOfficeTime || 0) <= 0;
       if (missingPmOffice) {
-        setPmOfficeManualMinutes('');
-        setShowPmOfficePrompt(true);
-        return;
+        if (pmOfficePreAnsweredNone) {
+          // Fork path (build .84): PM office is pre-answered as
+          // none recorded, the modal's Skip value, and the flow
+          // continues to the checks below and the review.
+          pmOfficeManualMinutesRef.current = 0;
+        } else {
+          setPmOfficeManualMinutes('');
+          setShowPmOfficePrompt(true);
+          return;
+        }
       }
 
       // Assistance prompt (only when likely missing): if user did 736 today but hasn't flagged assistance yet.
@@ -1996,6 +2156,9 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       setShowCompletionDialog(false);
       setBackToOffice744Flag(false);
       setRouteStarted(false);
+      // Finish fork (build .84): the day is saved, so the fork
+      // never appears again today.
+      setDaySaved(true);
       setStreetPreloadSeconds(0);
       setCompletedStreetTimeMinutes(null);
       setStreetStartTime(null);
@@ -3066,6 +3229,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       )}
 
       {streetTimeSession && !streetTimeSession.end_time && (
+        <div id="today-street-timer" className={highlightStreet ? 'rounded-lg ring-4 ring-amber-400 transition-shadow' : 'rounded-lg'}>
         <Card>
           <div className="flex items-center gap-3 mb-4">
             <div className="w-12 h-12 bg-blue-600 rounded-full flex items-center justify-center animate-pulse">
@@ -3107,6 +3271,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
             Going back in mid-route, then out again? Pause here and the app keeps both street runs.
           </p>
         </Card>
+        </div>
       )}
 
       {offRouteSession && (
@@ -3140,7 +3305,11 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
             <div className="space-y-1 text-sm">
               <div className="flex items-center gap-2 text-blue-700">
                 <span>⏸️</span>
-                <span>Route timer (721) PAUSED at {streetTimeService.formatDuration(streetTime)}</span>
+                {offRouteSession.metadata?.paused_pm_office ? (
+                  <span>PM office timer (744) PAUSED at {formatPmOfficeTime(pmOfficeTime)}</span>
+                ) : (
+                  <span>Route timer (721) PAUSED at {streetTimeService.formatDuration(streetTime)}</span>
+                )}
               </div>
               <div className="flex items-center gap-2 text-orange-700">
                 <span>⏱️</span>
@@ -3150,12 +3319,17 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           </div>
 
           <p className="text-xs text-orange-700 text-center">
-            Route timer will resume from {streetTimeService.formatDuration(streetTime)} when off-route work ends
+            {offRouteSession.metadata?.paused_pm_office
+              ? <>PM office timer will resume from {formatPmOfficeTime(pmOfficeTime)} when off-route work ends</>
+              : <>Route timer will resume from {streetTimeService.formatDuration(streetTime)} when off-route work ends</>}
           </p>
 
           <div className="mt-4 grid grid-cols-2 gap-2">
             <Button
-              onClick={() => setShowWorkOffRouteModal(true)}
+              onClick={() => {
+                setWorkOffRouteTarget(offRouteSession.metadata?.paused_pm_office ? 'pmOffice' : 'street');
+                setShowWorkOffRouteModal(true);
+              }}
               variant="secondary"
               className="w-full"
             >
@@ -3172,6 +3346,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       )}
 
       {pmOfficeSession && (
+        <div id="today-pm-office-timer" className={highlightPmOffice ? 'rounded-lg ring-4 ring-amber-400 transition-shadow' : 'rounded-lg'}>
         <Card>
           <div className="flex items-center gap-3 mb-4">
             <div className={`w-12 h-12 bg-green-600 rounded-full flex items-center justify-center ${!pmOfficeSession.is_paused && 'animate-pulse'}`}>
@@ -3248,6 +3423,25 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
             Stop PM Office Timer
           </Button>
 
+          {/* Work Off Route from the 744 (build .86, checklist
+              item 82): sent back out after coming in, the carrier
+              times the helping work without stopping 744 cold —
+              the modal pauses the 744 and the off-route end
+              resumes it. Only while the 744 is running and no
+              off-route work is already going. */}
+          {!pmOfficeSession.is_paused && !offRouteSession && (
+            <Button
+              onClick={() => {
+                setWorkOffRouteTarget('pmOffice');
+                setShowWorkOffRouteModal(true);
+              }}
+              variant="secondary"
+              className="w-full mt-2"
+            >
+              🔧 Work Off Route
+            </Button>
+          )}
+
           {backToOffice744 && !pmOfficeSession.is_paused && (
             <Button
               onClick={handleBackOutToStreet}
@@ -3266,6 +3460,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
             End Tour (stop 744)
           </Button>
         </Card>
+        </div>
       )}
 
       {amOfficeSession && (
@@ -3406,7 +3601,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               </div>
             )}
             <Button
-              onClick={() => setShowWorkOffRouteModal(true)}
+              onClick={() => {
+                setWorkOffRouteTarget('street');
+                setShowWorkOffRouteModal(true);
+              }}
               variant="secondary"
               className="w-full"
             >
@@ -3416,9 +3614,11 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               <Button onClick={handleCancelRoute} variant="secondary" className="w-full">
                 Cancel Route
               </Button>
-              <Button onClick={handleCompleteRouteClick} className="w-full">
-                End Tour
-              </Button>
+              <div id="today-end-tour" className={highlightEndTour ? 'rounded-lg ring-4 ring-amber-400 transition-shadow' : 'rounded-lg'}>
+                <Button onClick={handleCompleteRouteClick} className="w-full">
+                  End Tour
+                </Button>
+              </div>
             </div>
           </div>
         ) : (
@@ -3427,6 +3627,32 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           </Button>
         )}
       </Card>
+
+      {finishForkVisible({
+        finalStopDone,
+        daySaved,
+        pmOfficeRunning: !!pmOfficeSession,
+        flowOpen: showCompletionDialog || showForgotRouteDialog || showAssistancePrompt || showPmOfficePrompt || showEodReport,
+      }) && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
+          <div className="bg-white rounded-lg max-w-lg w-full overflow-hidden">
+            <div className="p-6">
+              <h2 className="text-xl font-bold text-gray-900 mb-4">That's the last stop. You're not done yet.</h2>
+              <p className="text-sm text-gray-700 mb-6">
+                Start your PM office time if you have any, or end the tour now. Either way, <strong>End Tour</strong> is the tap that saves today into your history and your pay, and gets your morning number graded. 744 is optional.
+              </p>
+              <div className="space-y-3">
+                <Button onClick={handleFinishForkStart744} className="w-full py-4 text-lg">
+                  Start 744
+                </Button>
+                <Button onClick={handleFinishForkEndTour} variant="secondary" className="w-full py-4 text-lg">
+                  End Tour
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {startRoutePopup && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
@@ -3665,22 +3891,28 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       )}
 
       {showWorkOffRouteModal && (
-        <WorkOffRouteModal 
-          onClose={() => { 
+        <WorkOffRouteModal
+          pauseTarget={workOffRouteTarget}
+          onClose={() => {
             setShowWorkOffRouteModal(false);
             setTimeout(() => {
               loadStreetTimeSession();
               loadOffRouteSession();
+              loadActiveSession();
             }, 100);
           }}
           onSessionChange={() => {
-            
+
             setTimeout(async () => {
-              
+
               try {
                 await loadStreetTimeSession();
-                
+
                 await loadOffRouteSession();
+
+                // A 744 paused/resumed by the off-route work
+                // (build .86) shows its new state here too.
+                await loadActiveSession();
               } catch (error) {
                 console.error('❌ Error reloading sessions:', error);
               }

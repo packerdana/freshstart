@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { getLocalDateString } from '../utils/time';
 import { OFF_ROUTE_CODES } from '../utils/offRoute';
+import { pmOfficeService } from './pmOfficeService';
 
 export const offRouteService = {
   /**
@@ -13,28 +14,46 @@ export const offRouteService = {
    * @param {number} expectedDurationMinutes - Expected duration in minutes
    * @param {string} routeId - Route ID for reference
    * @param {Object} metadata - Additional info (location for collections, helping_route for relay)
-   * @returns {Object} { pausedStreetSession, offRouteSession }
+   * @param {Object} opts - { pausePmOffice }: pause the running 744
+   *   PM office session instead of the 721 (build .86, checklist
+   *   item 82). The street session is already over in that flow —
+   *   the carrier came in, started 744, and got sent back out — so
+   *   the 744 is the timer that waits, and paused_pm_office on the
+   *   row is what resumes it when the off-route work ends.
+   * @returns {Object} { pausedStreetSession, pausedPmOfficeSession, offRouteSession }
    */
-  async startOffRouteActivity(activityType, expectedDurationMinutes, routeId, metadata = {}) {
+  async startOffRouteActivity(activityType, expectedDurationMinutes, routeId, metadata = {}, opts = {}) {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session?.user) throw new Error('Not authenticated');
-    
+
     const user = session.user;
     const today = getLocalDateString();
     const sessionId = `rw_${Date.now()}_${user.email?.split('@')[0] || user.id}`;
-    
-    // Step 1: Pause active 721 street timer (end current segment)
-    const pausedStreetSession = await this._pauseStreetTimer();
-    
-    if (!pausedStreetSession) {
-      console.warn('No active street timer to pause - starting off-route anyway');
+
+    // Step 1: Pause whichever timer this trip out interrupts —
+    // the 721 mid-route (the original path, unchanged), or the
+    // running 744 when the carrier was sent back out from PM
+    // office time.
+    let pausedStreetSession = null;
+    let pausedPmOfficeSession = null;
+    if (opts.pausePmOffice) {
+      pausedPmOfficeSession = await this._pausePmOfficeTimer();
+      if (!pausedPmOfficeSession) {
+        console.warn('No running PM office timer to pause - starting off-route anyway');
+      }
     } else {
+      pausedStreetSession = await this._pauseStreetTimer();
+
+      if (!pausedStreetSession) {
+        console.warn('No active street timer to pause - starting off-route anyway');
+      } else {
+      }
     }
-    
+
     // Step 2: Start off-route timer (732 or 736)
     const code = activityType === 'collections' ? '732' : '736';
     const codeName = activityType === 'collections' ? 'Collections' : 'Relay Assistance';
-    
+
     const { data: offRouteSession, error } = await supabase
       .from('operation_codes')
       .insert({
@@ -48,16 +67,23 @@ export const offRouteService = {
         // paused_street: only resume 721 at the end if we paused one.
         // Going back out AFTER the route must not invent a new 721
         // segment that then counts as street time (Dana, Dec 18 2026).
-        metadata: { ...metadata, paused_street: !!pausedStreetSession }, // location / helping_route
+        // paused_pm_office: same rule for the 744 — only resume it
+        // at the end if this start paused it (build .86).
+        metadata: {
+          ...metadata, // location / helping_route
+          paused_street: !!pausedStreetSession,
+          ...(opts.pausePmOffice ? { paused_pm_office: !!pausedPmOfficeSession } : {}),
+        },
       })
       .select()
       .single();
-    
+
     if (error) throw error;
-    
-    
+
+
     return {
       pausedStreetSession,
+      pausedPmOfficeSession,
       offRouteSession
     };
   },
@@ -97,10 +123,21 @@ export const offRouteService = {
     }
     const resumedStreetSession = shouldResume
       ? await this._resumeStreetTimer(endedOffRouteSession.route_id) : null;
-    
+
+    // Step 3: Resume the 744 if starting this segment paused one
+    // (build .86). Metadata-driven, so every end path resumes it —
+    // the modal's End, the off-route card's End Now, and End Tour's
+    // auto-end (which then ends the resumed session itself, its
+    // banked minutes computed net of this pause either way).
+    let resumedPmOfficeSession = null;
+    if (endedOffRouteSession.metadata?.paused_pm_office) {
+      resumedPmOfficeSession = await this._resumePmOfficeTimer();
+    }
+
     return {
       endedOffRouteSession,
-      resumedStreetSession
+      resumedStreetSession,
+      resumedPmOfficeSession
     };
   },
   
@@ -187,6 +224,29 @@ export const offRouteService = {
     return pausedSession;
   },
   
+  /**
+   * PRIVATE: Pause the running 744 PM office session (build .86).
+   * pmOfficeService.pauseSession banks the pause on the session
+   * itself (paused_at / total_paused_seconds), so its duration
+   * never counts the off-route minutes.
+   */
+  async _pausePmOfficeTimer() {
+    const active = await pmOfficeService.getActiveSession();
+    if (!active || active.is_paused) return null;
+    return pmOfficeService.pauseSession(active.id);
+  },
+
+  /**
+   * PRIVATE: Resume a 744 PM office session this service paused
+   * (build .86). No-op when it is already running (the carrier
+   * resumed it by hand) or gone.
+   */
+  async _resumePmOfficeTimer() {
+    const active = await pmOfficeService.getActiveSession();
+    if (!active || !active.is_paused) return null;
+    return pmOfficeService.resumeSession(active.id);
+  },
+
   /**
    * PRIVATE: Resume 721 street timer by starting new segment
    */

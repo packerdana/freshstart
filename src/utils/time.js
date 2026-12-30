@@ -39,6 +39,21 @@ export function getLocalDateString() {
   return `${year}-${month}-${day}`;
 }
 
+/**
+ * A daily waypoint row created without a date belongs to the
+ * carrier's today (build .87, checklist item 84). The waypoints
+ * table defaults date to the database's CURRENT_DATE, and the
+ * database clock is UTC: an insert that arrives dateless after
+ * 6 PM Central is stamped TOMORROW, and the row vanishes from
+ * today's list, which loads only the local date (Dana's evening
+ * adds on C069, Dec 29, 2026). A row that carries an explicit
+ * date keeps it, untouched.
+ */
+export function withLocalDateIfMissing(row, today = getLocalDateString()) {
+  if (!row || row.date) return row;
+  return { ...row, date: today };
+}
+
 export function formatDate(date) {
   const options = { weekday: 'short', month: 'short', day: 'numeric' };
   return date.toLocaleDateString('en-US', options);

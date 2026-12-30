@@ -3,6 +3,8 @@ import { getLocalDateString } from '../utils/time';
 import { deriveOfficeTimeMinutes } from '../utils/deriveOfficeTime';
 import {
   groupOrphanDays,
+  groupUnsavedStreetDays,
+  hasCompletionSave,
   pickEndEvidence,
   isReturnToOfficeWaypoint,
   withRecoveredStamp,
@@ -33,6 +35,15 @@ import { setExcludeFromAverages } from './dataQualityService';
  * daily_log, and sets exclude_from_averages with the reason
  * "recovered". Pay counts the day in full; averages, learning,
  * and the accuracy report never see it.
+ *
+ * The second branch (2026.12.85, checklist item 81) reads the
+ * same table once more: CLOSED 721 rows dated before today whose
+ * route_history row holds no completion save. Starting 744 ends
+ * the 721, so the carrier who came back, ran PM office time, and
+ * never saved left no open row for the first branch to find; her
+ * day is still unfinished, and it gets the same card, close,
+ * salvage, and delete paths, with the PM office end as its
+ * leading evidence. Read-side only: no table or column changes.
  */
 
 function sessionPatternFor(user) {
@@ -45,27 +56,91 @@ async function requireUser() {
 }
 
 /**
+ * True when a day is still unfinished, the test the salvage and
+ * delete guards run before touching anything: an open 721
+ * segment (the first branch's shape), or a closed street day
+ * with no completion save (the second branch's). A day resolved
+ * since the card loaded, by either shape's standard, is left
+ * alone.
+ */
+function dayStillUnfinished(rows, existing) {
+  const list = rows || [];
+  if (list.some((r) => r.code === '721' && !r.end_time)) return true;
+  if (hasCompletionSave(existing)) return false;
+  return list.some((r) => r.code === '721' && r.end_time);
+}
+
+/**
  * Every orphaned street day for this carrier, oldest first:
- * [{ routeId, date, openSegments, streetStartMs, firstStreetStartMs }].
- * Today's open session is not an orphan and never appears here.
+ * [{ routeId, date, openSegments, streetStartMs, firstStreetStartMs }]
+ * from the open-721 branch, and the same shape with
+ * { closedSegments, unsaved: true } from the closed-but-unsaved
+ * branch. Today's sessions are not orphans and never appear here.
  */
 export async function findOrphanedStreetDays() {
   const user = await requireUser();
   if (!user) return [];
   const today = getLocalDateString();
+  const pattern = sessionPatternFor(user);
 
   const { data, error } = await supabase
     .from('operation_codes')
     .select('*')
     .eq('code', '721')
     .is('end_time', null)
-    .like('session_id', sessionPatternFor(user))
+    .like('session_id', pattern)
     .lt('date', today)
     .order('date', { ascending: true })
     .order('start_time', { ascending: true });
 
   if (error) throw error;
-  return groupOrphanDays(data || [], today);
+  const openOrphans = groupOrphanDays(data || [], today);
+  const openKeys = new Set(openOrphans.map((o) => `${o.routeId}|${o.date}`));
+
+  // Second branch: closed 721 rows whose day was never saved.
+  // The candidate set is every past street day, so the saved
+  // test does the real work: one route_history read over the
+  // candidate routes, and a key set of the days a completion
+  // save (or a salvage) already resolved.
+  const { data: closedData, error: closedError } = await supabase
+    .from('operation_codes')
+    .select('*')
+    .eq('code', '721')
+    .not('end_time', 'is', null)
+    .like('session_id', pattern)
+    .lt('date', today)
+    .order('date', { ascending: true })
+    .order('start_time', { ascending: true });
+
+  if (closedError) throw closedError;
+  const closedRows = (closedData || []).filter(
+    (r) => r.route_id && r.date && !openKeys.has(`${r.route_id}|${r.date}`)
+  );
+
+  let unsavedOrphans = [];
+  if (closedRows.length) {
+    const routeIds = [...new Set(closedRows.map((r) => r.route_id))];
+    const { data: historyRows, error: historyError } = await supabase
+      .from('route_history')
+      .select('route_id, date, actual_clock_out, daily_log')
+      .in('route_id', routeIds)
+      .lt('date', today);
+    if (historyError) throw historyError;
+    const savedKeys = new Set(
+      (historyRows || [])
+        .filter((h) => hasCompletionSave(h))
+        .map((h) => `${h.route_id}|${h.date}`)
+    );
+    unsavedOrphans = groupUnsavedStreetDays(closedRows, {
+      todayKey: today,
+      openKeys,
+      savedKeys,
+    });
+  }
+
+  return [...openOrphans, ...unsavedOrphans].sort(
+    (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.streetStartMs - b.streetStartMs)
+  );
 }
 
 async function getRouteConfig(routeId) {
@@ -114,6 +189,9 @@ export async function getOrphanEvidence(orphan) {
   const { rows, waypoints, pmSessions } = await loadOrphanDay(orphan);
 
   const pmOfficeStarts = pmSessions.map((s) => new Date(s.started_at).getTime());
+  const pmOfficeEnds = pmSessions
+    .filter((s) => s.ended_at)
+    .map((s) => new Date(s.ended_at).getTime());
   const officeRestarts = rows
     .filter((r) => r.code === '722' && r.start_time)
     .map((r) => new Date(r.start_time).getTime());
@@ -134,6 +212,7 @@ export async function getOrphanEvidence(orphan) {
 
   return pickEndEvidence({
     streetStartMs: orphan.streetStartMs,
+    pmOfficeEnds,
     pmOfficeStarts,
     officeRestarts,
     returnTapMs: returnTaps.length ? Math.max(...returnTaps) : null,
@@ -382,7 +461,7 @@ export async function salvageOrphanedDay(orphan) {
   const day = await loadOrphanDay(orphan);
   const { rows, waypoints, existing, route } = day;
 
-  const stillOrphaned = (rows || []).some((r) => r.code === '721' && !r.end_time);
+  const stillOrphaned = dayStillUnfinished(rows, existing);
   if (!stillOrphaned) {
     throw new Error('This day is no longer open, so there is nothing to save.');
   }
@@ -481,8 +560,10 @@ export async function salvageOrphanedDay(orphan) {
   // Last, the open timer rows go: the open 721 segments and any
   // other dangling open row for the date (an unended mid-day
   // 722, an open break). Closed rows of every code stay; they
-  // are finished facts. Detection keys on the open 721, so once
-  // these are gone the card never offers the day again.
+  // are finished facts. Detection keys on the open 721 for the
+  // first branch, so once these are gone that branch never
+  // offers the day again; for the second branch the salvaged
+  // stamp on the saved row is what resolves the day.
   const { data: removed, error: removeError } = await supabase
     .from('operation_codes')
     .delete()
@@ -539,8 +620,9 @@ export async function deleteOrphanedDay(orphan) {
   const { routeId, date } = orphan;
 
   // The day's timer rows, read first: the delete has to account
-  // for every one of them, and the day must still be orphaned
-  // (an open 721 among them) or there is nothing to delete.
+  // for every one of them, and the day must still be unfinished
+  // (an open 721 among them, or a closed street day no save ever
+  // landed for) or there is nothing to delete.
   const { data: timerRows, error: readError } = await supabase
     .from('operation_codes')
     .select('id, code, end_time')
@@ -548,14 +630,14 @@ export async function deleteOrphanedDay(orphan) {
     .eq('date', date);
   if (readError) throw readError;
   const rows = timerRows || [];
-  const stillOrphaned = rows.some((r) => r.code === '721' && !r.end_time);
+  const existing = await getTodayRouteHistory(routeId, date).catch(() => null);
+  const stillOrphaned = dayStillUnfinished(rows, existing);
   if (!stillOrphaned) {
     throw new Error('This day is no longer open, so there is nothing to delete.');
   }
 
   await deleteAllWaypoints(routeId, date);
 
-  const existing = await getTodayRouteHistory(routeId, date).catch(() => null);
   if (existing?.id) {
     await deleteRouteHistory(existing.id);
   } else {

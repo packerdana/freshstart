@@ -10,6 +10,51 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.87',
+    date: 'December 29, 2026',
+    bullets: [
+      'Fixed a stop that vanished. A stop you added by hand in the evening could get stamped with tomorrow\'s date by the server clock, so it fell off today\'s list until morning. A stop you add today is on today\'s list now, and it stays there.',
+      'A brand-new route gets its starter stops. Open a new route\'s stops and the four starters are there: Leave Post Office, 1st Stop, Last Stop, and Return to Post Office. Typing your mail counts in first no longer talks the app out of loading them.',
+      'Routes you already run are untouched. Your saved stops load the same as always, and no starter stops are invented for a route that already has finished days.',
+    ],
+  },
+  {
+    id: '2026.12.86',
+    date: 'December 29, 2026',
+    bullets: [
+      'Sent back out after you already started 744? The PM office card has Work Off Route now too. It pauses your 744, times the helping work, and your 744 picks back up when you come in. The helping minutes count the same as always.',
+      'Start Route, Start 744, and End Tour now take you right to the timer on the Office page, with a ring around it, so you land looking at the clock you just started.',
+      'Nothing else moved. Mid-route Work Off Route still pauses your street timer the way it always has.',
+    ],
+  },
+  {
+    id: '2026.12.85',
+    date: 'December 29, 2026',
+    bullets: [
+      'The "Close yesterday" card now catches one more kind of forgotten day: you came back, ran your PM office time, and never tapped End Tour. Starting 744 stops your street timer, and that used to hide the day from the card, so it never got offered back to you.',
+      'The card shows the last sign of that day, like your PM office work ending, and one tap closes the day at that time. It counts in your pay and stays out of your averages, same as closing any forgotten day.',
+      'Days you already close are untouched. This only adds the morning question for a kind of day that used to slip by with no way to bring it back.',
+    ],
+  },
+  {
+    id: '2026.12.84',
+    date: 'December 29, 2026',
+    bullets: [
+      'The last-stop card is now a choice, not just a note. When you tap your last stop done, the screen that meets you at the office offers the only two things left to do: Start 744, or End Tour.',
+      '744 is optional, same as always. If you had no PM office time, tap End Tour and you go straight to the "Day looks right" review. No PM office pop-up in between.',
+      'If you back out of the review without saving, the choice is waiting when you come back to the Office tab. Once the day is saved, it never shows again.',
+    ],
+  },
+  {
+    id: '2026.12.83',
+    date: 'December 29, 2026',
+    bullets: [
+      'New: when you tap your last stop done, a card now says it plain: that\'s the last stop, but you\'re not done yet. It shows once a day, right at that moment, and never again that day.',
+      'The card\'s "Take me there when I\'m back" button takes you to the End Tour button. "Got it" just closes the card.',
+      'End Tour is the tap that saves today into your history and your pay, and it\'s what gets your morning number graded. Nothing about how your day runs, times, or saves has changed.',
+    ],
+  },
+  {
     id: '2026.12.82',
     date: 'December 29, 2026',
     bullets: [

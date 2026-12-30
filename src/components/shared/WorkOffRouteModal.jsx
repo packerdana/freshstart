@@ -4,9 +4,9 @@ import Button from './Button';
 import { offRouteService } from '../../services/offRouteService';
 import useRouteStore from '../../stores/routeStore';
 
-export default function WorkOffRouteModal({ onClose, onSessionChange }) {
+export default function WorkOffRouteModal({ onClose, onSessionChange, pauseTarget = 'street' }) {
   const currentRouteId = useRouteStore((state) => state.currentRouteId);
-  
+
   const [stage, setStage] = useState('select');
   const [activityType, setActivityType] = useState(null);
   const [expectedDuration, setExpectedDuration] = useState(null);
@@ -19,6 +19,14 @@ export default function WorkOffRouteModal({ onClose, onSessionChange }) {
   const [promptShown2x, setPromptShown2x] = useState(false);
   const [offRouteSession, setOffRouteSession] = useState(null);
   const [completedSummary, setCompletedSummary] = useState(null);
+  // Which timer this start actually paused (build .86, checklist
+  // item 82): 'street' (721, the original path) or 'pmOffice'
+  // (744, opened from the PM office card after the carrier came
+  // in and got sent back out). Set from the start result so the
+  // timer-active and completed copy name the timer that is
+  // really waiting; before a start, the pauseTarget prop speaks.
+  const [pausedTimer, setPausedTimer] = useState(null);
+  const pausedIsPmOffice = (pausedTimer || pauseTarget) === 'pmOffice';
 
   useEffect(() => {
     if (!timerActive || !startTime) return;
@@ -117,9 +125,11 @@ export default function WorkOffRouteModal({ onClose, onSessionChange }) {
         activityType,
         expectedDuration,
         currentRouteId,
-        metadata
+        metadata,
+        { pausePmOffice: pauseTarget === 'pmOffice' }
       );
 
+      setPausedTimer(result.pausedPmOfficeSession ? 'pmOffice' : 'street');
       setOffRouteSession(result.offRouteSession);
       setStartTime(new Date(result.offRouteSession.start_time));
       setTimerActive(true);
@@ -226,7 +236,9 @@ export default function WorkOffRouteModal({ onClose, onSessionChange }) {
           <h2 className="text-xl font-bold text-gray-900 mb-4">Work Off Route</h2>
           <p className="text-sm text-gray-600 mb-2">Select activity:</p>
           <p className="text-xs text-blue-600 mb-4">
-            ⏸️ This will pause your route timer (721)
+            {pauseTarget === 'pmOffice'
+              ? '⏸️ This will pause your PM office timer (744)'
+              : '⏸️ This will pause your route timer (721)'}
           </p>
 
           <div className="space-y-3">
@@ -413,7 +425,7 @@ export default function WorkOffRouteModal({ onClose, onSessionChange }) {
             <div className="space-y-1 text-sm">
               <div className="flex items-center gap-2 text-blue-700">
                 <span>⏸️</span>
-                <span>Route timer (721) PAUSED</span>
+                <span>{pausedIsPmOffice ? 'PM office timer (744) PAUSED' : 'Route timer (721) PAUSED'}</span>
               </div>
               <div className="flex items-center gap-2 text-orange-700">
                 <span>⏱️</span>
@@ -532,7 +544,7 @@ export default function WorkOffRouteModal({ onClose, onSessionChange }) {
           <div className="text-center py-4 mb-6">
             <div className="text-6xl mb-4">✅</div>
             <p className="text-sm text-gray-600 mb-2">Recorded!</p>
-            <p className="text-xs text-green-600">✓ Route timer (721) resumed</p>
+            <p className="text-xs text-green-600">{pausedIsPmOffice ? '✓ PM office timer (744) resumed' : '✓ Route timer (721) resumed'}</p>
           </div>
 
           <div className="bg-gray-50 rounded-lg p-4 mb-4">

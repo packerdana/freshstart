@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
-// Device-only display preferences (Glove Mode, Sunlight Mode, and
-// whether the carrier last left the End of Tour card folded).
+// Device-only display preferences (Glove Mode, Sunlight Mode,
+// and whether the carrier last left the End of Tour card folded).
 // Follow the app's existing pattern for device settings: a plain
 // localStorage key with try/catch (see the Waypoints intro flag and the
 // weather service's on-device fallback). Nothing here is synced or sent
