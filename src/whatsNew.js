@@ -10,6 +10,17 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.99',
+    date: 'December 30, 2026',
+    title: 'The last stop now asks what happens next',
+    bullets: [
+      'Finishing your last stop now brings up a screen on the spot with three choices: Sent back out, Start 744, and End Tour.',
+      'Your street time keeps counting until you pick one, so the minutes after your route land where they belong instead of drifting into the wrong bucket.',
+      'Sent back out opens the same Work Off Route choices as always, for help on another route or collections. When that work ends, the screen is waiting for you again.',
+      'End Tour on that screen asks Are you sure first. Nothing saves until you tap Yes.',
+    ],
+  },
+  {
     id: '2026.12.98',
     date: 'December 30, 2026',
     title: 'A PM office timer left on can no longer run all night',

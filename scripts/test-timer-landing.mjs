@@ -86,8 +86,8 @@ const pmBody = today.slice(pmAt, today.indexOf('// --- Back to Office', pmAt));
 assert.ok(pmBody.includes('setPmOfficeSession(session);'), 'Start 744 still starts the session');
 assert.ok(pmBody.includes('focusPmOfficeTimer();'), 'Start 744 lands on the 744 timer');
 assert.ok(
-  today.includes('const handleFinishForkStart744 = () => {\n    handleStartPmOfficeNormal();\n  };'),
-  'the fork\'s Start 744 still runs the plain Start 744 machinery, so it lands too'
+  today.includes('const handleFinishForkStart744 = () => {\n    setFinishForkConfirmEndTour(false);\n    handleStartPmOfficeNormal();\n  };'),
+  'the fork\'s Start 744 still runs the plain Start 744 machinery, so it lands too (build .99: after clearing the End Tour confirm face)'
 );
 
 /* ---- End Tour keeps its flow; the target is the landing ---- */
@@ -99,7 +99,7 @@ assert.ok(today.includes('const handleCompleteRouteClick = async (opts = {}) => 
 
 /* ---- What's New ---- */
 
-assert.equal(RELEASES[0].id, '2026.12.98', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.99', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.86');
 assert.ok(own, 'the 2026.12.86 release entry is still in the list');
 const text = own.bullets.join(' ');

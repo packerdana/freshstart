@@ -166,6 +166,14 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   // rule). No per-day memory anywhere.
   const [finalStopDone, setFinalStopDone] = useState(false);
   const [daySaved, setDaySaved] = useState(false);
+  // Finish fork, build .99 (checklist item 101): the fork's End
+  // Tour button no longer saves on the first tap. It swaps the
+  // fork to its "Are you sure?" face, and only the Yes there runs
+  // the completion flow. Scoped to the fork's button alone; every
+  // other End Tour entry point keeps saving on its own tap, as
+  // before. Device-side state only, reset whenever a door is
+  // chosen, so the confirm can never linger into a later showing.
+  const [finishForkConfirmEndTour, setFinishForkConfirmEndTour] = useState(false);
 
   // Expected time sanity: if the predicted return time appears to be "yesterday" (common after midnight),
   // roll it forward by +24h in the UI. Banner offers a one-tap reset to the raw route prediction.
@@ -456,18 +464,46 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     return () => { cancelled = true; };
   }, [currentRouteId, today]);
 
-  // The fork's two buttons are the day's only two next steps.
-  // Start 744 runs the plain Start 744 machinery, exactly like the
-  // Route In Progress card's button; the fork then steps aside on
-  // its own because a 744 is running. End Tour opens the normal
-  // completion flow with PM office pre-answered as none recorded
-  // (build .84): 744 is optional, so this path never stops at the
-  // "PM Office (744) missing" modal.
+  // The fork's three doors (build .99, checklist item 101; the
+  // fork itself is build .84, item 80). Dana's design, Dec 30,
+  // 2026: the last stop is not the end of the day, and the time
+  // after it has to land in a named bucket, so the screen that
+  // meets the carrier at the final-stop tap offers every honest
+  // next step and nothing else:
+  //   Sent back out: the plain street-side off-route flow,
+  //     the identical two calls the Route In Progress card's
+  //     button makes (target 'street', the shared modal). No
+  //     second implementation; the modal's own stages (activity,
+  //     expected time, its timer) are the follow-on options.
+  //   Start 744: the plain Start 744 machinery, exactly like the
+  //     Route In Progress card's button; the fork then steps
+  //     aside on its own because a 744 is running.
+  //   End Tour: a two-step door now. The first tap swaps the
+  //     fork to its "Are you sure?" face; only Yes there opens
+  //     the normal completion flow with PM office pre-answered
+  //     as none recorded (build .84: 744 is optional, so this
+  //     path never stops at the "PM Office (744) missing"
+  //     modal). No on the confirm returns to the fork.
+  // Nothing here, and nothing in the completion tap that raises
+  // the fork, stops or pauses the 721: street time keeps
+  // counting until a door is chosen. That is the design's teeth.
+  const handleFinishForkSentBackOut = () => {
+    setFinishForkConfirmEndTour(false);
+    setWorkOffRouteTarget('street');
+    setShowWorkOffRouteModal(true);
+  };
+
   const handleFinishForkStart744 = () => {
+    setFinishForkConfirmEndTour(false);
     handleStartPmOfficeNormal();
   };
 
   const handleFinishForkEndTour = () => {
+    setFinishForkConfirmEndTour(true);
+  };
+
+  const handleFinishForkEndTourConfirmed = () => {
+    setFinishForkConfirmEndTour(false);
     handleCompleteRouteClick({ pmOfficePreAnsweredNone: true });
   };
 
@@ -4033,24 +4069,44 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         finalStopDone,
         daySaved,
         pmOfficeRunning: !!pmOfficeSession,
-        flowOpen: showCompletionDialog || showForgotRouteDialog || showAssistancePrompt || showPmOfficePrompt || showEodReport,
+        flowOpen: showCompletionDialog || showForgotRouteDialog || showAssistancePrompt || showPmOfficePrompt || showEodReport || showWorkOffRouteModal || !!offRouteSession,
       }) && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
           <div className="bg-white rounded-lg max-w-lg w-full overflow-hidden">
-            <div className="p-6">
-              <h2 className="text-xl font-bold text-gray-900 mb-4">That's the last stop. You're not done yet.</h2>
-              <p className="text-sm text-gray-700 mb-6">
-                Start your PM office time if you have any, or end the tour now. Either way, <strong>End Tour</strong> is the tap that saves today into your history and your pay, and gets your morning number graded. 744 is optional.
-              </p>
-              <div className="space-y-3">
-                <Button onClick={handleFinishForkStart744} className="w-full py-4 text-lg">
-                  Start 744
-                </Button>
-                <Button onClick={handleFinishForkEndTour} variant="secondary" className="w-full py-4 text-lg">
-                  End Tour
-                </Button>
+            {finishForkConfirmEndTour ? (
+              <div className="p-6">
+                <h2 className="text-xl font-bold text-gray-900 mb-4">Are you sure?</h2>
+                <p className="text-sm text-gray-700 mb-6">
+                  End Tour is the tap that saves today into your history and your pay, and gets your morning number graded.
+                </p>
+                <div className="space-y-3">
+                  <Button onClick={handleFinishForkEndTourConfirmed} className="w-full py-4 text-lg">
+                    Yes, end tour
+                  </Button>
+                  <Button onClick={() => setFinishForkConfirmEndTour(false)} variant="secondary" className="w-full py-4 text-lg">
+                    No, go back
+                  </Button>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div className="p-6">
+                <h2 className="text-xl font-bold text-gray-900 mb-4">That's the last stop. You're not done yet.</h2>
+                <p className="text-sm text-gray-700 mb-6">
+                  Your street time is still counting, and it keeps counting until you pick one. <strong>Sent back out</strong> covers being sent to help on another route or run collections. Start your PM office time (744) if you have any. Or end the tour now: <strong>End Tour</strong> is the tap that saves today into your history and your pay, and gets your morning number graded. 744 is optional.
+                </p>
+                <div className="space-y-3">
+                  <Button onClick={handleFinishForkSentBackOut} variant="secondary" className="w-full py-4 text-lg">
+                    Sent back out
+                  </Button>
+                  <Button onClick={handleFinishForkStart744} className="w-full py-4 text-lg">
+                    Start 744
+                  </Button>
+                  <Button onClick={handleFinishForkEndTour} variant="secondary" className="w-full py-4 text-lg">
+                    End Tour
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

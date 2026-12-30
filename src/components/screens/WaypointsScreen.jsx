@@ -1258,13 +1258,18 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
           if (isFinalStopCompletion(waypoints, waypointId)) {
             try { sessionStorage.setItem('rw-focus-744', '1'); } catch {}
             // Finish fork (build .83 as a once-a-day card, revised
-            // to Dana's fork in build .84, checklist item 80): the
-            // tab switch alone told the carrier nothing, and the
-            // Doug and Mei studies say carriers read the last stop
-            // as done. No flag is left for the fork anymore:
-            // TodayScreen reads the state itself on landing (final
-            // stop completed, day unsaved, no 744 running) and the
-            // fork is there whenever that state holds.
+            // to Dana's fork in build .84, checklist item 80; the
+            // trigger build .99, checklist item 101): this tap IS
+            // the fork's trigger. The tab switch lands the carrier
+            // on the Office screen with the three-door fork
+            // already standing, and nothing here touches the
+            // street timer, so the 721 keeps counting until the
+            // carrier picks a door. No flag is left for the fork
+            // itself: TodayScreen reads the state on landing
+            // (final stop completed, day unsaved, no 744 running)
+            // and the same state rule brings the fork back on any
+            // later Office landing for a carrier who left without
+            // choosing.
             onOpenToday();
           }
         }

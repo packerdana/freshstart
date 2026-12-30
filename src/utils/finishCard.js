@@ -38,6 +38,28 @@
 //     appears once the day is saved. No per-day memory, nothing
 //     stored; the .83 once-a-day claim rule (finishCardDue and
 //     the rw-finish-card-day device pref) is gone.
+//
+// Build .99 (checklist item 101, Dana's design, Dec 30, 2026)
+// widens the fork to three doors and moves its trigger to the
+// completion moment itself. The problem Dana named: a carrier
+// who comes back early and is never sent back out can sit in
+// 744 and make a short route read as a full day, and a carrier
+// sent back out after the last stop had no honest door at all.
+// So the fork now fires when the final stop is marked (the
+// WaypointsScreen handoff lands the carrier on this screen with
+// the fork already standing; the Office-landing state rule
+// above stays as the return path for anyone who left without
+// choosing), and its doors are Sent back out (the street-side
+// Work Off Route flow, shared modal and all), Start 744, and
+// End Tour behind a new "Are you sure?" confirm scoped to the
+// fork's button alone. The teeth: nothing in the completion
+// tap or the fork stops or pauses the 721, so street time
+// keeps counting until a door is chosen and every minute
+// after the route lands in a named bucket. The visibility
+// rule also steps aside while the Work Off Route modal is
+// open or an off-route session is running, and returns when
+// that work ends, so the carrier who was sent back out meets
+// the fork again on return.
 
 export function isFinalStopCompletion(stops, waypointId) {
   const dayStops = (stops || []).filter((w) => w?.status !== 'skipped');
