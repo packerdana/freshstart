@@ -10,6 +10,17 @@
 // numbers were read off the documents themselves, PDF pagination,
 // not the printed page numbers). The document shelf at the bottom
 // stays unanchored by design: whole documents, named as documents.
+// Build .114 (Dec 31, 2026): the Handbook M-39 and M-41 addresses
+// from the same .112 survey list also answer Access Denied, and
+// no current replacement could be verified on nalc.org (the USPS
+// handbooks page does not list either handbook). Dana ruled:
+// drop the two entries rather than ship links that fail. They
+// are gone from the clock rings card and the document shelf
+// below, and the pin script asserts their absence. Real clock
+// rings help returns with the layered-cards build, on NALC's
+// standalone false-editing-of-clock-rings guide; its verified
+// address is recorded in checklist item 130, deliberately not
+// added here.
 //
 // One shelf of links inside App Help (the Texts tab), sorted by
 // the situation a carrier is in at 7 AM, not by document name.
@@ -36,8 +47,6 @@ export const HANDBOOKS_HUB_URL = 'https://nalc.org/workplace-issues/resources/us
 export const RESOURCE_URLS = {
   nationalAgreement: 'https://assets.cms.nalc.org/workplace-issues/resources/2023-2026-National-Agreement.pdf',
   jcam: 'https://assets.cms.nalc.org/workplace-issues/body/2025-JCAM.pdf',
-  m39: 'https://assets.cms.nalc.org/workplace-issues/resources/2019-06-M-39-Management-of-Delivery-Services.pdf',
-  m41: 'https://assets.cms.nalc.org/workplace-issues/resources/2019-06-M-41-City-Delivery-Carriers-Duties-and-Responsibilities.pdf',
   resourceGuide: 'https://nalc.org/news/nalc-updates/body/2023-Letter-Carrier-Resource-Guide-3-14-23-Final.pdf',
   routeInspections: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/2018-NALC-Guide-to-Route-Inspections-1.pdf',
   dailyLog: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/Letter-Carriers-Daily-Log-5-28-14-Fillable.pdf',
@@ -76,7 +85,6 @@ export const RESOURCE_SITUATIONS = [
     label: 'Management changed my clock rings',
     links: [
       { label: 'Letter Carrier Resource Guide', detail: 'Its section on false editing of clock rings', url: RESOURCE_URLS.resourceGuide, page: 36 },
-      { label: 'Handbook M-39', detail: 'Management of Delivery Services', url: RESOURCE_URLS.m39 },
     ],
   },
   {
@@ -95,8 +103,6 @@ export const RESOURCE_SITUATIONS = [
 export const RESOURCE_DOCUMENTS = [
   { label: 'National Agreement', detail: 'The 2023\u20132026 NALC\u2013USPS contract', url: RESOURCE_URLS.nationalAgreement },
   { label: '2025 JCAM', detail: 'The joint manual that explains the Agreement', url: RESOURCE_URLS.jcam },
-  { label: 'Handbook M-39', detail: 'Management of Delivery Services', url: RESOURCE_URLS.m39 },
-  { label: 'Handbook M-41', detail: 'City Delivery Carriers Duties and Responsibilities', url: RESOURCE_URLS.m41 },
 ];
 
 // The address a shelf row actually opens: the document's own URL,

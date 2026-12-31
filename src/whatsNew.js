@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.114',
+    date: 'December 31, 2026',
+    title: 'Carrier resources: two handbook links removed',
+    bullets: [
+      'Two links in Carrier resources would not open: Handbook M-39 and Handbook M-41. They are removed from the shelf until working copies are available.',
+      'Everything else in Carrier resources is unchanged: the situation cards and the remaining documents work as before.',
+      'The documents themselves shelf now lists the National Agreement and the 2025 JCAM.',
+    ],
+  },
+  {
     id: '2026.12.113',
     date: 'December 31, 2026',
     title: 'Carrier resources: three documents fixed, and links that open at the right page',

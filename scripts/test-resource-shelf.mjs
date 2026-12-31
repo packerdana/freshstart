@@ -53,6 +53,12 @@ import { RELEASES } from '../src/whatsNew.js';
  *     anchors are pinned in EXPECTED_PAGES (PDF pagination, read
  *     off the documents themselves). Links not in the table carry
  *     no anchor, and the document shelf never does.
+ *  9. Build .114 (Dec 31, 2026, Dana's ruling): the M-39 and
+ *     M-41 addresses from the same survey list also answer Access
+ *     Denied, and no current replacement could be verified on
+ *     nalc.org. Both entries are dropped rather than shipped
+ *     dead, and the pins below assert their absence (REMOVED),
+ *     so they cannot silently come back.
  *
  * Pins: the data replayed against the verified URL set; the
  * wiring by source read (shelf component, Texts inbox entry and
@@ -75,8 +81,6 @@ const span = (src, from, to) => {
 const VERIFIED = {
   nationalAgreement: 'https://assets.cms.nalc.org/workplace-issues/resources/2023-2026-National-Agreement.pdf',
   jcam: 'https://assets.cms.nalc.org/workplace-issues/body/2025-JCAM.pdf',
-  m39: 'https://assets.cms.nalc.org/workplace-issues/resources/2019-06-M-39-Management-of-Delivery-Services.pdf',
-  m41: 'https://assets.cms.nalc.org/workplace-issues/resources/2019-06-M-41-City-Delivery-Carriers-Duties-and-Responsibilities.pdf',
   resourceGuide: 'https://nalc.org/news/nalc-updates/body/2023-Letter-Carrier-Resource-Guide-3-14-23-Final.pdf',
   routeInspections: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/2018-NALC-Guide-to-Route-Inspections-1.pdf',
   dailyLog: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/Letter-Carriers-Daily-Log-5-28-14-Fillable.pdf',
@@ -97,6 +101,28 @@ assert.equal(HANDBOOKS_HUB_URL, VERIFIED.handbooksHub, 'the F-401 link rides the
   assert.ok(used.length > 0, 'the shelf links somewhere');
   for (const u of used) assert.ok(verifiedSet.has(u), `no unverified URL on the shelf: ${u}`);
   for (const u of verifiedSet) assert.ok(used.includes(u), `every verified URL is used: ${u}`);
+}
+
+/* ---- Removed in .114: the dead handbook addresses ------------ */
+
+// The M-39 and M-41 addresses from the .112 survey list answer
+// Access Denied (found in .113, verified again for .114), and no
+// replacement could be verified on nalc.org. Dana ruled: drop
+// the entries rather than ship links that fail. These pins hold
+// the absence, in the flattened link list and in the data
+// module's own source, so the dead addresses cannot come back
+// without failing here.
+const REMOVED = [
+  'https://assets.cms.nalc.org/workplace-issues/resources/2019-06-M-39-Management-of-Delivery-Services.pdf',
+  'https://assets.cms.nalc.org/workplace-issues/resources/2019-06-M-41-City-Delivery-Carriers-Duties-and-Responsibilities.pdf',
+];
+{
+  const used = allResourceUrls();
+  const shelfSource = read('src/utils/resourceShelf.js');
+  for (const u of REMOVED) {
+    assert.ok(!used.includes(u), `a removed dead URL is back on the shelf: ${u}`);
+    assert.ok(!shelfSource.includes(u), `a removed dead URL is back in the data module: ${u}`);
+  }
 }
 
 /* ---- The situation cards ------------------------------------- */
@@ -133,8 +159,8 @@ assert.deepEqual(
 );
 assert.deepEqual(
   urlsOf(byId['clock-rings-changed']),
-  [VERIFIED.resourceGuide, VERIFIED.m39],
-  'the clock rings card links the Resource Guide and M-39'
+  [VERIFIED.resourceGuide],
+  'the clock rings card links the Resource Guide alone (M-39 dropped in .114)'
 );
 assert.deepEqual(
   urlsOf(byId['overtime-questions']),
@@ -147,10 +173,8 @@ assert.deepEqual(
   [
     ['National Agreement', VERIFIED.nationalAgreement],
     ['2025 JCAM', VERIFIED.jcam],
-    ['Handbook M-39', VERIFIED.m39],
-    ['Handbook M-41', VERIFIED.m41],
   ],
-  'the document shelf: Agreement, JCAM, M-39, M-41'
+  'the document shelf: Agreement, JCAM (M-39 and M-41 dropped in .114)'
 );
 
 /* ---- Page anchors (.113): land on the governing section ------ */
@@ -169,9 +193,11 @@ assert.deepEqual(
 // one-page form; the PET guide's governing material (Introduction,
 // Grievance Advice) is its opening pages; the Guide carries no
 // identifiable count-and-inspection chapter for the inspection
-// card's copy of its link; M-39's section could not be identified
-// (see the .113 build record); the MRS page and the handbooks hub
-// are HTML; the document shelf is whole documents by design.
+// card's copy of its link; M-39 rode the clock rings card in
+// .112/.113 and was dropped in .114 (its address answers Access
+// Denied; Dana's ruling, pinned in REMOVED above); the MRS page
+// and the handbooks hub are HTML; the document shelf is whole
+// documents by design.
 const EXPECTED_PAGES = {
   'form-3996-denied|2025 JCAM': 378,
   'form-3996-denied|Letter Carrier Resource Guide': 86,
@@ -244,9 +270,10 @@ assert.equal(stats.split('ARTICLE_8_QA_URL').length - 1, 2, 'exactly one Article
 
 /* ---- What's New ----------------------------------------------- */
 
-assert.equal(RELEASES[0].id, '2026.12.113', "What's New entry for the current build is on top");
-assert.ok(RELEASES[0].bullets.some((b) => b.includes('PET guide')), "What's New lost the fixed-documents bullet");
-assert.ok(RELEASES[0].bullets.some((b) => b.includes('week of count and inspection')), "What's New lost the page-anchor bullet");
-assert.ok(RELEASES[1].bullets.some((b) => b.includes('Carrier resources')), "What's New lost the .112 Carrier resources bullet");
+assert.equal(RELEASES[0].id, '2026.12.114', "What's New entry for the current build is on top");
+assert.ok(RELEASES[0].bullets.some((b) => b.includes('Handbook M-39 and Handbook M-41')), "What's New lost the removed-handbooks bullet");
+assert.ok(RELEASES[0].bullets.some((b) => b.includes('Everything else in Carrier resources is unchanged')), "What's New lost the shelf-unchanged bullet");
+assert.ok(RELEASES.find((r) => r.id === '2026.12.113').bullets.some((b) => b.includes('PET guide')), "What's New lost the .113 fixed-documents bullet");
+assert.ok(RELEASES.find((r) => r.id === '2026.12.112').bullets.some((b) => b.includes('Carrier resources')), "What's New lost the .112 Carrier resources bullet");
 
 console.log('resource-shelf ok:', RESOURCE_SITUATIONS.length, 'situations,', allResourceUrls().length, 'links, all verified');

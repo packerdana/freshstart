@@ -133,5 +133,5 @@ console.log('route stats panel figures ok');
 console.log('route stats panel wiring ok');
 
 // --- 3. What's New ---------------------------------------------------
-assert.equal(RELEASES[0].id, '2026.12.113', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.114', "What's New entry for the current build is on top");
 console.log('route stats panel whats-new ok');
