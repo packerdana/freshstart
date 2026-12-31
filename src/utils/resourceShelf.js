@@ -1,0 +1,101 @@
+// Carrier resources (build .112, checklist item 130; team idea
+// from the NALC website review, Dec 31, 2026, Dana's build word
+// the same day).
+//
+// One shelf of links inside App Help (the Texts tab), sorted by
+// the situation a carrier is in at 7 AM, not by document name.
+// LINKS ONLY, by design: every URL below is NALC's or USPS's own
+// public page, verified Dec 31, 2026. The app never copies,
+// mirrors, or hosts any of these documents, and the shelf gives
+// no contract advice of its own. The single exception is the
+// 3996 card, which carries the standing doctrine in plain words
+// (file daily, keep copies, the supervisor approves or denies on
+// the form, obey now and grieve later) because that is the card's
+// whole point; the documents behind it are NALC's.
+//
+// The blank 3996 itself is NOT linked: NALC hosts no blank PS
+// forms, and no stable USPS form URL exists in this repo's
+// sources, so the card says in words that the blank form is a
+// Postal Service form instead of inventing a URL. Handbook F-401
+// rides the USPS handbooks hub link for the same reason: the hub
+// is the verified URL, and F-401 is on that page.
+
+export const ARTICLE_8_QA_URL = 'https://nalc.org/news/nalc-updates/mrs-update';
+
+export const HANDBOOKS_HUB_URL = 'https://nalc.org/workplace-issues/resources/usps-handbooks-and-manuals';
+
+export const RESOURCE_URLS = {
+  nationalAgreement: 'https://assets.cms.nalc.org/workplace-issues/resources/2023-2026-National-Agreement.pdf',
+  jcam: 'https://assets.cms.nalc.org/workplace-issues/body/2025-JCAM.pdf',
+  m39: 'https://assets.cms.nalc.org/workplace-issues/resources/2019-06-M-39-Management-of-Delivery-Services.pdf',
+  m41: 'https://assets.cms.nalc.org/workplace-issues/resources/2019-06-M-41-City-Delivery-Carriers-Duties-and-Responsibilities.pdf',
+  resourceGuide: 'https://nalc.org/news/nalc-updates/body/2023-Letter-Carrier-Resource-Guide-3-14-23-Final.pdf',
+  routeInspections: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/Route-Inspections.pdf',
+  dailyLog: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/Daily-Log-of-Route-Inspection.pdf',
+  pet: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/Route-Inspection-PET.pdf',
+  mrsUpdate: ARTICLE_8_QA_URL,
+  handbooksHub: HANDBOOKS_HUB_URL,
+};
+
+// The situation cards, in the order a morning brings them. Each
+// link's label names the document the carrier lands on; `note`
+// is shelf wording only (what the document is), never advice.
+export const RESOURCE_SITUATIONS = [
+  {
+    id: 'form-3996-denied',
+    label: 'My 3996 was denied',
+    doctrine:
+      'File it daily. Keep your copies. The supervisor approves or denies on the form itself. Obey now, grieve later.',
+    note: 'The blank 3996 is a Postal Service form; NALC posts the guidance on your rights around it, not the form.',
+    links: [
+      { label: '2025 JCAM', detail: 'The joint manual that explains the Agreement', url: RESOURCE_URLS.jcam },
+      { label: 'Letter Carrier Resource Guide', detail: 'NALC\u2019s own carrier handbook', url: RESOURCE_URLS.resourceGuide },
+    ],
+  },
+  {
+    id: 'being-inspected',
+    label: 'I\u2019m being inspected',
+    links: [
+      { label: 'City Delivery Route Inspections', detail: 'NALC\u2019s guide to the inspection itself', url: RESOURCE_URLS.routeInspections },
+      { label: 'Daily Log of Route Inspection', detail: 'The day-by-day log for inspection week', url: RESOURCE_URLS.dailyLog },
+      { label: 'PET', detail: 'The count and inspection tool, explained', url: RESOURCE_URLS.pet },
+      { label: 'Letter Carrier Resource Guide', detail: 'Its count and inspection chapters', url: RESOURCE_URLS.resourceGuide },
+    ],
+  },
+  {
+    id: 'clock-rings-changed',
+    label: 'Management changed my clock rings',
+    links: [
+      { label: 'Letter Carrier Resource Guide', detail: 'Its section on false editing of clock rings', url: RESOURCE_URLS.resourceGuide },
+      { label: 'Handbook M-39', detail: 'Management of Delivery Services', url: RESOURCE_URLS.m39 },
+    ],
+  },
+  {
+    id: 'overtime-questions',
+    label: 'Overtime questions',
+    links: [
+      { label: 'Article 8 questions and answers (M-02011)', detail: 'On NALC\u2019s MRS update page', url: RESOURCE_URLS.mrsUpdate },
+      { label: 'Handbook F-401', detail: 'Scheduling and premium pay, on the USPS handbooks page', url: RESOURCE_URLS.handbooksHub },
+    ],
+  },
+];
+
+// The plain document shelf under the situation cards: the same
+// documents, named as documents, for a carrier who already knows
+// which one they want.
+export const RESOURCE_DOCUMENTS = [
+  { label: 'National Agreement', detail: 'The 2023\u20132026 NALC\u2013USPS contract', url: RESOURCE_URLS.nationalAgreement },
+  { label: '2025 JCAM', detail: 'The joint manual that explains the Agreement', url: RESOURCE_URLS.jcam },
+  { label: 'Handbook M-39', detail: 'Management of Delivery Services', url: RESOURCE_URLS.m39 },
+  { label: 'Handbook M-41', detail: 'City Delivery Carriers Duties and Responsibilities', url: RESOURCE_URLS.m41 },
+];
+
+// Every URL the shelf can send a carrier to, flattened. The pin
+// script checks this list against the verified set, so a typo or
+// a swapped link fails CI instead of failing a carrier at 7 AM.
+export function allResourceUrls() {
+  const urls = [];
+  for (const s of RESOURCE_SITUATIONS) for (const l of s.links) urls.push(l.url);
+  for (const d of RESOURCE_DOCUMENTS) urls.push(d.url);
+  return urls;
+}

@@ -182,7 +182,7 @@ console.log('orphan snooze-all: screen wiring ok');
 
 /* ---- What's New ---- */
 
-assert.equal(RELEASES[0].id, '2026.12.111', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.112', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.105');
 assert.ok(own.bullets.length >= 3 && own.bullets.length <= 5, "the .105 entry carries 3 to 5 bullets");
 const ownText = [own.title, ...own.bullets].join('\n');

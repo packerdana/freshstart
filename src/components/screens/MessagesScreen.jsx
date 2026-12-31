@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { ArrowLeft, ArrowUp, LifeBuoy, LogOut, MessageCircle, ShieldAlert, Ban, Flag, Trash2, Users } from 'lucide-react';
+import { ArrowLeft, ArrowUp, BookOpen, LifeBuoy, LogOut, MessageCircle, ShieldAlert, Ban, Flag, Trash2, Users } from 'lucide-react';
 import Card from '../shared/Card';
+import ResourceShelf from '../shared/ResourceShelf';
 import Button from '../shared/Button';
 import InitialsAvatar from '../shared/InitialsAvatar';
 import useAuthStore from '../../stores/authStore';
@@ -424,6 +425,11 @@ export default function MessagesScreen({ onOpenSettings }) {
   const [directory, setDirectory] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [openThread, setOpenThread] = useState(null);
+  // Carrier resources (build .112, checklist item 130): the App
+  // Help shelf of NALC/USPS document links, sorted by situation.
+  // A view of its own off the inbox, like a thread: the Pinned
+  // section opens it, its back button returns here.
+  const [showResources, setShowResources] = useState(false);
   const [groupMode, setGroupMode] = useState(false);
   const [groupSelected, setGroupSelected] = useState(() => new Set());
   const [groupName, setGroupName] = useState('');
@@ -535,6 +541,14 @@ export default function MessagesScreen({ onOpenSettings }) {
     );
   }
 
+  if (showResources) {
+    return (
+      <div className="p-4 pb-24 max-w-2xl mx-auto w-full">
+        <ResourceShelf onBack={() => setShowResources(false)} />
+      </div>
+    );
+  }
+
   const helpThread = threads.find((t) => t.kind === 'help');
   const chatThreads = threads.filter((t) => t.kind !== 'help');
   const eligible = profile && isDirectoryEligible(profile);
@@ -606,6 +620,20 @@ export default function MessagesScreen({ onOpenSettings }) {
               {helpThread.unread}
             </span>
           )}
+        </button>
+        <button
+          onClick={() => setShowResources(true)}
+          className="w-full flex items-center gap-[11px] text-left bg-white border border-[#e5ebf2] rounded-[18px] px-[13px] py-3 shadow-sm mt-2"
+        >
+          <InitialsAvatar name="Carrier resources" toneClass="bg-[#1e3a5f] text-white">
+            <BookOpen className="w-[18px] h-[18px]" />
+          </InitialsAvatar>
+          <div className="min-w-0 flex-1">
+            <p className="text-[14.5px] font-bold text-gray-900">Carrier resources</p>
+            <p className="text-[12.5px] text-gray-500 truncate">
+              NALC and USPS documents, sorted by the situation you are in
+            </p>
+          </div>
         </button>
       </div>
 

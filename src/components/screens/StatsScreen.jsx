@@ -23,6 +23,7 @@ import { casingService } from '../../services/casingService';
 import { casingByDate, carveOfficeMinutes, mergeCasingIntoOffRouteMap } from '../../utils/casing';
 import { Clock, AlertTriangle, DollarSign } from 'lucide-react';
 import { estimatePaycheckTotals, formatMoney } from '../../utils/payEstimate';
+import { ARTICLE_8_QA_URL } from '../../utils/resourceShelf';
 import AddMissedDay from '../shared/AddMissedDay';
 
 function formatDurationMinutes(totalMinutes) {
@@ -513,6 +514,23 @@ export default function StatsScreen() {
             or training not recorded here, and days with no usable times) are not counted, so
             payroll can differ. A day you add by hand with the button above is counted, at the
             hours you enter.
+          </p>
+          {/* Carrier resources (build .112, checklist item 130): the
+              one link off the pay figures, to NALC's Article 8
+              questions and answers (M-02011) on the MRS update page.
+              The pay view is where the overtime questions land, so
+              the backup sits here, one tap away. A plain link out;
+              the app keeps no copy. */}
+          <p className="text-sm mt-3">
+            <a
+              href={ARTICLE_8_QA_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold text-blue-700"
+            >
+              Overtime questions? NALC&apos;s Article 8 questions and answers
+            </a>{' '}
+            <span className="text-xs text-gray-500">(M-02011, on NALC&apos;s MRS update page)</span>
           </p>
         </Card>
       )}

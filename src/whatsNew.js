@@ -10,6 +10,17 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.112',
+    date: 'December 31, 2026',
+    title: 'Carrier resources: the contract documents, sorted by your situation',
+    bullets: [
+      'App Help on the Texts tab now has Carrier resources: NALC and Postal Service documents sorted by the situation you are in, not by document name. My 3996 was denied, I\'m being inspected, Management changed my clock rings, Overtime questions.',
+      'Each one opens the document on NALC\'s or USPS\'s own site. RouteWise keeps no copies, and the shelf gives no advice of its own; the one exception is the 3996 card, which states the standing rule plainly: file it daily, keep your copies, the supervisor approves or denies on the form itself, obey now and grieve later.',
+      'Under the situations sits the plain document shelf: the National Agreement, the 2025 JCAM, Handbook M-39, and Handbook M-41, for when you already know the document you want.',
+      'The Paycheck card on the History tab now ends with a link to NALC\'s Article 8 questions and answers, so the overtime backup is one tap from the pay figures that raise the question.',
+    ],
+  },
+  {
     id: '2026.12.111',
     date: 'December 30, 2026',
     title: 'Double cased? Now there is a timer for casing another route',
