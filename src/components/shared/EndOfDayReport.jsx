@@ -34,6 +34,7 @@ export default function EndOfDayReport({ reportData, onClose }) {
     workOffRouteTime,
     helpingRoutes,
     casingBlocks,
+    handCountedVolumes,
     auxiliaryAssistance,
     mailNotDelivered,
     notes,
@@ -498,7 +499,7 @@ export default function EndOfDayReport({ reportData, onClose }) {
               </Card>
             )}
 
-            {(auxiliaryAssistance || mailNotDelivered || workOffRouteTime > 0 || (casingBlocks && casingBlocks.length > 0)) && (
+            {(auxiliaryAssistance || mailNotDelivered || workOffRouteTime > 0 || (casingBlocks && casingBlocks.length > 0) || handCountedVolumes) && (
               <Card className="border-amber-200 bg-amber-50">
                 <div className="flex items-center gap-2 mb-3">
                   <AlertCircle className="w-5 h-5 text-amber-700" />
@@ -544,6 +545,19 @@ export default function EndOfDayReport({ reportData, onClose }) {
                       </span>
                     </div>
                   ))}
+                  {/* Counted by hand (build .115, item 131): the
+                      day's letters and flats were hand counted
+                      piece by piece, inspection week, and the
+                      volumes on this report are the footage those
+                      pieces convert to. The line explains the day
+                      to anyone reading it later, a steward
+                      included. */}
+                  {handCountedVolumes && (
+                    <div className="flex items-center gap-2 text-sm text-amber-800">
+                      <div className="w-2 h-2 bg-amber-600 rounded-full"></div>
+                      <span>Volumes hand counted today</span>
+                    </div>
+                  )}
                   {mailNotDelivered && (
                     <div className="flex items-center gap-2 text-sm text-amber-800">
                       <div className="w-2 h-2 bg-amber-600 rounded-full"></div>

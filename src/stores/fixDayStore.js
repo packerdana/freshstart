@@ -3,6 +3,7 @@ import useRouteStore from './routeStore';
 import { ensureRouteHistoryDay } from '../services/routeHistoryService';
 import { effectiveBoxholderCount } from '../utils/boxholderCounts';
 import { manualDayOf } from '../utils/manualDay';
+import { volumeCountOf } from '../utils/volumeCount';
 
 // Fix Day editor state (checklist item 56, Dec 27, 2026).
 //
@@ -19,7 +20,16 @@ import { manualDayOf } from '../utils/manualDay';
 
 export function formFromRecord(record) {
   const manualStamp = manualDayOf(record);
+  // Counted by hand (build .115, item 131): a hand-counted day
+  // reopens in piece fields, not feet. The stamp rides the form
+  // whole (its curtailed pieces included, which this editor has
+  // never had fields for) and the received pair's pieces ride as
+  // editable strings beside the feet they convert to.
+  const volumeCount = volumeCountOf(record);
   return {
+    volumeCount,
+    lettersPieces: volumeCount ? String(volumeCount.letters) : '',
+    flatsPieces: volumeCount ? String(volumeCount.flats) : '',
     // A day added by hand (checklist item 60) opens in the
     // editor's hand panel instead of the volume grid: its kind
     // and entered hours ride the form, and the stamp itself is

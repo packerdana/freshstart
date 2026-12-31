@@ -15,6 +15,7 @@ import {
 } from '../../utils/manualDay';
 import { parseLocalDate } from '../../utils/time';
 import { preserveDayNotesSummary } from '../../utils/dayNotesSummary';
+import { feetFromPieces } from '../../utils/volumeCount';
 
 // The Fix This Day editor (checklist item 56, Dec 27, 2026).
 //
@@ -291,12 +292,35 @@ export default function FixDayEditor() {
               </div>
             </label>
 
+            {/* Counted by hand (build .115, item 131): a
+                hand-counted day edits in the pieces it was
+                counted in, never the feet it converts to. The
+                stamp's curtailed pieces ride the save untouched;
+                this editor has never had curtailed fields. */}
+            {!!fixDayForm.volumeCount && (
+              <div className="p-3 border border-blue-200 rounded-lg bg-blue-50">
+                <p className="text-sm text-blue-900">
+                  Counted by hand: this day's letters and flats were counted piece by piece
+                  (inspection week). Edit the piece counts; the footage they convert to
+                  updates with them.
+                </p>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-3">
               <Input label="DPS" type="number" value={fixDayForm.dps} onChange={(e) => setFixDayForm((s) => ({ ...s, dps: e.target.value }))} />
               <Input label="Parcels" type="number" value={fixDayForm.parcels} onChange={(e) => setFixDayForm((s) => ({ ...s, parcels: e.target.value }))} />
-              <Input label="Flats (ft)" type="number" step="0.1" value={fixDayForm.flats} onChange={(e) => setFixDayForm((s) => ({ ...s, flats: e.target.value }))} />
+              {fixDayForm.volumeCount ? (
+                <Input label="Flats (pieces)" type="number" value={fixDayForm.flatsPieces} onChange={(e) => setFixDayForm((s) => ({ ...s, flatsPieces: e.target.value, flats: feetFromPieces('flats', e.target.value) }))} />
+              ) : (
+                <Input label="Flats (ft)" type="number" step="0.1" value={fixDayForm.flats} onChange={(e) => setFixDayForm((s) => ({ ...s, flats: e.target.value }))} />
+              )}
               <Input label="SPRs" type="number" value={fixDayForm.sprs} onChange={(e) => setFixDayForm((s) => ({ ...s, sprs: e.target.value }))} />
-              <Input label="Letters (ft)" type="number" step="0.1" value={fixDayForm.letters} onChange={(e) => setFixDayForm((s) => ({ ...s, letters: e.target.value }))} />
+              {fixDayForm.volumeCount ? (
+                <Input label="Letters (pieces)" type="number" value={fixDayForm.lettersPieces} onChange={(e) => setFixDayForm((s) => ({ ...s, lettersPieces: e.target.value, letters: feetFromPieces('letters', e.target.value) }))} />
+              ) : (
+                <Input label="Letters (ft)" type="number" step="0.1" value={fixDayForm.letters} onChange={(e) => setFixDayForm((s) => ({ ...s, letters: e.target.value }))} />
+              )}
               <Input label="Safety/Training (min)" type="number" value={fixDayForm.safetyTalk} onChange={(e) => setFixDayForm((s) => ({ ...s, safetyTalk: e.target.value }))} />
               <Input label="AM Office 722 (min)" type="number" value={fixDayForm.amOfficeTime} onChange={(e) => setFixDayForm((s) => ({ ...s, amOfficeTime: e.target.value }))} />
               <Input label="Street 721 (min)" type="number" value={fixDayForm.streetTime} onChange={(e) => setFixDayForm((s) => ({ ...s, streetTime: e.target.value }))} />
@@ -451,6 +475,22 @@ export default function FixDayEditor() {
                     // block, after the carrier's text, however the
                     // text above was edited.
                     notes: preserveDayNotesSummary(fixDayForm.notes),
+                    // Counted by hand (build .115, item 131): the
+                    // edited pieces write back into the day's log
+                    // stamp, the curtailed pieces riding through
+                    // exactly as they were counted. A footage day
+                    // writes no daily_log here, as before.
+                    ...(fixDayForm.volumeCount ? {
+                      daily_log: {
+                        ...(fixDayRecord.dailyLog ?? fixDayRecord.daily_log ?? {}),
+                        volumeCount: {
+                          letters: Math.max(0, Math.round(Number(fixDayForm.lettersPieces) || 0)),
+                          flats: Math.max(0, Math.round(Number(fixDayForm.flatsPieces) || 0)),
+                          curtailedLetters: fixDayForm.volumeCount.curtailedLetters || 0,
+                          curtailedFlats: fixDayForm.volumeCount.curtailedFlats || 0,
+                        },
+                      },
+                    } : {}),
                     updated_at: new Date().toISOString(),
                   };
 

@@ -47,6 +47,7 @@ import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate, helpingRoutesOf } from '../../utils/offRoute';
 import { casingService } from '../../services/casingService';
 import { casingByDate, casingHelpMinutes, carveOfficeMinutes, casingRouteDisplay, casingRouteOf } from '../../utils/casing';
+import { volumeCountOf, volumeCountPatch, volumeCountPiecesPatch, isHandCounted } from '../../utils/volumeCount';
 import { grossDayMinutes, clockAnchoredTotal, lunchDeduction, isNoLunch, PAID_DAY_MINUTES } from '../../utils/dayMarks';
 import { casedBoxholderUsesFootage } from '../../utils/casedBoxholder';
 import { effectiveBoxholderCount } from '../../utils/boxholderCounts';
@@ -1369,6 +1370,29 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     if (['dps', 'flats', 'letters', 'parcels', 'sprs', 'safetyTalk', 'curtailedLetters', 'curtailedFlats'].includes(field)) {
       scheduleVolumesAutosave(nextInputs);
     }
+  };
+
+  // Counted by hand (build .115, checklist item 131): the day's
+  // mail count mode, read off the day's log stamp. During an
+  // inspection every piece is hand counted, so the letters and
+  // flats fields take piece counts instead of feet; the stamp
+  // holds the exact pieces and the feet fields keep holding the
+  // footage those pieces convert to, so the prediction below
+  // (and everything downstream) reads the day unchanged. The
+  // mode is per day: it lives in the day's own log, nowhere else.
+  const volumeCount = volumeCountOf(todayInputs.dailyLog);
+  const handCounted = !!volumeCount;
+
+  const handleVolumeCountMode = (mode) => {
+    const patch = volumeCountPatch(todayInputs, mode);
+    updateTodayInputs(patch);
+    scheduleVolumesAutosave({ ...todayInputs, ...patch });
+  };
+
+  const handlePiecesChange = (field, raw) => {
+    const patch = volumeCountPiecesPatch(todayInputs, field, raw);
+    updateTodayInputs(patch);
+    scheduleVolumesAutosave({ ...todayInputs, ...patch });
   };
 
   // Double cased (build .111, item 129): start a casing block.
@@ -2888,6 +2912,11 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         workOffRouteTime: todayOffRoute.minutes,
         helpingRoutes: todayHelpingRoutes,
         casingBlocks: todayCasingBlocks,
+        // Counted by hand (build .115, item 131): today's volumes
+        // were hand counted piece by piece (inspection week); the
+        // report names it in Special Conditions, off the stamp in
+        // the day's saved log.
+        handCountedVolumes: isHandCounted(historyData.dailyLog),
         autoEndedOffRoute,
         auxiliaryAssistance: historyData.auxiliaryAssistance || false,
         assistanceMinutes: historyData.assistanceMinutes || 0,
@@ -3556,7 +3585,39 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         </div>
         <p className="text-xs text-gray-600 mb-4">Enter what you know. Everything is optional, but more info = better predictions.</p>
         <p className="text-xs text-gray-500 mb-4">Need 3996 ideas? Tap the red button.</p>
-        
+
+        {/* Counted by hand (build .115, item 131): the per-day
+            count mode. Footage is the everyday count; during an
+            inspection the mail is counted piece by piece, and
+            flipping this switch makes the letters and flats
+            fields below take the exact pieces instead. */}
+        <div className="mb-4">
+          <p className="text-sm font-medium text-gray-700 mb-2">How was today's mail counted?</p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              aria-pressed={!handCounted}
+              className={`${handCounted ? 'btn-secondary' : 'btn-primary'} flex-1`}
+              onClick={() => handleVolumeCountMode('footage')}
+            >
+              Footage
+            </button>
+            <button
+              type="button"
+              aria-pressed={handCounted}
+              className={`${handCounted ? 'btn-primary' : 'btn-secondary'} flex-1`}
+              onClick={() => handleVolumeCountMode('pieces')}
+            >
+              Counted by hand
+            </button>
+          </div>
+          <p className="text-xs text-gray-500 mt-2">
+            {handCounted
+              ? 'Enter the exact piece counts for letters and flats. The app turns them into footage for your predictions, and your End of Day Report notes the day was hand counted.'
+              : 'The everyday count: letters and flats in feet. During an inspection, when every piece is counted by hand, flip to Counted by hand.'}
+          </p>
+        </div>
+
         <div className="mb-4">
           <Input
             label='📱 Scanner Total ("How Am I Doing" → Pkgs Remaining)'
@@ -3624,99 +3685,107 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           />
           <div>
             <Input
-              label="Flats (Ft)"
+              label={handCounted ? 'Flats (pieces)' : 'Flats (Ft)'}
               type="number"
-              step="0.1"
-              value={todayInputs.flats || ''}
-              onChange={(e) => handleInputChange('flats', e.target.value)}
-              placeholder="0.0"
+              step={handCounted ? 1 : 0.1}
+              value={handCounted ? (volumeCount.flats || '') : (todayInputs.flats || '')}
+              onChange={(e) => (handCounted ? handlePiecesChange('flats', e.target.value) : handleInputChange('flats', e.target.value))}
+              placeholder={handCounted ? '0' : '0.0'}
             />
-            <div className="flex gap-2 -mt-2 mb-4">
-              <button
-                type="button"
-                className="btn-secondary flex-1"
-                aria-label="Pick a flats footage value with the wheel"
-                onClick={() => setWheelField('flats')}
-              >
-                Wheel
-              </button>
-              <button
-                type="button"
-                className="btn-secondary flex-1"
-                aria-label="Count buckets for a flats footage value"
-                onClick={() => setBucketField('flats')}
-              >
-                Buckets
-              </button>
-            </div>
+            {!handCounted && (
+              <div className="flex gap-2 -mt-2 mb-4">
+                <button
+                  type="button"
+                  className="btn-secondary flex-1"
+                  aria-label="Pick a flats footage value with the wheel"
+                  onClick={() => setWheelField('flats')}
+                >
+                  Wheel
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary flex-1"
+                  aria-label="Count buckets for a flats footage value"
+                  onClick={() => setBucketField('flats')}
+                >
+                  Buckets
+                </button>
+              </div>
+            )}
           </div>
           <div>
             <Input
-              label="Letters (Ft)"
+              label={handCounted ? 'Letters (pieces)' : 'Letters (Ft)'}
               type="number"
-              step="0.1"
-              value={todayInputs.letters || ''}
-              onChange={(e) => handleInputChange('letters', e.target.value)}
-              placeholder="0.0"
+              step={handCounted ? 1 : 0.1}
+              value={handCounted ? (volumeCount.letters || '') : (todayInputs.letters || '')}
+              onChange={(e) => (handCounted ? handlePiecesChange('letters', e.target.value) : handleInputChange('letters', e.target.value))}
+              placeholder={handCounted ? '0' : '0.0'}
             />
-            <div className="flex gap-2 -mt-2 mb-4">
-              <button
-                type="button"
-                className="btn-secondary flex-1"
-                aria-label="Pick a letters footage value with the wheel"
-                onClick={() => setWheelField('letters')}
-              >
-                Wheel
-              </button>
-            </div>
+            {!handCounted && (
+              <div className="flex gap-2 -mt-2 mb-4">
+                <button
+                  type="button"
+                  className="btn-secondary flex-1"
+                  aria-label="Pick a letters footage value with the wheel"
+                  onClick={() => setWheelField('letters')}
+                >
+                  Wheel
+                </button>
+              </div>
+            )}
           </div>
           <div>
             <Input
-              label="Curtailed Flats (Ft)"
+              label={handCounted ? 'Curtailed Flats (pieces)' : 'Curtailed Flats (Ft)'}
               type="number"
-              step="0.1"
-              value={todayInputs.curtailedFlats || ''}
-              onChange={(e) => handleInputChange('curtailedFlats', e.target.value)}
-              placeholder="0.0"
+              step={handCounted ? 1 : 0.1}
+              value={handCounted ? (volumeCount.curtailedFlats || '') : (todayInputs.curtailedFlats || '')}
+              onChange={(e) => (handCounted ? handlePiecesChange('curtailedFlats', e.target.value) : handleInputChange('curtailedFlats', e.target.value))}
+              placeholder={handCounted ? '0' : '0.0'}
             />
-            <div className="flex gap-2 -mt-2 mb-4">
-              <button
-                type="button"
-                className="btn-secondary flex-1"
-                aria-label="Pick a curtailed flats footage value with the wheel"
-                onClick={() => setWheelField('curtailedFlats')}
-              >
-                Wheel
-              </button>
-              <button
-                type="button"
-                className="btn-secondary flex-1"
-                aria-label="Count buckets for a curtailed flats footage value"
-                onClick={() => setBucketField('curtailedFlats')}
-              >
-                Buckets
-              </button>
-            </div>
+            {!handCounted && (
+              <div className="flex gap-2 -mt-2 mb-4">
+                <button
+                  type="button"
+                  className="btn-secondary flex-1"
+                  aria-label="Pick a curtailed flats footage value with the wheel"
+                  onClick={() => setWheelField('curtailedFlats')}
+                >
+                  Wheel
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary flex-1"
+                  aria-label="Count buckets for a curtailed flats footage value"
+                  onClick={() => setBucketField('curtailedFlats')}
+                >
+                  Buckets
+                </button>
+              </div>
+            )}
           </div>
           <div>
             <Input
-              label="Curtailed Letters (Ft)"
+              label={handCounted ? 'Curtailed Letters (pieces)' : 'Curtailed Letters (Ft)'}
               type="number"
-              step="0.1"
-              value={todayInputs.curtailedLetters || ''}
-              onChange={(e) => handleInputChange('curtailedLetters', e.target.value)}
-              placeholder="0.0"
+              step={handCounted ? 1 : 0.1}
+              value={handCounted ? (volumeCount.curtailedLetters || '') : (todayInputs.curtailedLetters || '')}
+              onChange={(e) => (handCounted ? handlePiecesChange('curtailedLetters', e.target.value) : handleInputChange('curtailedLetters', e.target.value))}
+              placeholder={handCounted ? '0' : '0.0'}
             />
-            <div className="flex gap-2 -mt-2 mb-4">
-              <button
-                type="button"
-                className="btn-secondary flex-1"
-                aria-label="Pick a curtailed letters footage value with the wheel"
-                onClick={() => setWheelField('curtailedLetters')}
-              >
-                Wheel
-              </button>
-            </div>
+            {!handCounted && (
+              <div className="flex gap-2 -mt-2 mb-4">
+                <button
+                  type="button"
+                  className="btn-secondary flex-1"
+                  aria-label="Pick a curtailed letters footage value with the wheel"
+                  onClick={() => setWheelField('curtailedLetters')}
+                >
+                  Wheel
+                </button>
+              </div>
+            )}
           </div>
           <Input
             id="today-parcels-input"

@@ -21,6 +21,14 @@
 // standalone false-editing-of-clock-rings guide; its verified
 // address is recorded in checklist item 130, deliberately not
 // added here.
+// Build .115 (Dec 31, 2026): the Daily Log link comes off the
+// I'm being inspected card, Dana's ruling the same day: the
+// form is a bad copy of what RouteWise already records (the
+// field-by-field mapping sits in checklist item 130's record:
+// all but four of its fields are already in the day's record).
+// The card keeps the inspections guide, the PET guide, and the
+// Resource Guide; the pin script asserts the log's absence
+// alongside the .114 removals.
 //
 // One shelf of links inside App Help (the Texts tab), sorted by
 // the situation a carrier is in at 7 AM, not by document name.
@@ -49,7 +57,6 @@ export const RESOURCE_URLS = {
   jcam: 'https://assets.cms.nalc.org/workplace-issues/body/2025-JCAM.pdf',
   resourceGuide: 'https://nalc.org/news/nalc-updates/body/2023-Letter-Carrier-Resource-Guide-3-14-23-Final.pdf',
   routeInspections: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/2018-NALC-Guide-to-Route-Inspections-1.pdf',
-  dailyLog: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/Letter-Carriers-Daily-Log-5-28-14-Fillable.pdf',
   pet: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/PET-Guide-Final-03202017.pdf',
   mrsUpdate: ARTICLE_8_QA_URL,
   handbooksHub: HANDBOOKS_HUB_URL,
@@ -75,7 +82,6 @@ export const RESOURCE_SITUATIONS = [
     label: 'I\u2019m being inspected',
     links: [
       { label: 'City Delivery Route Inspections', detail: 'NALC\u2019s guide to the inspection itself', url: RESOURCE_URLS.routeInspections, page: 32 },
-      { label: 'Daily Log of Route Inspection', detail: 'The day-by-day log for inspection week', url: RESOURCE_URLS.dailyLog },
       { label: 'PET', detail: 'The count and inspection tool, explained', url: RESOURCE_URLS.pet },
       { label: 'Letter Carrier Resource Guide', detail: 'Its count and inspection chapters', url: RESOURCE_URLS.resourceGuide },
     ],

@@ -59,6 +59,12 @@ import { RELEASES } from '../src/whatsNew.js';
  *     nalc.org. Both entries are dropped rather than shipped
  *     dead, and the pins below assert their absence (REMOVED),
  *     so they cannot silently come back.
+ * 10. Build .115 (Dec 31, 2026, Dana's ruling): the Daily Log
+ *     link comes off the I'm being inspected card. The form is,
+ *     in Dana's words, a bad copy of what RouteWise already
+ *     records; the card keeps the inspections guide, the PET
+ *     guide, and the Resource Guide. The log's address joins
+ *     REMOVED below, pinned absent the same way.
  *
  * Pins: the data replayed against the verified URL set; the
  * wiring by source read (shelf component, Texts inbox entry and
@@ -83,7 +89,6 @@ const VERIFIED = {
   jcam: 'https://assets.cms.nalc.org/workplace-issues/body/2025-JCAM.pdf',
   resourceGuide: 'https://nalc.org/news/nalc-updates/body/2023-Letter-Carrier-Resource-Guide-3-14-23-Final.pdf',
   routeInspections: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/2018-NALC-Guide-to-Route-Inspections-1.pdf',
-  dailyLog: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/Letter-Carriers-Daily-Log-5-28-14-Fillable.pdf',
   pet: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/PET-Guide-Final-03202017.pdf',
   mrsUpdate: 'https://nalc.org/news/nalc-updates/mrs-update',
   handbooksHub: 'https://nalc.org/workplace-issues/resources/usps-handbooks-and-manuals',
@@ -103,18 +108,22 @@ assert.equal(HANDBOOKS_HUB_URL, VERIFIED.handbooksHub, 'the F-401 link rides the
   for (const u of verifiedSet) assert.ok(used.includes(u), `every verified URL is used: ${u}`);
 }
 
-/* ---- Removed in .114: the dead handbook addresses ------------ */
+/* ---- Removed: the dead handbooks (.114), the Daily Log (.115) - */
 
 // The M-39 and M-41 addresses from the .112 survey list answer
 // Access Denied (found in .113, verified again for .114), and no
 // replacement could be verified on nalc.org. Dana ruled: drop
-// the entries rather than ship links that fail. These pins hold
-// the absence, in the flattened link list and in the data
-// module's own source, so the dead addresses cannot come back
-// without failing here.
+// the entries rather than ship links that fail. The Daily Log
+// address is a different removal: the link worked, but Dana
+// ruled the form itself off the shelf in .115 (a bad copy of
+// what RouteWise already records). These pins hold all three
+// absences, in the flattened link list and in the data
+// module's own source, so none of them can come back without
+// failing here.
 const REMOVED = [
   'https://assets.cms.nalc.org/workplace-issues/resources/2019-06-M-39-Management-of-Delivery-Services.pdf',
   'https://assets.cms.nalc.org/workplace-issues/resources/2019-06-M-41-City-Delivery-Carriers-Duties-and-Responsibilities.pdf',
+  'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/Letter-Carriers-Daily-Log-5-28-14-Fillable.pdf',
 ];
 {
   const used = allResourceUrls();
@@ -154,8 +163,8 @@ assert.ok(
 );
 assert.deepEqual(
   urlsOf(byId['being-inspected']),
-  [VERIFIED.routeInspections, VERIFIED.dailyLog, VERIFIED.pet, VERIFIED.resourceGuide],
-  'the inspection card links the inspections guide, the Daily Log, PET, and the Resource Guide'
+  [VERIFIED.routeInspections, VERIFIED.pet, VERIFIED.resourceGuide],
+  'the inspection card links the inspections guide, PET, and the Resource Guide (Daily Log removed in .115)'
 );
 assert.deepEqual(
   urlsOf(byId['clock-rings-changed']),
@@ -189,15 +198,16 @@ assert.deepEqual(
 //    of Count and Inspection" opens there.
 //  - Clock rings / Resource Guide p36: the chapter "Timekeeping
 //    and Virtual Timecard" opens there.
-// Everything else is deliberately unanchored: the Daily Log is a
-// one-page form; the PET guide's governing material (Introduction,
-// Grievance Advice) is its opening pages; the Guide carries no
-// identifiable count-and-inspection chapter for the inspection
-// card's copy of its link; M-39 rode the clock rings card in
-// .112/.113 and was dropped in .114 (its address answers Access
-// Denied; Dana's ruling, pinned in REMOVED above); the MRS page
-// and the handbooks hub are HTML; the document shelf is whole
-// documents by design.
+// Everything else is deliberately unanchored: the PET guide's
+// governing material (Introduction, Grievance Advice) is its
+// opening pages; the Guide carries no identifiable
+// count-and-inspection chapter for the inspection card's copy
+// of its link; M-39 rode the clock rings card in .112/.113 and
+// was dropped in .114 (its address answers Access Denied;
+// Dana's ruling, pinned in REMOVED above); the Daily Log rode
+// the inspection card unanchored until .115 removed it (same
+// REMOVED pin); the MRS page and the handbooks hub are HTML;
+// the document shelf is whole documents by design.
 const EXPECTED_PAGES = {
   'form-3996-denied|2025 JCAM': 378,
   'form-3996-denied|Letter Carrier Resource Guide': 86,
@@ -270,9 +280,11 @@ assert.equal(stats.split('ARTICLE_8_QA_URL').length - 1, 2, 'exactly one Article
 
 /* ---- What's New ----------------------------------------------- */
 
-assert.equal(RELEASES[0].id, '2026.12.114', "What's New entry for the current build is on top");
-assert.ok(RELEASES[0].bullets.some((b) => b.includes('Handbook M-39 and Handbook M-41')), "What's New lost the removed-handbooks bullet");
-assert.ok(RELEASES[0].bullets.some((b) => b.includes('Everything else in Carrier resources is unchanged')), "What's New lost the shelf-unchanged bullet");
+assert.equal(RELEASES[0].id, '2026.12.115', "What's New entry for the current build is on top");
+assert.ok(RELEASES[0].bullets.some((b) => b.includes('Counted by hand')), "What's New lost the counted-by-hand bullet");
+assert.ok(RELEASES[0].bullets.some((b) => b.includes('Daily Log link is gone')), "What's New lost the Daily Log removal bullet");
+assert.ok(RELEASES.find((r) => r.id === '2026.12.114').bullets.some((b) => b.includes('Handbook M-39 and Handbook M-41')), "What's New lost the .114 removed-handbooks bullet");
+assert.ok(RELEASES.find((r) => r.id === '2026.12.114').bullets.some((b) => b.includes('Everything else in Carrier resources is unchanged')), "What's New lost the .114 shelf-unchanged bullet");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.113').bullets.some((b) => b.includes('PET guide')), "What's New lost the .113 fixed-documents bullet");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.112').bullets.some((b) => b.includes('Carrier resources')), "What's New lost the .112 Carrier resources bullet");
 

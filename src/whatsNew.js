@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.115',
+    date: 'December 31, 2026',
+    title: 'Inspection week: count the mail by hand',
+    bullets: [
+      'Getting inspected? Morning Inputs now asks how today\'s mail was counted. Flip it to Counted by hand and the letters and flats boxes take the exact piece counts instead of feet. The app turns them into footage behind the scenes, so your predictions and grades work the same as any other day.',
+      'Your End of Day Report notes it in Special Conditions: "Volumes hand counted today." And if you fix the day later in History, it opens in pieces, the way you counted it.',
+      'The Daily Log link is gone from Carrier resources. RouteWise already records everything that form asks for as your day happens, so the link came off the I\'m being inspected card. The inspections guide, the PET guide, and the Resource Guide are still there.',
+    ],
+  },
+  {
     id: '2026.12.114',
     date: 'December 31, 2026',
     title: 'Carrier resources: two handbook links removed',
