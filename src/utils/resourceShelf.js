@@ -1,6 +1,15 @@
 // Carrier resources (build .112, checklist item 130; team idea
 // from the NALC website review, Dec 31, 2026, Dana's build word
-// the same day).
+// the same day). Build .113 (Dec 31, 2026): the three inspection
+// document URLs the .112 survey supplied were never live (NALC's
+// asset server answered Access Denied); they are replaced with
+// the addresses on NALC's own City Delivery resources page, each
+// verified opening the real document. Links to a PDF may also
+// carry a `page`: the link then opens at that page of the
+// document, the governing section instead of page 1 (the page
+// numbers were read off the documents themselves, PDF pagination,
+// not the printed page numbers). The document shelf at the bottom
+// stays unanchored by design: whole documents, named as documents.
 //
 // One shelf of links inside App Help (the Texts tab), sorted by
 // the situation a carrier is in at 7 AM, not by document name.
@@ -30,9 +39,9 @@ export const RESOURCE_URLS = {
   m39: 'https://assets.cms.nalc.org/workplace-issues/resources/2019-06-M-39-Management-of-Delivery-Services.pdf',
   m41: 'https://assets.cms.nalc.org/workplace-issues/resources/2019-06-M-41-City-Delivery-Carriers-Duties-and-Responsibilities.pdf',
   resourceGuide: 'https://nalc.org/news/nalc-updates/body/2023-Letter-Carrier-Resource-Guide-3-14-23-Final.pdf',
-  routeInspections: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/Route-Inspections.pdf',
-  dailyLog: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/Daily-Log-of-Route-Inspection.pdf',
-  pet: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/Route-Inspection-PET.pdf',
+  routeInspections: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/2018-NALC-Guide-to-Route-Inspections-1.pdf',
+  dailyLog: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/Letter-Carriers-Daily-Log-5-28-14-Fillable.pdf',
+  pet: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/PET-Guide-Final-03202017.pdf',
   mrsUpdate: ARTICLE_8_QA_URL,
   handbooksHub: HANDBOOKS_HUB_URL,
 };
@@ -48,15 +57,15 @@ export const RESOURCE_SITUATIONS = [
       'File it daily. Keep your copies. The supervisor approves or denies on the form itself. Obey now, grieve later.',
     note: 'The blank 3996 is a Postal Service form; NALC posts the guidance on your rights around it, not the form.',
     links: [
-      { label: '2025 JCAM', detail: 'The joint manual that explains the Agreement', url: RESOURCE_URLS.jcam },
-      { label: 'Letter Carrier Resource Guide', detail: 'NALC\u2019s own carrier handbook', url: RESOURCE_URLS.resourceGuide },
+      { label: '2025 JCAM', detail: 'The joint manual that explains the Agreement', url: RESOURCE_URLS.jcam, page: 378 },
+      { label: 'Letter Carrier Resource Guide', detail: 'NALC\u2019s own carrier handbook', url: RESOURCE_URLS.resourceGuide, page: 86 },
     ],
   },
   {
     id: 'being-inspected',
     label: 'I\u2019m being inspected',
     links: [
-      { label: 'City Delivery Route Inspections', detail: 'NALC\u2019s guide to the inspection itself', url: RESOURCE_URLS.routeInspections },
+      { label: 'City Delivery Route Inspections', detail: 'NALC\u2019s guide to the inspection itself', url: RESOURCE_URLS.routeInspections, page: 32 },
       { label: 'Daily Log of Route Inspection', detail: 'The day-by-day log for inspection week', url: RESOURCE_URLS.dailyLog },
       { label: 'PET', detail: 'The count and inspection tool, explained', url: RESOURCE_URLS.pet },
       { label: 'Letter Carrier Resource Guide', detail: 'Its count and inspection chapters', url: RESOURCE_URLS.resourceGuide },
@@ -66,7 +75,7 @@ export const RESOURCE_SITUATIONS = [
     id: 'clock-rings-changed',
     label: 'Management changed my clock rings',
     links: [
-      { label: 'Letter Carrier Resource Guide', detail: 'Its section on false editing of clock rings', url: RESOURCE_URLS.resourceGuide },
+      { label: 'Letter Carrier Resource Guide', detail: 'Its section on false editing of clock rings', url: RESOURCE_URLS.resourceGuide, page: 36 },
       { label: 'Handbook M-39', detail: 'Management of Delivery Services', url: RESOURCE_URLS.m39 },
     ],
   },
@@ -89,6 +98,14 @@ export const RESOURCE_DOCUMENTS = [
   { label: 'Handbook M-39', detail: 'Management of Delivery Services', url: RESOURCE_URLS.m39 },
   { label: 'Handbook M-41', detail: 'City Delivery Carriers Duties and Responsibilities', url: RESOURCE_URLS.m41 },
 ];
+
+// The address a shelf row actually opens: the document's own URL,
+// plus the page anchor when the link carries one (.113). The base
+// URL stays the pinned, verified address; the anchor is pinned
+// separately, so neither can drift without failing CI.
+export function resourceLinkHref(link) {
+  return link.page ? `${link.url}#page=${link.page}` : link.url;
+}
 
 // Every URL the shelf can send a carrier to, flattened. The pin
 // script checks this list against the verified set, so a typo or

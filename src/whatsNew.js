@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.113',
+    date: 'December 31, 2026',
+    title: 'Carrier resources: three documents fixed, and links that open at the right page',
+    bullets: [
+      'Three documents on the I\'m being inspected card would not open: the route inspections guide, the daily log, and the PET guide. All three are fixed and open now.',
+      'Carrier resource links now open at the section you need instead of the first page. The 3996 card opens the JCAM at the Form 3996 rule and the Resource Guide at its chapter on the form; the inspections guide opens at the week of count and inspection; the clock rings card opens the Resource Guide at its timekeeping chapter.',
+      'The documents themselves shelf still opens each document from the start, for when you want the whole document.',
+    ],
+  },
+  {
     id: '2026.12.112',
     date: 'December 31, 2026',
     title: 'Carrier resources: the contract documents, sorted by your situation',

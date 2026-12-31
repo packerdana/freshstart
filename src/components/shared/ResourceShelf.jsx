@@ -1,6 +1,6 @@
 import { ArrowLeft, BookOpen, ExternalLink } from 'lucide-react';
 import Card from './Card';
-import { RESOURCE_DOCUMENTS, RESOURCE_SITUATIONS } from '../../utils/resourceShelf';
+import { RESOURCE_DOCUMENTS, RESOURCE_SITUATIONS, resourceLinkHref } from '../../utils/resourceShelf';
 
 // Carrier resources (build .112, checklist item 130): the App
 // Help shelf. Reached from the Texts inbox, under the pinned
@@ -19,7 +19,7 @@ import { RESOURCE_DOCUMENTS, RESOURCE_SITUATIONS } from '../../utils/resourceShe
 function ResourceLinkRow({ link }) {
   return (
     <a
-      href={link.url}
+      href={resourceLinkHref(link)}
       target="_blank"
       rel="noopener noreferrer"
       className="flex items-center gap-3 py-2.5 text-left"

@@ -109,7 +109,7 @@ assert.equal(blobHash('src/utils/voiceWaypointMatch.js'), '77545ee89e66baf8c655c
 assert.equal(blobHash('src/services/similarDayService.js'), 'a7f4f6e23e7b998078caa6deb14149adeeac0bb2', 'similarDayService.js untouched (pinned in place by test-cold-start)');
 
 // 6. What's New .103 on top, no em dashes in the entry.
-assert.equal(RELEASES[0].id, '2026.12.112', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.113', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.103');
 assert.ok(own, 'the .103 entry exists');
 assert.equal(JSON.stringify(own).includes('—'), false, 'no em dashes in the .103 entry');

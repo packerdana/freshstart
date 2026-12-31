@@ -10,6 +10,7 @@ import {
   RESOURCE_SITUATIONS,
   RESOURCE_URLS,
   allResourceUrls,
+  resourceLinkHref,
 } from '../src/utils/resourceShelf.js';
 import { RELEASES } from '../src/whatsNew.js';
 
@@ -41,6 +42,17 @@ import { RELEASES } from '../src/whatsNew.js';
  *  6. Links open in the device browser: target="_blank" anchors
  *     with rel="noopener noreferrer" (the app is a web app and
  *     has no other external-link mechanism; see the build note).
+ *  7. Build .113 (Dec 31, 2026, Dana's word after a click-test):
+ *     the three inspection URLs the .112 survey supplied were
+ *     never live (Access Denied from NALC's asset server). They
+ *     are replaced with the addresses on NALC's own City Delivery
+ *     resources page, each verified opening the real document;
+ *     the replacements are pinned verbatim below.
+ *  8. Build .113: a link to a PDF may carry a page anchor that
+ *     lands on the governing section instead of page 1. The
+ *     anchors are pinned in EXPECTED_PAGES (PDF pagination, read
+ *     off the documents themselves). Links not in the table carry
+ *     no anchor, and the document shelf never does.
  *
  * Pins: the data replayed against the verified URL set; the
  * wiring by source read (shelf component, Texts inbox entry and
@@ -66,9 +78,9 @@ const VERIFIED = {
   m39: 'https://assets.cms.nalc.org/workplace-issues/resources/2019-06-M-39-Management-of-Delivery-Services.pdf',
   m41: 'https://assets.cms.nalc.org/workplace-issues/resources/2019-06-M-41-City-Delivery-Carriers-Duties-and-Responsibilities.pdf',
   resourceGuide: 'https://nalc.org/news/nalc-updates/body/2023-Letter-Carrier-Resource-Guide-3-14-23-Final.pdf',
-  routeInspections: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/Route-Inspections.pdf',
-  dailyLog: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/Daily-Log-of-Route-Inspection.pdf',
-  pet: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/Route-Inspection-PET.pdf',
+  routeInspections: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/2018-NALC-Guide-to-Route-Inspections-1.pdf',
+  dailyLog: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/Letter-Carriers-Daily-Log-5-28-14-Fillable.pdf',
+  pet: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/PET-Guide-Final-03202017.pdf',
   mrsUpdate: 'https://nalc.org/news/nalc-updates/mrs-update',
   handbooksHub: 'https://nalc.org/workplace-issues/resources/usps-handbooks-and-manuals',
 };
@@ -141,10 +153,55 @@ assert.deepEqual(
   'the document shelf: Agreement, JCAM, M-39, M-41'
 );
 
+/* ---- Page anchors (.113): land on the governing section ------ */
+
+// PDF page numbers (the document's own pagination, not the
+// printed page numbers), read off the documents Dec 31, 2026:
+//  - 3996 / JCAM p378: Article 41.3.G, the Form 3996 disposition
+//    provision and its discussion (printed page 41-26).
+//  - 3996 / Resource Guide p86: the chapter "DOIS Projections,
+//    PS Form 3996, and PS Form 1571" opens there.
+//  - Inspected / Route Inspections p32: "Section 3 - During Week
+//    of Count and Inspection" opens there.
+//  - Clock rings / Resource Guide p36: the chapter "Timekeeping
+//    and Virtual Timecard" opens there.
+// Everything else is deliberately unanchored: the Daily Log is a
+// one-page form; the PET guide's governing material (Introduction,
+// Grievance Advice) is its opening pages; the Guide carries no
+// identifiable count-and-inspection chapter for the inspection
+// card's copy of its link; M-39's section could not be identified
+// (see the .113 build record); the MRS page and the handbooks hub
+// are HTML; the document shelf is whole documents by design.
+const EXPECTED_PAGES = {
+  'form-3996-denied|2025 JCAM': 378,
+  'form-3996-denied|Letter Carrier Resource Guide': 86,
+  'being-inspected|City Delivery Route Inspections': 32,
+  'clock-rings-changed|Letter Carrier Resource Guide': 36,
+};
+
+for (const s of RESOURCE_SITUATIONS) {
+  for (const l of s.links) {
+    const key = `${s.id}|${l.label}`;
+    const expected = EXPECTED_PAGES[key];
+    if (expected === undefined) {
+      assert.equal(l.page, undefined, `no page anchor on ${key}`);
+      assert.equal(resourceLinkHref(l), l.url, `unanchored link opens the plain URL: ${key}`);
+    } else {
+      assert.equal(l.page, expected, `page anchor on ${key}`);
+      assert.equal(resourceLinkHref(l), `${l.url}#page=${expected}`, `anchored link opens at its page: ${key}`);
+    }
+  }
+}
+for (const d of RESOURCE_DOCUMENTS) {
+  assert.equal(d.page, undefined, `the document shelf carries no page anchors: ${d.label}`);
+  assert.equal(resourceLinkHref(d), d.url, `document shelf link opens the plain URL: ${d.label}`);
+}
+
 /* ---- Wiring, by source read ---------------------------------- */
 
 const shelf = read('src/components/shared/ResourceShelf.jsx');
 assert.ok(shelf.includes("from '../../utils/resourceShelf'"), 'the shelf renders the pinned data module');
+assert.ok(shelf.includes('href={resourceLinkHref(link)}'), 'shelf rows open through the pinned href helper (page anchors ride along)');
 assert.ok(shelf.includes('target="_blank"'), 'shelf links open in the device browser');
 assert.ok(shelf.includes('rel="noopener noreferrer"'), 'shelf links carry the safe rel');
 assert.ok(shelf.includes('Carrier resources'), 'the shelf names itself Carrier resources');
@@ -187,7 +244,9 @@ assert.equal(stats.split('ARTICLE_8_QA_URL').length - 1, 2, 'exactly one Article
 
 /* ---- What's New ----------------------------------------------- */
 
-assert.equal(RELEASES[0].id, '2026.12.112', "What's New entry for the current build is on top");
-assert.ok(RELEASES[0].bullets.some((b) => b.includes('Carrier resources')), "What's New lost the Carrier resources bullet");
+assert.equal(RELEASES[0].id, '2026.12.113', "What's New entry for the current build is on top");
+assert.ok(RELEASES[0].bullets.some((b) => b.includes('PET guide')), "What's New lost the fixed-documents bullet");
+assert.ok(RELEASES[0].bullets.some((b) => b.includes('week of count and inspection')), "What's New lost the page-anchor bullet");
+assert.ok(RELEASES[1].bullets.some((b) => b.includes('Carrier resources')), "What's New lost the .112 Carrier resources bullet");
 
 console.log('resource-shelf ok:', RESOURCE_SITUATIONS.length, 'situations,', allResourceUrls().length, 'links, all verified');
