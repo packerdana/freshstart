@@ -21,6 +21,26 @@
 // standalone false-editing-of-clock-rings guide; its verified
 // address is recorded in checklist item 130, deliberately not
 // added here.
+// Build .116 (Dec 31, 2026) CORRECTS the .113/.114 finding
+// above: the handbooks were on NALC's USPS handbooks page all
+// along, inside a collapsed expandable section ("M-39, M-41,
+// ELM, ASM, POM") that the page-text read never exposed. Dana
+// found them himself; a live browser check followed both links
+// and read the genuine documents (M-39, 174 pages, June 2019;
+// M-41, 128 pages, June 2019). Dana's word: restore both. M-39
+// returns to the clock rings card WITH its page anchor this
+// time: PDF page 37, section 126.42, the handbook's rule that
+// clock rings be accurate (read off the document itself). The
+// old survey addresses stay pinned absent in the pin script;
+// they must never come back. Build .116 also fixes the Article
+// 8 link (Dana's live complaint, verified by an in-app
+// click-through the same day): the M-02011 link pointed at
+// NALC's MRS update page, a news page where the document does
+// not appear at all, leaving the carrier to tap into the 300+
+// page MRS index and hunt. It now points at the document
+// itself, the direct PDF the MRS index uses, in both places
+// the link lives (the Overtime questions card and the foot of
+// the History Paycheck card).
 // Build .115 (Dec 31, 2026): the Daily Log link comes off the
 // I'm being inspected card, Dana's ruling the same day: the
 // form is a bad copy of what RouteWise already records (the
@@ -48,7 +68,7 @@
 // rides the USPS handbooks hub link for the same reason: the hub
 // is the verified URL, and F-401 is on that page.
 
-export const ARTICLE_8_QA_URL = 'https://nalc.org/news/nalc-updates/mrs-update';
+export const ARTICLE_8_QA_URL = 'https://s3.us-east-1.amazonaws.com/mseries.nalc.org/M02011.pdf';
 
 export const HANDBOOKS_HUB_URL = 'https://nalc.org/workplace-issues/resources/usps-handbooks-and-manuals';
 
@@ -58,7 +78,9 @@ export const RESOURCE_URLS = {
   resourceGuide: 'https://nalc.org/news/nalc-updates/body/2023-Letter-Carrier-Resource-Guide-3-14-23-Final.pdf',
   routeInspections: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/2018-NALC-Guide-to-Route-Inspections-1.pdf',
   pet: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/PET-Guide-Final-03202017.pdf',
-  mrsUpdate: ARTICLE_8_QA_URL,
+  m39: 'https://assets.cms.nalc.org/workplace-issues/resources/body/M-39-Management-of-Delivery-Services-June-2019.pdf',
+  m41: 'https://assets.cms.nalc.org/workplace-issues/resources/body/M-41-City-Delivery-Carriers-Duties-and-Responsibilities-June-2019.pdf',
+  article8Qa: ARTICLE_8_QA_URL,
   handbooksHub: HANDBOOKS_HUB_URL,
 };
 
@@ -91,13 +113,14 @@ export const RESOURCE_SITUATIONS = [
     label: 'Management changed my clock rings',
     links: [
       { label: 'Letter Carrier Resource Guide', detail: 'Its section on false editing of clock rings', url: RESOURCE_URLS.resourceGuide, page: 36 },
+      { label: 'Handbook M-39', detail: 'Management\u2019s handbook, opened at its clock ring rule', url: RESOURCE_URLS.m39, page: 37 },
     ],
   },
   {
     id: 'overtime-questions',
     label: 'Overtime questions',
     links: [
-      { label: 'Article 8 questions and answers (M-02011)', detail: 'On NALC\u2019s MRS update page', url: RESOURCE_URLS.mrsUpdate },
+      { label: 'Article 8 questions and answers (M-02011)', detail: 'Opens the document (PDF)', url: RESOURCE_URLS.article8Qa },
       { label: 'Handbook F-401', detail: 'Scheduling and premium pay, on the USPS handbooks page', url: RESOURCE_URLS.handbooksHub },
     ],
   },
@@ -109,6 +132,8 @@ export const RESOURCE_SITUATIONS = [
 export const RESOURCE_DOCUMENTS = [
   { label: 'National Agreement', detail: 'The 2023\u20132026 NALC\u2013USPS contract', url: RESOURCE_URLS.nationalAgreement },
   { label: '2025 JCAM', detail: 'The joint manual that explains the Agreement', url: RESOURCE_URLS.jcam },
+  { label: 'Handbook M-39', detail: 'Management of Delivery Services', url: RESOURCE_URLS.m39 },
+  { label: 'Handbook M-41', detail: 'City Delivery Carriers Duties and Responsibilities', url: RESOURCE_URLS.m41 },
 ];
 
 // The address a shelf row actually opens: the document's own URL,

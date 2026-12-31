@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.116',
+    date: 'December 31, 2026',
+    title: 'Carrier resources: the handbooks are back, and Article 8 opens the document',
+    bullets: [
+      'Handbook M-39 and Handbook M-41 are back in Carrier resources, at addresses that open. M-39 is on the clock rings card again, opening at its rule that clock rings must be accurate, and both handbooks are back on The documents themselves shelf.',
+      'The Article 8 questions and answers (M-02011) now open the document itself, on the Overtime questions card and at the foot of the Paycheck card. No more landing on the MRS update page and hunting from there.',
+      'Everything else in Carrier resources is unchanged.',
+    ],
+  },
+  {
     id: '2026.12.115',
     date: 'December 31, 2026',
     title: 'Inspection week: count the mail by hand',

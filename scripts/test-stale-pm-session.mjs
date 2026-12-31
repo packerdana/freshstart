@@ -187,5 +187,5 @@ assert.ok(orphanAt >= 0 && staleAt > orphanAt, 'the stale card renders beside Cl
 assert.ok(today.includes('{stalePmSession ? ('), 'the stale card is gated on the held session');
 console.log('stale pm: morning card ok');
 
-assert.equal(RELEASES[0].id, '2026.12.115', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.116', "What's New entry for the current build is on top");
 console.log('stale pm session pins ok');

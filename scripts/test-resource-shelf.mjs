@@ -38,7 +38,8 @@ import { RELEASES } from '../src/whatsNew.js';
  *     and no stable USPS form URL exists in the repo's sources);
  *     the card says so in words. F-401 rides the handbooks hub.
  *  5. ONE link off the pay view: the Paycheck card carries the
- *     Article 8 Q&A link (M-02011, the MRS update page).
+ *     Article 8 Q&A link (M-02011; the MRS update page in
+ *     .112–.115, the document itself from .116, ruling 12).
  *  6. Links open in the device browser: target="_blank" anchors
  *     with rel="noopener noreferrer" (the app is a web app and
  *     has no other external-link mechanism; see the build note).
@@ -65,6 +66,27 @@ import { RELEASES } from '../src/whatsNew.js';
  *     records; the card keeps the inspections guide, the PET
  *     guide, and the Resource Guide. The log's address joins
  *     REMOVED below, pinned absent the same way.
+ * 11. Build .116 (Dec 31, 2026, Dana's word) CORRECTS ruling 9's
+ *     finding: the handbooks were on NALC's USPS handbooks page
+ *     all along, inside a collapsed expandable section the
+ *     page-text read never exposed. Dana found them himself; a
+ *     live browser check read both genuine documents (M-39, 174
+ *     pages; M-41, 128 pages; both June 2019). Both are restored
+ *     at the addresses that page uses, in the verified table
+ *     below. The OLD survey addresses stay in REMOVED: they are
+ *     dead and must never come back. M-39 returns to the clock
+ *     rings card WITH its page anchor (EXPECTED_PAGES).
+ * 12. Build .116 (Dec 31, 2026, Dana's word, his live
+ *     complaint): the M-02011 link pointed at NALC's MRS update
+ *     page, a news page where the document does not appear at
+ *     all; an in-app click-through verified the hunt that
+ *     followed (into the 300+ page MRS index, find the entry by
+ *     hand). The link now points at the document itself, the
+ *     direct PDF the MRS index uses, in both places it lives
+ *     (the Overtime questions card and the Paycheck card foot,
+ *     which share ARTICLE_8_QA_URL). The MRS update address
+ *     joins REMOVED, pinned absent for both spots, and the
+ *     card's subtitle now says the link opens the document.
  *
  * Pins: the data replayed against the verified URL set; the
  * wiring by source read (shelf component, Texts inbox entry and
@@ -90,12 +112,14 @@ const VERIFIED = {
   resourceGuide: 'https://nalc.org/news/nalc-updates/body/2023-Letter-Carrier-Resource-Guide-3-14-23-Final.pdf',
   routeInspections: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/2018-NALC-Guide-to-Route-Inspections-1.pdf',
   pet: 'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/PET-Guide-Final-03202017.pdf',
-  mrsUpdate: 'https://nalc.org/news/nalc-updates/mrs-update',
+  m39: 'https://assets.cms.nalc.org/workplace-issues/resources/body/M-39-Management-of-Delivery-Services-June-2019.pdf',
+  m41: 'https://assets.cms.nalc.org/workplace-issues/resources/body/M-41-City-Delivery-Carriers-Duties-and-Responsibilities-June-2019.pdf',
+  article8Qa: 'https://s3.us-east-1.amazonaws.com/mseries.nalc.org/M02011.pdf',
   handbooksHub: 'https://nalc.org/workplace-issues/resources/usps-handbooks-and-manuals',
 };
 
 assert.deepEqual(RESOURCE_URLS, VERIFIED, 'every shelf URL matches the verified set verbatim');
-assert.equal(ARTICLE_8_QA_URL, VERIFIED.mrsUpdate, 'the Article 8 link is the MRS update page');
+assert.equal(ARTICLE_8_QA_URL, VERIFIED.article8Qa, 'the Article 8 link is the M-02011 document itself (.116)');
 assert.equal(HANDBOOKS_HUB_URL, VERIFIED.handbooksHub, 'the F-401 link rides the handbooks hub');
 
 // Every URL the shelf can send a carrier to is in the verified
@@ -108,29 +132,39 @@ assert.equal(HANDBOOKS_HUB_URL, VERIFIED.handbooksHub, 'the F-401 link rides the
   for (const u of verifiedSet) assert.ok(used.includes(u), `every verified URL is used: ${u}`);
 }
 
-/* ---- Removed: the dead handbooks (.114), the Daily Log (.115) - */
+/* ---- Removed: the dead handbooks (.114), the Daily Log (.115),
+        the MRS update landing page (.116) ----------------------- */
 
 // The M-39 and M-41 addresses from the .112 survey list answer
-// Access Denied (found in .113, verified again for .114), and no
-// replacement could be verified on nalc.org. Dana ruled: drop
-// the entries rather than ship links that fail. The Daily Log
-// address is a different removal: the link worked, but Dana
-// ruled the form itself off the shelf in .115 (a bad copy of
-// what RouteWise already records). These pins hold all three
-// absences, in the flattened link list and in the data
+// Access Denied (found in .113, verified again for .114). Dana
+// ruled: drop the entries rather than ship links that fail.
+// .116 restored both handbooks at the addresses NALC's
+// handbooks page actually uses (ruling 11), but the OLD survey
+// addresses stay dead and stay pinned absent here: they must
+// never come back. The Daily Log address is a different
+// removal: the link worked, but Dana ruled the form itself off
+// the shelf in .115 (a bad copy of what RouteWise already
+// records). The MRS update address (.116, ruling 12) is the
+// third kind: a live page, but the wrong landing — the Article
+// 8 link now opens the document itself, and this pin holds the
+// news page's absence for both link spots (the flattened list
+// covers the card; the Paycheck card is pinned below against
+// ARTICLE_8_QA_URL and its own source). These pins hold all
+// four absences, in the flattened link list and in the data
 // module's own source, so none of them can come back without
 // failing here.
 const REMOVED = [
   'https://assets.cms.nalc.org/workplace-issues/resources/2019-06-M-39-Management-of-Delivery-Services.pdf',
   'https://assets.cms.nalc.org/workplace-issues/resources/2019-06-M-41-City-Delivery-Carriers-Duties-and-Responsibilities.pdf',
   'https://assets.cms.nalc.org/workplace-issues/city-delivery/body/Letter-Carriers-Daily-Log-5-28-14-Fillable.pdf',
+  'https://nalc.org/news/nalc-updates/mrs-update',
 ];
 {
   const used = allResourceUrls();
   const shelfSource = read('src/utils/resourceShelf.js');
   for (const u of REMOVED) {
-    assert.ok(!used.includes(u), `a removed dead URL is back on the shelf: ${u}`);
-    assert.ok(!shelfSource.includes(u), `a removed dead URL is back in the data module: ${u}`);
+    assert.ok(!used.includes(u), `a removed URL is back on the shelf: ${u}`);
+    assert.ok(!shelfSource.includes(u), `a removed URL is back in the data module: ${u}`);
   }
 }
 
@@ -168,22 +202,29 @@ assert.deepEqual(
 );
 assert.deepEqual(
   urlsOf(byId['clock-rings-changed']),
-  [VERIFIED.resourceGuide],
-  'the clock rings card links the Resource Guide alone (M-39 dropped in .114)'
+  [VERIFIED.resourceGuide, VERIFIED.m39],
+  'the clock rings card links the Resource Guide and M-39 (M-39 restored in .116)'
 );
 assert.deepEqual(
   urlsOf(byId['overtime-questions']),
-  [VERIFIED.mrsUpdate, VERIFIED.handbooksHub],
-  'the overtime card links the MRS update page and the handbooks hub (F-401)'
+  [VERIFIED.article8Qa, VERIFIED.handbooksHub],
+  'the overtime card links the M-02011 document itself and the handbooks hub (F-401)'
 );
+{
+  const m02011 = byId['overtime-questions'].links[0];
+  assert.equal(m02011.label, 'Article 8 questions and answers (M-02011)', 'the M-02011 label is unchanged (.116)');
+  assert.equal(m02011.detail, 'Opens the document (PDF)', 'the M-02011 subtitle says the link opens the document (.116)');
+}
 
 assert.deepEqual(
   RESOURCE_DOCUMENTS.map((d) => [d.label, d.url]),
   [
     ['National Agreement', VERIFIED.nationalAgreement],
     ['2025 JCAM', VERIFIED.jcam],
+    ['Handbook M-39', VERIFIED.m39],
+    ['Handbook M-41', VERIFIED.m41],
   ],
-  'the document shelf: Agreement, JCAM (M-39 and M-41 dropped in .114)'
+  'the document shelf: Agreement, JCAM, M-39, M-41 (handbooks restored in .116)'
 );
 
 /* ---- Page anchors (.113): land on the governing section ------ */
@@ -198,21 +239,29 @@ assert.deepEqual(
 //    of Count and Inspection" opens there.
 //  - Clock rings / Resource Guide p36: the chapter "Timekeeping
 //    and Virtual Timecard" opens there.
+//  - Clock rings / M-39 p37 (.116): section 126.42, under 126.4
+//    "Report of Late Leaving and Returning" (section 126, "Office
+//    Work While Carrier Is on Route"), the handbook's clock ring
+//    rule: "Assure that all clock rings are accurate because
+//    their carrier report could be selected as a basis for
+//    completing the PS Form 1840-B, Carrier Time Card Analysis."
+//    M-39 carries no timekeeping chapter (that is F-21/ELM
+//    ground); 126.42 is the one passage in the handbook that
+//    governs clock rings, read off the document itself.
 // Everything else is deliberately unanchored: the PET guide's
 // governing material (Introduction, Grievance Advice) is its
 // opening pages; the Guide carries no identifiable
 // count-and-inspection chapter for the inspection card's copy
-// of its link; M-39 rode the clock rings card in .112/.113 and
-// was dropped in .114 (its address answers Access Denied;
-// Dana's ruling, pinned in REMOVED above); the Daily Log rode
-// the inspection card unanchored until .115 removed it (same
-// REMOVED pin); the MRS page and the handbooks hub are HTML;
-// the document shelf is whole documents by design.
+// of its link; the Daily Log rode the inspection card
+// unanchored until .115 removed it (pinned in REMOVED above);
+// the handbooks hub is HTML; the document shelf is whole
+// documents by design.
 const EXPECTED_PAGES = {
   'form-3996-denied|2025 JCAM': 378,
   'form-3996-denied|Letter Carrier Resource Guide': 86,
   'being-inspected|City Delivery Route Inspections': 32,
   'clock-rings-changed|Letter Carrier Resource Guide': 36,
+  'clock-rings-changed|Handbook M-39': 37,
 };
 
 for (const s of RESOURCE_SITUATIONS) {
@@ -260,6 +309,7 @@ assert.ok(paycheckCard.includes('href={ARTICLE_8_QA_URL}'), 'the Paycheck card c
 assert.ok(paycheckCard.includes('Article 8 questions and answers'), 'the Paycheck link names the Article 8 Q&A');
 assert.ok(paycheckCard.includes('target="_blank"'), 'the Paycheck link opens in the device browser');
 assert.equal(stats.split('ARTICLE_8_QA_URL').length - 1, 2, 'exactly one Article 8 link on the pay view (import + the one anchor)');
+assert.equal(stats.includes('mrs-update'), false, 'the MRS update page is gone from the pay view too (.116: the link opens the document itself)');
 
 /* ---- Links only: nothing is bundled --------------------------- */
 
@@ -280,9 +330,11 @@ assert.equal(stats.split('ARTICLE_8_QA_URL').length - 1, 2, 'exactly one Article
 
 /* ---- What's New ----------------------------------------------- */
 
-assert.equal(RELEASES[0].id, '2026.12.115', "What's New entry for the current build is on top");
-assert.ok(RELEASES[0].bullets.some((b) => b.includes('Counted by hand')), "What's New lost the counted-by-hand bullet");
-assert.ok(RELEASES[0].bullets.some((b) => b.includes('Daily Log link is gone')), "What's New lost the Daily Log removal bullet");
+assert.equal(RELEASES[0].id, '2026.12.116', "What's New entry for the current build is on top");
+assert.ok(RELEASES[0].bullets.some((b) => b.includes('Handbook M-39 and Handbook M-41 are back')), "What's New lost the .116 handbooks-restored bullet");
+assert.ok(RELEASES[0].bullets.some((b) => b.includes('now open the document itself')), "What's New lost the .116 Article 8 direct-document bullet");
+assert.ok(RELEASES.find((r) => r.id === '2026.12.115').bullets.some((b) => b.includes('Counted by hand')), "What's New lost the counted-by-hand bullet");
+assert.ok(RELEASES.find((r) => r.id === '2026.12.115').bullets.some((b) => b.includes('Daily Log link is gone')), "What's New lost the Daily Log removal bullet");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.114').bullets.some((b) => b.includes('Handbook M-39 and Handbook M-41')), "What's New lost the .114 removed-handbooks bullet");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.114').bullets.some((b) => b.includes('Everything else in Carrier resources is unchanged')), "What's New lost the .114 shelf-unchanged bullet");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.113').bullets.some((b) => b.includes('PET guide')), "What's New lost the .113 fixed-documents bullet");
