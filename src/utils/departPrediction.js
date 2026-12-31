@@ -51,6 +51,8 @@
  */
 
 
+import { isCountMarked } from './countMark.js';
+
 export const SAFE_DEPART_PERCENTILE = 0.8;
 export const MIN_RESIDUALS_FOR_SAFE_DEPART = 8;
 
@@ -95,6 +97,19 @@ function usableOfficeDayPairs(history) {
   const pairs = [];
   for (const day of history || []) {
     if (!day || day.excludeFromAverages || day.exclude_from_averages) continue;
+    // 1838-C marked days stay OUT (build .117, checklist item
+    // 133): management counted that morning's casing, and an
+    // observed morning is not a normal one. Office learning has
+    // no learned-flag machinery (the flag dummies live only in
+    // the street fit), so a marked day left in would teach as an
+    // ordinary slow morning with no way to ever learn its cost.
+    // The exclusion governs the day as a whole, carved or not:
+    // the day's Line 23 counting minutes (item 134) are carved
+    // out of its office time, but being watched has no number,
+    // and that part can only be excluded. Street learning,
+    // volumes, pay, and the day's own grade never read this
+    // selector and are untouched.
+    if (isCountMarked(day)) continue;
     // Sideways days COUNT here (Dana's ruling, Dec 23, 2026): DPS is
     // not cased mail, it arrives sequenced in trays, so a split or
     // late DPS day leaves the office morning normal and its office

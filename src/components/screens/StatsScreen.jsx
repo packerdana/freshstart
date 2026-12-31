@@ -21,6 +21,7 @@ import { offRouteService } from '../../services/offRouteService';
 import { offRouteByDate } from '../../utils/offRoute';
 import { casingService } from '../../services/casingService';
 import { casingByDate, carveOfficeMinutes, mergeCasingIntoOffRouteMap } from '../../utils/casing';
+import { carveCountingMinutes, countingMinutesOf } from '../../utils/countMark';
 import { Clock, AlertTriangle, DollarSign } from 'lucide-react';
 import { estimatePaycheckTotals, formatMoney } from '../../utils/payEstimate';
 import { ARTICLE_8_QA_URL } from '../../utils/resourceShelf';
@@ -158,8 +159,9 @@ export default function StatsScreen() {
           // number than Today does (Dec 23, 2026). Today's casing
           // minutes ride too (build .111), so this prediction
           // holds them exactly like Today's does and the error
-          // below stays own-route only.
-          { officeTimeBasis: officeTimeBasisOf(loadSetupProfile(useAuthStore.getState().user)), casingMinutes: casingMap[getLocalDateString()]?.helpMinutes || 0 }
+          // below stays own-route only. Today's Line 23 counting
+          // minutes ride the same way (build .117, item 134).
+          { officeTimeBasis: officeTimeBasisOf(loadSetupProfile(useAuthStore.getState().user)), casingMinutes: casingMap[getLocalDateString()]?.helpMinutes || 0, countingMinutes: countingMinutesOf(todayInputs?.dailyLog) }
         );
         setTodayPrediction(pred);
       } catch (e) {
@@ -597,10 +599,15 @@ export default function StatsScreen() {
                 // Casing carve (build .111): this screen's own
                 // derived morning is net of casing minutes too,
                 // so it agrees with History's day detail.
+                // Counting carve (build .117, item 134): on an
+                // 1838-C marked day it is also net of today's
+                // Line 23 minutes, off today's log stamp.
                 const derived722 = rawDerived722 > 0
-                  ? carveOfficeMinutes(rawDerived722, todayOps,
-                      new Date(`${getLocalDateString()}T${String(routeStartHHMM).split(':')[0].padStart(2, '0')}:${String(routeStartHHMM).split(':')[1].padStart(2, '0')}:00`).getTime(),
-                      new Date(first721.start_time).getTime())
+                  ? carveCountingMinutes(
+                      carveOfficeMinutes(rawDerived722, todayOps,
+                        new Date(`${getLocalDateString()}T${String(routeStartHHMM).split(':')[0].padStart(2, '0')}:${String(routeStartHHMM).split(':')[1].padStart(2, '0')}:00`).getTime(),
+                        new Date(first721.start_time).getTime()),
+                      todayInputs)
                   : rawDerived722;
                 const has722 = todayOps.some((r) => r?.code === '722');
 

@@ -21,6 +21,7 @@ import { getTossedSegmentsForDate, restoreSegmentSampleById, getTossedCountsByDa
 import { notesByDate } from '../../utils/dayNotes';
 import { getLocalDateString } from '../../utils/time';
 import { isBeforeRouteChange } from '../../utils/routeChange';
+import { countMarkOf, countingLineFor } from '../../utils/countMark';
 
 export default function StreetTimeHistoryScreen() {
   const [loading, setLoading] = useState(false);
@@ -705,6 +706,11 @@ export default function StreetTimeHistoryScreen() {
 {item.no_lunch && (
   <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-gray-700 bg-gray-100 border border-gray-200 px-2 py-0.5 rounded">
     No lunch taken
+  </p>
+)}
+{countMarkOf(item) && (
+  <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded">
+    {countMarkOf(item).countingMinutes > 0 ? countingLineFor(countMarkOf(item).countingMinutes) : '1838-C count day'}
   </p>
 )}
 {item.short_day_reason && (

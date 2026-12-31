@@ -16,6 +16,7 @@ import {
 import { parseLocalDate } from '../../utils/time';
 import { preserveDayNotesSummary } from '../../utils/dayNotesSummary';
 import { feetFromPieces } from '../../utils/volumeCount';
+import { countMarkOf, COUNT_MARK_LABEL, COUNTING_FIELD_LABEL, COUNTING_HELP_TEXT } from '../../utils/countMark';
 
 // The Fix This Day editor (checklist item 56, Dec 27, 2026).
 //
@@ -34,6 +35,7 @@ export default function FixDayEditor() {
     close, setForm, setMoveRouteId, setSaving, setMoving, markSaved,
   } = useFixDayStore();
   const [deletingHandDay, setDeletingHandDay] = useState(false);
+  const [showCountingHelp, setShowCountingHelp] = useState(false);
 
   if (!open || !record || !form) return null;
 
@@ -292,6 +294,26 @@ export default function FixDayEditor() {
               </div>
             </label>
 
+            {/* The 1838-C mark (build .117, checklist item 133):
+                editable here like the day's other marks. A marked
+                day stays out of office learning and the Prediction
+                Accuracy average; checking it reveals the Line 23
+                counting field in the grid below (item 134), and
+                the save settles the day's office time on the
+                minutes as they stand when it closes. */}
+            <label className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg">
+              <input
+                type="checkbox"
+                checked={!!fixDayForm.countMarked}
+                onChange={(e) => setFixDayForm((s) => ({ ...s, countMarked: e.target.checked }))}
+                className="w-5 h-5"
+              />
+              <div>
+                <p className="font-semibold text-gray-900">{COUNT_MARK_LABEL}</p>
+                <p className="text-sm text-gray-600">Management counted your casing on an 1838-C. The day stays out of your office averages.</p>
+              </div>
+            </label>
+
             {/* Counted by hand (build .115, item 131): a
                 hand-counted day edits in the pieces it was
                 counted in, never the feet it converts to. The
@@ -322,6 +344,39 @@ export default function FixDayEditor() {
                 <Input label="Letters (ft)" type="number" step="0.1" value={fixDayForm.letters} onChange={(e) => setFixDayForm((s) => ({ ...s, letters: e.target.value }))} />
               )}
               <Input label="Safety/Training (min)" type="number" value={fixDayForm.safetyTalk} onChange={(e) => setFixDayForm((s) => ({ ...s, safetyTalk: e.target.value }))} />
+              {/* Counting mail, Line 23 (build .117, item 134):
+                  revealed only while the day is marked, in red,
+                  exactly as on Morning Inputs. Its own field,
+                  never part of Safety/Training. */}
+              {!!fixDayForm.countMarked && (
+                <div>
+                  <div className="flex items-center gap-1.5 mb-2">
+                    <label htmlFor="fix-counting-minutes" className="text-sm font-semibold text-red-700">
+                      {COUNTING_FIELD_LABEL}
+                    </label>
+                    <button
+                      type="button"
+                      aria-label="What is Line 23?"
+                      aria-expanded={showCountingHelp}
+                      onClick={() => setShowCountingHelp((v) => !v)}
+                      className="w-5 h-5 shrink-0 rounded-full border border-red-400 text-red-700 text-xs font-bold leading-none flex items-center justify-center"
+                    >
+                      ?
+                    </button>
+                  </div>
+                  <input
+                    id="fix-counting-minutes"
+                    type="number"
+                    value={fixDayForm.countingMinutes}
+                    onChange={(e) => setFixDayForm((s) => ({ ...s, countingMinutes: e.target.value }))}
+                    placeholder="0"
+                    className="w-full px-3 py-2 border-2 border-red-400 rounded-lg bg-red-50 text-red-900 font-semibold tabular-nums focus:outline-none focus:ring-2 focus:ring-red-400"
+                  />
+                  {showCountingHelp && (
+                    <p className="text-xs text-red-700 mt-1 leading-relaxed">{COUNTING_HELP_TEXT}</p>
+                  )}
+                </div>
+              )}
               <Input label="AM Office 722 (min)" type="number" value={fixDayForm.amOfficeTime} onChange={(e) => setFixDayForm((s) => ({ ...s, amOfficeTime: e.target.value }))} />
               <Input label="Street 721 (min)" type="number" value={fixDayForm.streetTime} onChange={(e) => setFixDayForm((s) => ({ ...s, streetTime: e.target.value }))} />
               <Input label="PM Office 744 (min)" type="number" value={fixDayForm.pmOfficeTime} onChange={(e) => setFixDayForm((s) => ({ ...s, pmOfficeTime: e.target.value }))} />
@@ -446,6 +501,49 @@ export default function FixDayEditor() {
               onClick={async () => {
                 try {
                   setSaving(true);
+                  // The 1838-C mark settlement (build .117, items
+                  // 133 + 134): the day's stored office_time is on
+                  // the carved basis (the old stamp's minutes
+                  // already out of it), and the form's office
+                  // field opens on that same basis. Changing the
+                  // minutes settles the stored figure by the
+                  // delta: un-carve the old figure, carve the
+                  // new one. Unmarking puts the old minutes back;
+                  // marking a day for the first time takes the
+                  // new minutes out. No change to the mark, no
+                  // change to the figure.
+                  const oldCounting = countMarkOf(fixDayRecord)?.countingMinutes || 0;
+                  const newMarked = !!fixDayForm.countMarked;
+                  const newCounting = newMarked
+                    ? Math.max(0, Math.round(Number(fixDayForm.countingMinutes) || 0))
+                    : 0;
+                  const markChanged = newMarked !== !!countMarkOf(fixDayRecord) || newCounting !== oldCounting;
+                  const settledOfficeTime = Math.max(0,
+                    (Number(fixDayForm.amOfficeTime || 0) || 0) + oldCounting - newCounting);
+                  // The day's log after this save: the record's
+                  // log, with the pieces stamp rewritten when the
+                  // day is hand counted and the count stamp set
+                  // or removed when the mark changed. Written
+                  // only when one of the stamps is in play, as
+                  // before.
+                  const baseLog = fixDayRecord.dailyLog ?? fixDayRecord.daily_log ?? {};
+                  let nextLog = null;
+                  if (fixDayForm.volumeCount) {
+                    nextLog = {
+                      ...baseLog,
+                      volumeCount: {
+                        letters: Math.max(0, Math.round(Number(fixDayForm.lettersPieces) || 0)),
+                        flats: Math.max(0, Math.round(Number(fixDayForm.flatsPieces) || 0)),
+                        curtailedLetters: fixDayForm.volumeCount.curtailedLetters || 0,
+                        curtailedFlats: fixDayForm.volumeCount.curtailedFlats || 0,
+                      },
+                    };
+                  }
+                  if (markChanged) {
+                    nextLog = { ...(nextLog || baseLog) };
+                    if (newMarked) nextLog.countMark = { countingMinutes: newCounting };
+                    else delete nextLog.countMark;
+                  }
                   const updates = {
                     dps: Number(fixDayForm.dps || 0) || 0,
                     flats: Number(fixDayForm.flats || 0) || 0,
@@ -453,7 +551,7 @@ export default function FixDayEditor() {
                     parcels: Number(fixDayForm.parcels || 0) || 0,
                     spurs: Number(fixDayForm.sprs || 0) || 0,
                     safety_talk: Number(fixDayForm.safetyTalk || 0) || 0,
-                    office_time: Number(fixDayForm.amOfficeTime || 0) || 0,
+                    office_time: settledOfficeTime,
                     street_time: Number(fixDayForm.streetTime || 0) || 0,
                     street_time_normalized: Number(fixDayForm.streetTime || 0) || 0,
                     pm_office_time: Number(fixDayForm.pmOfficeTime || 0) || 0,
@@ -478,19 +576,12 @@ export default function FixDayEditor() {
                     // Counted by hand (build .115, item 131): the
                     // edited pieces write back into the day's log
                     // stamp, the curtailed pieces riding through
-                    // exactly as they were counted. A footage day
-                    // writes no daily_log here, as before.
-                    ...(fixDayForm.volumeCount ? {
-                      daily_log: {
-                        ...(fixDayRecord.dailyLog ?? fixDayRecord.daily_log ?? {}),
-                        volumeCount: {
-                          letters: Math.max(0, Math.round(Number(fixDayForm.lettersPieces) || 0)),
-                          flats: Math.max(0, Math.round(Number(fixDayForm.flatsPieces) || 0)),
-                          curtailedLetters: fixDayForm.volumeCount.curtailedLetters || 0,
-                          curtailedFlats: fixDayForm.volumeCount.curtailedFlats || 0,
-                        },
-                      },
-                    } : {}),
+                    // exactly as they were counted. The 1838-C
+                    // count stamp (build .117) rides the same
+                    // write when the mark changed. A day with
+                    // neither stamp in play writes no daily_log
+                    // here, as before.
+                    ...(nextLog ? { daily_log: nextLog } : {}),
                     updated_at: new Date().toISOString(),
                   };
 

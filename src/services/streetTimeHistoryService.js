@@ -2,6 +2,7 @@ import { supabase } from '../lib/supabase';
 import { fetchRestJSON, getAccessTokenFromStorage, withTimeout } from './supabaseRestFallback';
 import { deriveOfficeTimeMinutes, findFirst721 } from '../utils/deriveOfficeTime';
 import { carveOfficeMinutes } from '../utils/casing';
+import { carveCountingMinutes } from '../utils/countMark';
 import { mergeHistoryDays } from '../utils/historySummary';
 import { lunchDeduction, grossDayMinutes, clockAnchoredTotal } from '../utils/dayMarks';
 
@@ -127,9 +128,16 @@ export async function getStreetTimeSummaryByDate(currentRouteId) {
   result = result.map((r) => {
     if ((r.codes['722'] || 0) <= 0 && r.first_721_start) {
       const rawDerived = deriveOfficeTimeMinutes(routeStartTime, r.first_721_start);
+      // Counting carve (build .117, item 134): on an 1838-C
+      // marked day the derived morning also comes back net of
+      // the day's Line 23 minutes, off the stamp on the day's
+      // own log, so History's morning is casing-only like every
+      // other surface.
       const derived = rawDerived > 0
-        ? carveOfficeMinutes(rawDerived, casingRowsByDate[r.date] || [],
-            morningSpanStartMs(r.date, routeStartTime), new Date(r.first_721_start).getTime())
+        ? carveCountingMinutes(
+            carveOfficeMinutes(rawDerived, casingRowsByDate[r.date] || [],
+              morningSpanStartMs(r.date, routeStartTime), new Date(r.first_721_start).getTime()),
+            r)
         : rawDerived;
       if (derived > 0) {
         // The derived office minutes are part of the day's gross, so
@@ -237,10 +245,24 @@ export async function getOperationCodesForDate(currentRouteId, date) {
         // Casing carve (build .111): the synthesized morning is
         // net of any casing-another-route minutes inside the
         // span; the DCAS rows themselves stay listed below it.
-        const derived = rawDerived > 0
+        // Counting carve (build .117, item 134): on an 1838-C
+        // marked day it is also net of the day's Line 23
+        // minutes, read off the day's own route_history log,
+        // best effort — a failed read leaves the casing-carved
+        // figure, never a blank day.
+        let derived = rawDerived > 0
           ? carveOfficeMinutes(rawDerived, rows,
               morningSpanStartMs(date, routeStartTime), new Date(first721.start_time).getTime())
           : rawDerived;
+        if (derived > 0) {
+          try {
+            const { data: dayRow } = await withTimeout(
+              supabase.from('route_history').select('daily_log')
+                .eq('route_id', currentRouteId).eq('date', date).maybeSingle(),
+              6000, 'route_history day log query');
+            if (dayRow?.daily_log) derived = carveCountingMinutes(derived, dayRow);
+          } catch { /* the casing-carved figure stands */ }
+        }
         if (derived > 0) {
           const endUtc = new Date(first721.start_time);
           const startUtc = new Date(endUtc.getTime() - derived * 60 * 1000);

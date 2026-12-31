@@ -70,6 +70,10 @@ const mail = {
   assert.deepEqual(cap.inputs, {
     dps: 2654, flats: 2, letters: 0.25, parcels: 41, sprs: 33,
     curtailedLetters: 12, curtailedFlats: 0.5, safetyTalk: 5,
+    // Build .117: the Line 23 counting minutes at the freeze
+    // ride the inputs too (0 on an ordinary day), so grading
+    // can take them out of the frozen side.
+    countingMinutes: 0,
     hasBoxholder: true, casedBoxholder: false, casedBoxholderType: '',
     casedBoxholderFeet: 0, routeStops: 812, startTime: '07:30',
     dayFlags: ['flag-1'], splitSource: null,

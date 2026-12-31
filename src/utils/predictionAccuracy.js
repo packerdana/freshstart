@@ -47,6 +47,8 @@
  * overlap). All captures are graded, the same as the scoreboard.
  */
 
+import { isCountMarked } from './countMark.js';
+
 const toMins = (t) => {
   const s = String(t || '').trim();
   if (!/^\d{1,2}:\d{2}$/.test(s)) return null;
@@ -75,6 +77,16 @@ export function predictionAccuracyFromCaptures(history = [], offRouteMap = {}, {
   const rows = [];
   for (const d of safeHistory.slice(0, candidates)) {
     if (rows.length >= limit) break;
+    // 1838-C marked days are SKIPPED (build .117, checklist item
+    // 133; Dana ruled the skip for both the 3999 and the 1838-C
+    // marks): on a day management counted the casing, the miss
+    // comes from being watched, not from the app being wrong, so
+    // the day does not count in this card's average. The skip is
+    // scorekeeping only — the marked day still got its full
+    // morning estimate from its volumes that morning, and its
+    // own End of Day grade still runs (with its Line 23 minutes
+    // taken out of both sides, item 134).
+    if (isCountMarked(d)) continue;
     const predictedRaw = toMins(captureClockOut(d));
     const actualRaw = toMins(d?.actualClockOut ?? d?.actual_clock_out);
     if (predictedRaw == null || actualRaw == null) continue;

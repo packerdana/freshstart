@@ -35,6 +35,8 @@ export default function EndOfDayReport({ reportData, onClose }) {
     helpingRoutes,
     casingBlocks,
     handCountedVolumes,
+    countMarked,
+    countingMinutes,
     auxiliaryAssistance,
     mailNotDelivered,
     notes,
@@ -499,7 +501,7 @@ export default function EndOfDayReport({ reportData, onClose }) {
               </Card>
             )}
 
-            {(auxiliaryAssistance || mailNotDelivered || workOffRouteTime > 0 || (casingBlocks && casingBlocks.length > 0) || handCountedVolumes) && (
+            {(auxiliaryAssistance || mailNotDelivered || workOffRouteTime > 0 || (casingBlocks && casingBlocks.length > 0) || handCountedVolumes || countMarked) && (
               <Card className="border-amber-200 bg-amber-50">
                 <div className="flex items-center gap-2 mb-3">
                   <AlertCircle className="w-5 h-5 text-amber-700" />
@@ -558,6 +560,24 @@ export default function EndOfDayReport({ reportData, onClose }) {
                       <span>Volumes hand counted today</span>
                     </div>
                   )}
+                  {/* The 1838-C mark (build .117, item 133): the
+                      day is labeled on its own report, so the
+                      record says the morning was counted. With
+                      Line 23 minutes entered (item 134), the
+                      counting line names them; the minutes are
+                      out of the day's office time above and stay
+                      paid time. */}
+                  {countMarked && (countingMinutes > 0 ? (
+                    <div className="flex items-center gap-2 text-sm text-amber-800">
+                      <div className="w-2 h-2 bg-amber-600 rounded-full"></div>
+                      <span>Counting mail (1838-C): {countingMinutes} min</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 text-sm text-amber-800">
+                      <div className="w-2 h-2 bg-amber-600 rounded-full"></div>
+                      <span>1838-C count day</span>
+                    </div>
+                  ))}
                   {mailNotDelivered && (
                     <div className="flex items-center gap-2 text-sm text-amber-800">
                       <div className="w-2 h-2 bg-amber-600 rounded-full"></div>

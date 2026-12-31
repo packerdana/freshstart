@@ -330,9 +330,9 @@ assert.equal(stats.includes('mrs-update'), false, 'the MRS update page is gone f
 
 /* ---- What's New ----------------------------------------------- */
 
-assert.equal(RELEASES[0].id, '2026.12.116', "What's New entry for the current build is on top");
-assert.ok(RELEASES[0].bullets.some((b) => b.includes('Handbook M-39 and Handbook M-41 are back')), "What's New lost the .116 handbooks-restored bullet");
-assert.ok(RELEASES[0].bullets.some((b) => b.includes('now open the document itself')), "What's New lost the .116 Article 8 direct-document bullet");
+assert.equal(RELEASES[0].id, '2026.12.117', "What's New entry for the current build is on top");
+assert.ok(RELEASES.find((r) => r.id === '2026.12.116').bullets.some((b) => b.includes('Handbook M-39 and Handbook M-41 are back')), "What's New lost the .116 handbooks-restored bullet");
+assert.ok(RELEASES.find((r) => r.id === '2026.12.116').bullets.some((b) => b.includes('now open the document itself')), "What's New lost the .116 Article 8 direct-document bullet");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.115').bullets.some((b) => b.includes('Counted by hand')), "What's New lost the counted-by-hand bullet");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.115').bullets.some((b) => b.includes('Daily Log link is gone')), "What's New lost the Daily Log removal bullet");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.114').bullets.some((b) => b.includes('Handbook M-39 and Handbook M-41')), "What's New lost the .114 removed-handbooks bullet");

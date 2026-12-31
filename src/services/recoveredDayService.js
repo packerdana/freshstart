@@ -2,6 +2,7 @@ import { supabase } from '../lib/supabase';
 import { getLocalDateString } from '../utils/time';
 import { deriveOfficeTimeMinutes } from '../utils/deriveOfficeTime';
 import { carveOfficeMinutes } from '../utils/casing';
+import { carveCountingMinutes } from '../utils/countMark';
 import {
   groupOrphanDays,
   groupUnsavedStreetDays,
@@ -261,7 +262,14 @@ function computeDayTotals({ rows, pmSessions, existing, route }, endMs) {
       const [sh, sm] = String(route.startTime || '07:30').split(':').map(Number);
       const spanStart = new Date(first721StartMs);
       spanStart.setHours(Number.isFinite(sh) ? sh : 7, Number.isFinite(sm) ? sm : 30, 0, 0);
-      officeMinutes = carveOfficeMinutes(derived, rows, spanStart.getTime(), first721StartMs, endMs ?? undefined);
+      // Counting carve (build .117, item 134): a recovered
+      // 1838-C day's derived morning also comes back net of its
+      // Line 23 minutes, off the stamp on the day's existing
+      // record, so the recovered save stores casing-only office
+      // time like an End Tour save does.
+      officeMinutes = carveCountingMinutes(
+        carveOfficeMinutes(derived, rows, spanStart.getTime(), first721StartMs, endMs ?? undefined),
+        existing);
     }
   }
 

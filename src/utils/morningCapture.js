@@ -94,6 +94,13 @@ export function buildMorningCapture({ prediction, mail, startTime, date, capture
       curtailedLetters: m.curtailedLetters || 0,
       curtailedFlats: m.curtailedFlats || 0,
       safetyTalk: m.safetyTalk || 0,
+      // Line 23 counting minutes as they stood at the freeze
+      // (build .117, item 134): the frozen number contains this
+      // figure (the pass-through put it there), so grading
+      // removes it from the frozen side and the day's final
+      // figure from the actual side — the two can differ when
+      // the carrier corrected the count after leaving.
+      countingMinutes: m.countingMinutes || 0,
       hasBoxholder: !!m.hasBoxholder,
       casedBoxholder: !!m.casedBoxholder,
       casedBoxholderType: m.casedBoxholderType || '',

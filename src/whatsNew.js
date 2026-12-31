@@ -10,6 +10,17 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.117',
+    date: 'December 31, 2026',
+    title: 'Count days: mark the 1838-C, and counting time comes out of your office time',
+    bullets: [
+      'Management counted your casing on an 1838-C? Check the new "1838-C today" box in Morning Inputs. The day is marked on its record, and it stays out of your office averages and your Prediction Accuracy average, because a watched morning is not a normal one. Your morning estimate still runs off your volumes exactly like any other day.',
+      'Checking the box opens a red field by Safety/Training: your counting minutes. Time spent counting the mail and filling out the 1838-C worksheet is Line 23 time, and the Postal Service takes it out of the route\u2019s evaluated office time. Enter it and the app takes it out of your office time too, so the day shows your real casing time. The minutes are still paid time, and your leave and clock-out estimates carry them.',
+      'Not sure what Line 23 means? Tap the ? beside the field and it explains it in plain words.',
+      'Your End of Day Report names the minutes in Special Conditions, and History marks the day too. Marked the wrong day, or got the minutes wrong? Fix This Day edits the box and the minutes.',
+    ],
+  },
+  {
     id: '2026.12.116',
     date: 'December 31, 2026',
     title: 'Carrier resources: the handbooks are back, and Article 8 opens the document',

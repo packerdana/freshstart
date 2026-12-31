@@ -32,6 +32,7 @@ import { notEnoughInfoLine } from '../../services/similarWaypointService';
 import { calculateFullDayPrediction } from '../../services/predictionService';
 import { casingService } from '../../services/casingService';
 import { casingHelpMinutes } from '../../utils/casing';
+import { countingMinutesOf } from '../../utils/countMark';
 import { buildMorningCapture, applyMorningCapture } from '../../utils/morningCapture';
 import { splitSourceFor } from '../../utils/sprSplit';
 import { effectiveBoxholderCount } from '../../utils/boxholderCounts';
@@ -756,7 +757,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
               // Same office-time basis the carrier picked (Today /
               // Settings), so the projected depart anchoring this
               // schedule matches Today's morning number (Dec 23, 2026).
-              { officeTimeBasis: officeTimeBasisOf(loadSetupProfile(useAuthStore.getState().user)), casingMinutes: await casingMinutesForPrediction() }
+              { officeTimeBasis: officeTimeBasisOf(loadSetupProfile(useAuthStore.getState().user)), casingMinutes: await casingMinutesForPrediction(), countingMinutes: countingMinutesOf(todayInputs.dailyLog) }
             );
             if (pred?.pointDepartTime) {
               startTimeForSchedule = pred.pointDepartTime;
@@ -1144,6 +1145,10 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
       casedBoxholderType: inputs.casedBoxholderType || '',
       casedBoxholderCount: effectiveBoxholderCount(inputs.casedBoxholderCount, inputs.casedBoxholder),
       casedBoxholderFeet: inputs.dailyLog?.casedBoxholderFeet || 0,
+      // Line 23 counting minutes at the freeze (build .117,
+      // item 134): the capture's inputs record the figure the
+      // frozen number contains.
+      countingMinutes: countingMinutesOf(inputs.dailyLog),
       dayFlags: inputs.dayFlags || [],
       flagDefs: activeDayFlags(state.routeDayFlags || []).map((f) => ({ id: f.id, name: f.name })),
       routeStops: routeConfig?.stops || 0,
@@ -1174,7 +1179,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         estimatedLoadMinutes: expectedLoadMinutes,
       },
       null,
-      { officeTimeBasis: officeTimeBasisOf(loadSetupProfile(useAuthStore.getState().user)), casingMinutes: await casingMinutesForPrediction() }
+      { officeTimeBasis: officeTimeBasisOf(loadSetupProfile(useAuthStore.getState().user)), casingMinutes: await casingMinutesForPrediction(), countingMinutes: countingMinutesOf(inputs.dailyLog) }
     );
 
     const capture = buildMorningCapture({

@@ -13,6 +13,7 @@
  */
 
 import { offRouteOverlapMinutes } from './offRoute.js';
+import { countingMinutesOf } from './countMark.js';
 
 const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null);
 const pos = (v) => { const n = num(v); return n !== null && n > 0 ? n : null; };
@@ -53,14 +54,31 @@ export function clockMissMinutes(predicted, actual) {
  *  recorded minutes. Honest label: that is the route-only clock-out,
  *  not a claimed "route done at" time (PM office may sit either side
  *  of the extra). */
-export function routeOnlyAccuracy(predicted, actual, extraMinutes = 0, casingMinutes = 0) {
+export function routeOnlyAccuracy(predicted, actual, extraMinutes = 0, casingMinutes = 0, counting = null) {
   const rawMiss = clockMissMinutes(predicted, actual);
   if (rawMiss === null) return null;
   const extra = Math.max(0, Math.round(Number(extraMinutes) || 0));
   const casing = Math.max(0, Math.round(Number(casingMinutes) || 0));
+  // Counting mail on an 1838-C day (build .117, item 134) sits
+  // on both sides too, but the two sides can hold DIFFERENT
+  // figures: the frozen morning number contains the minutes as
+  // entered by the freeze (the pass-through put them there),
+  // the actual day contains the final figure, and a carrier who
+  // corrected the count after leaving has a frozen figure that
+  // is not the final one. `counting` is { frozen, final }; a
+  // bare number means the same figure on both sides, the common
+  // case. The miss takes the final figure out of the actual
+  // side and the frozen figure out of the predicted side, so
+  // both sides grade on the casing-only basis either way; the
+  // route-only clock-out takes the final figure out.
+  const countingFinal = counting == null ? 0
+    : Math.max(0, Math.round(Number(typeof counting === 'object' ? counting.final : counting) || 0));
+  const countingFrozen = counting == null ? 0
+    : Math.max(0, Math.round(Number(typeof counting === 'object' ? (counting.frozen ?? counting.final) : counting) || 0));
   const actualMins = clockToMinutes(actual);
   return {
     rawMiss, extraMinutes: extra, casingMinutes: casing,
+    countingMinutes: countingFinal, frozenCountingMinutes: countingFrozen,
     // Casing (build .111) sits on BOTH sides: the morning number
     // contains the recorded casing minutes (they advanced it,
     // predictionService options.casingMinutes) and the actual
@@ -71,8 +89,8 @@ export function routeOnlyAccuracy(predicted, actual, extraMinutes = 0, casingMin
     // 4:30, casing 55, back 4:45, own route on pace: miss reads
     // on time once the off-route extra is out, never 15 late
     // for the casing.
-    miss: rawMiss - extra,
-    routeOnlyClockOutMinutes: actualMins === null ? null : ((actualMins - extra - casing) % 1440 + 1440) % 1440,
+    miss: rawMiss - extra - countingFinal + countingFrozen,
+    routeOnlyClockOutMinutes: actualMins === null ? null : ((actualMins - extra - casing - countingFinal) % 1440 + 1440) % 1440,
   };
 }
 
@@ -134,12 +152,13 @@ export function whereTheDayWent(input = {}) {
   const piecesTotal = pieces.reduce((s, p) => s + p.minutes, 0);
   // Pieces are 722/721/744 only, so the clock miss they reconcile to
   // is route-only too; recorded extra is its own line, not "everything else".
-  const acc = routeOnlyAccuracy(input.predictedClockOut, input.actualClockOut, input.offRouteMinutes, input.casingMinutes);
+  const acc = routeOnlyAccuracy(input.predictedClockOut, input.actualClockOut, input.offRouteMinutes, input.casingMinutes, input.counting ?? null);
   const clockMiss = acc ? acc.miss : null;
   return {
     pieces, missing, piecesTotal, clockMiss,
     rawClockMiss: acc ? acc.rawMiss : null, offRouteMinutes: acc ? acc.extraMinutes : 0,
     casingMinutes: acc ? acc.casingMinutes : 0,
+    countingMinutes: acc ? acc.countingMinutes : 0,
     remainder: clockMiss === null ? null : clockMiss - piecesTotal,
   };
 }
@@ -173,11 +192,21 @@ export function predictionScoreboard(history = [], { todayDate = null, limit = 1
     const rows = [];
     for (const d of days) {
       const predicted = pick(d);
+      // Counting minutes (build .117, item 134) ride the day's
+      // own record, not a caller map: the final figure is the
+      // day's countMark stamp, the frozen figure is what the
+      // morning capture recorded in its inputs. Both come out
+      // of the day's grade, each from its own side.
       const acc = routeOnlyAccuracy(predicted, d.actualClockOut ?? d.actual_clock_out,
         offRouteByDate?.[d.date]?.minutes ?? offRouteByDate?.[d.date] ?? 0,
-        casingByDate?.[d.date]?.helpMinutes ?? casingByDate?.[d.date]?.minutes ?? casingByDate?.[d.date] ?? 0);
+        casingByDate?.[d.date]?.helpMinutes ?? casingByDate?.[d.date]?.minutes ?? casingByDate?.[d.date] ?? 0,
+        {
+          frozen: (d.dailyLog?.morningPrediction?.inputs?.countingMinutes
+            ?? d.daily_log?.morningPrediction?.inputs?.countingMinutes) || 0,
+          final: countingMinutesOf(d),
+        });
       if (!acc || Math.abs(acc.miss) > 600) continue;
-      rows.push({ date: d.date, predicted, actual: d.actualClockOut ?? d.actual_clock_out, miss: acc.miss, offRouteMinutes: acc.extraMinutes, casingMinutes: acc.casingMinutes });
+      rows.push({ date: d.date, predicted, actual: d.actualClockOut ?? d.actual_clock_out, miss: acc.miss, offRouteMinutes: acc.extraMinutes, casingMinutes: acc.casingMinutes, countingMinutes: acc.countingMinutes });
       if (rows.length >= limit) break;
     }
     if (!rows.length) return null;

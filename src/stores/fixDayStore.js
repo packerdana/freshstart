@@ -4,6 +4,7 @@ import { ensureRouteHistoryDay } from '../services/routeHistoryService';
 import { effectiveBoxholderCount } from '../utils/boxholderCounts';
 import { manualDayOf } from '../utils/manualDay';
 import { volumeCountOf } from '../utils/volumeCount';
+import { countMarkOf } from '../utils/countMark';
 
 // Fix Day editor state (checklist item 56, Dec 27, 2026).
 //
@@ -26,10 +27,18 @@ export function formFromRecord(record) {
   // never had fields for) and the received pair's pieces ride as
   // editable strings beside the feet they convert to.
   const volumeCount = volumeCountOf(record);
+  // The 1838-C mark and its Line 23 minutes (build .117, items
+  // 133 + 134): the stamp rides the form whole, with the mark
+  // as a checkbox and the minutes as an editable string, the
+  // same shape the volumeCount stamp uses above.
+  const countMark = countMarkOf(record);
   return {
     volumeCount,
     lettersPieces: volumeCount ? String(volumeCount.letters) : '',
     flatsPieces: volumeCount ? String(volumeCount.flats) : '',
+    countMark,
+    countMarked: !!countMark,
+    countingMinutes: countMark ? String(countMark.countingMinutes || '') : '',
     // A day added by hand (checklist item 60) opens in the
     // editor's hand panel instead of the volume grid: its kind
     // and entered hours ride the form, and the stamp itself is

@@ -48,6 +48,7 @@ import { offRouteByDate, helpingRoutesOf } from '../../utils/offRoute';
 import { casingService } from '../../services/casingService';
 import { casingByDate, casingHelpMinutes, carveOfficeMinutes, casingRouteDisplay, casingRouteOf } from '../../utils/casing';
 import { volumeCountOf, volumeCountPatch, volumeCountPiecesPatch, isHandCounted } from '../../utils/volumeCount';
+import { countMarkOf, countMarkPatch, countingMinutesOf, carveCountingMinutes, COUNT_MARK_LABEL, COUNTING_FIELD_LABEL, COUNTING_HELP_TEXT } from '../../utils/countMark';
 import { grossDayMinutes, clockAnchoredTotal, lunchDeduction, isNoLunch, PAID_DAY_MINUTES } from '../../utils/dayMarks';
 import { casedBoxholderUsesFootage } from '../../utils/casedBoxholder';
 import { effectiveBoxholderCount } from '../../utils/boxholderCounts';
@@ -320,6 +321,9 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   const [eodReportData, setEodReportData] = useState(null);
   const [prediction, setPrediction] = useState(null);
   const [show3996Helper, setShow3996Helper] = useState(false);
+  // The Line 23 field's question-mark help (build .117, item
+  // 134): tapped open, it teaches what Line 23 is.
+  const [showCountingHelp, setShowCountingHelp] = useState(false);
   // Private day note (Dana, Dec 18, 2026): button only on Today. No note
   // text or count ever renders here — notes live in History.
   const [showDayNote, setShowDayNote] = useState(false);
@@ -1047,6 +1051,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         curtailedLetters: todayInputs.curtailedLetters || 0,
         curtailedFlats: todayInputs.curtailedFlats || 0,
         safetyTalk: todayInputs.safetyTalk || 0,
+        // Line 23 counting minutes (build .117, item 134): rides
+        // the mail object so the morning capture's inputs record
+        // the figure the frozen number contains.
+        countingMinutes: countingMinutesOf(todayInputs.dailyLog),
         hasBoxholder: todayInputs.hasBoxholder || false,
         // How many of each kind today carries (Dec 27, 2026, item
         // 59), resolved to the effective counts so the model and
@@ -1177,7 +1185,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
 
       try {
         const pauseMinutes = Math.round((waypointPausedSeconds || 0) / 60);
-        const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus, weatherCtx, { officeTimeBasis: officeBasis, splitDay: splitDayInfo, casingMinutes: casingPredictionMinutes });
+        const pred = await calculateFullDayPrediction(todayMail, routeConfigForPrediction, routeHistory, waypoints, currentRouteId, pauseMinutes, breakStatus, weatherCtx, { officeTimeBasis: officeBasis, splitDay: splitDayInfo, casingMinutes: casingPredictionMinutes, countingMinutes: countingMinutesOf(todayInputs.dailyLog) });
         // A newer run started while this one was computing: its
         // result wins. Drop this stale one silently, before it can
         // set the prediction.
@@ -1395,6 +1403,30 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     scheduleVolumesAutosave({ ...todayInputs, ...patch });
   };
 
+  // The 1838-C mark and its Line 23 counting minutes (build
+  // .117, checklist items 133 + 134): the mark is one checkbox
+  // among the day's other marks, read off the day's log stamp.
+  // Checking it reveals the counting field (in the Safety/
+  // Training area below, in red); the minutes ride the same
+  // stamp, carve out of the day's office time at every surface
+  // that derives it, and pass through to the morning estimate
+  // by their full amount. Unchecking removes the stamp whole,
+  // so minutes entered under it stop having any effect.
+  const countMark = countMarkOf(todayInputs.dailyLog);
+  const countMarked = !!countMark;
+
+  const handleCountMarkToggle = (checked) => {
+    const patch = countMarkPatch(todayInputs, { marked: checked });
+    updateTodayInputs(patch);
+    scheduleVolumesAutosave({ ...todayInputs, ...patch });
+  };
+
+  const handleCountingMinutesChange = (raw) => {
+    const patch = countMarkPatch(todayInputs, { countingMinutes: parseInt(raw, 10) || 0 });
+    updateTodayInputs(patch);
+    scheduleVolumesAutosave({ ...todayInputs, ...patch });
+  };
+
   // Double cased (build .111, item 129): start a casing block.
   // The route is named by the picked route chip when one is
   // picked, else by the typed number; both ride the row's
@@ -1578,10 +1610,23 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         console.warn('Casing attach/carve at Start Route failed:', e?.message || e);
       }
 
+      // Counting mail on an 1838-C day (build .117, item 134):
+      // the day's typed Line 23 minutes sit inside this same
+      // span and are not casing, so they come out of the
+      // captured office time here too. The figure carved is
+      // remembered (countingCarvedMinutes) so the End Tour save
+      // can settle the day on the FINAL figure if the carrier
+      // corrects the count later in the day.
+      const countingCarvedAtCapture = countingMinutesOf(todayInputs.dailyLog);
+      if (countingCarvedAtCapture > 0) {
+        adjustedOfficeMinutes = carveCountingMinutes(adjustedOfficeMinutes, todayInputs.dailyLog);
+      }
+
       updateTodayInputs({
         streetTimerStartTime: session.start_time,
         leaveOfficeTime: actualLeaveHHMM,
         actualOfficeTime: Math.round(adjustedOfficeMinutes),
+        countingCarvedMinutes: countingCarvedAtCapture,
         // leave casingWithdrawalMinutes for user to enter (optional)
       });
 
@@ -2543,6 +2588,37 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         } catch (e) {
           console.warn('[TodayScreen] Casing fallback carve skipped:', e?.message || e);
         }
+        // Counting fallback carve (build .117, item 134): the
+        // recovered span holds the day's Line 23 minutes too.
+        // The final typed figure comes out of the morning
+        // component only (officeMinutesFinal minus the mid-day
+        // segments is exactly the morning as it stands, casing
+        // carve already applied when it ran), so the counting
+        // minutes come out once, never out of the mid-day part.
+        const finalCounting = countingMinutesOf(todayInputs.dailyLog);
+        if (finalCounting > 0) {
+          const morningNow = Math.max(0, officeMinutesFinal - totalOfficeMinutes(0, amSegments));
+          officeMinutesFinal = totalOfficeMinutes(
+            Math.max(0, morningNow - finalCounting),
+            amSegments,
+          );
+        }
+      }
+      // Counting settlement on the captured figure (build .117,
+      // item 134): the Start Route capture carved the figure as
+      // it stood then (countingCarvedMinutes). If the carrier
+      // corrected the count afterward, the stored day settles on
+      // the FINAL figure: un-carve the capture figure, carve the
+      // final one. No correction, no change.
+      if (Number(actualOfficeTime || 0) > 0) {
+        const carvedAtCapture = Number(todayInputs.countingCarvedMinutes || 0) || 0;
+        const finalCounting = countingMinutesOf(todayInputs.dailyLog);
+        if (finalCounting !== carvedAtCapture) {
+          officeMinutesFinal = totalOfficeMinutes(
+            Math.max(0, (Number(actualOfficeTime) || 0) + carvedAtCapture - finalCounting),
+            amSegments,
+          );
+        }
       }
       const actualTotalMinutes = officeMinutesFinal + actualStreetTime + pmOfficeTimeMinutes;
 
@@ -2622,6 +2698,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               curtailedLetters: todayInputs.curtailedLetters || 0,
               curtailedFlats: todayInputs.curtailedFlats || 0,
               safetyTalk: todayInputs.safetyTalk || 0,
+              countingMinutes: countingMinutesOf(todayInputs.dailyLog),
               hasBoxholder: todayInputs.hasBoxholder || false,
               boxholderCount: effectiveBoxholderCount(todayInputs.boxholderCount, todayInputs.hasBoxholder),
               casedBoxholder: todayInputs.casedBoxholder || false,
@@ -2917,6 +2994,11 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         // report names it in Special Conditions, off the stamp in
         // the day's saved log.
         handCountedVolumes: isHandCounted(historyData.dailyLog),
+        // The 1838-C mark and its Line 23 minutes (build .117,
+        // items 133 + 134): the report labels the day in Special
+        // Conditions, off the stamp in the day's saved log.
+        countMarked: countMarkOf(historyData.dailyLog) !== null,
+        countingMinutes: countingMinutesOf(historyData.dailyLog),
         autoEndedOffRoute,
         auxiliaryAssistance: historyData.auxiliaryAssistance || false,
         assistanceMinutes: historyData.assistanceMinutes || 0,
@@ -2981,6 +3063,13 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           offRouteIntervals: todayOffRoute.intervals,
           casingByDate: casingMap,
           casingMinutes: todayCasing.helpMinutes,
+          // Counting minutes for today's grade (build .117, item
+          // 134): the final figure off the day's stamp, and the
+          // figure the frozen morning number contains, off the
+          // capture's inputs. The grade cards take each out of
+          // its own side.
+          countingMinutes: countingMinutesOf(historyData.dailyLog),
+          frozenCountingMinutes: todayInputs.dailyLog?.morningPrediction?.inputs?.countingMinutes || 0,
           morningPrediction: todayInputs.dailyLog?.morningPrediction?.date === historyData.date
             ? todayInputs.dailyLog.morningPrediction : null,
           actualLoadMinutes: prediction?.loadTruckTimeSource === 'actual' ? prediction.loadTruckTime : null,
@@ -3826,6 +3915,44 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
             onChange={(e) => handleInputChange('safetyTalk', e.target.value)}
             placeholder="0"
           />
+          {/* Counting mail, Line 23 (build .117, item 134):
+              revealed ONLY while the day carries the 1838-C mark
+              (Dana's gate ruling), here on the Safety/Training
+              line, in red so the carrier sees it plainly (his
+              styling ruling). Its own field, never part of the
+              Safety/Training number: safety talk is credited
+              office time, Line 23 time is deleted time, and the
+              two never mix. The ? teaches what Line 23 is (his
+              help-icon ruling: a bare label is not help). */}
+          {countMarked && (
+            <div className="mb-4">
+              <div className="flex items-center gap-1.5 mb-2">
+                <label htmlFor="counting-minutes-input" className="text-sm font-semibold text-red-700">
+                  {COUNTING_FIELD_LABEL}
+                </label>
+                <button
+                  type="button"
+                  aria-label="What is Line 23?"
+                  aria-expanded={showCountingHelp}
+                  onClick={() => setShowCountingHelp((v) => !v)}
+                  className="w-5 h-5 shrink-0 rounded-full border border-red-400 text-red-700 text-xs font-bold leading-none flex items-center justify-center"
+                >
+                  ?
+                </button>
+              </div>
+              <input
+                id="counting-minutes-input"
+                type="number"
+                value={countMark.countingMinutes || ''}
+                onChange={(e) => handleCountingMinutesChange(e.target.value)}
+                placeholder="0"
+                className="w-full px-3 py-2 border-2 border-red-400 rounded-lg bg-red-50 text-red-900 font-semibold tabular-nums focus:outline-none focus:ring-2 focus:ring-red-400"
+              />
+              {showCountingHelp && (
+                <p className="text-xs text-red-700 mt-1 leading-relaxed">{COUNTING_HELP_TEXT}</p>
+              )}
+            </div>
+          )}
         </div>
         <div className="mt-4 space-y-2">
           <label className="flex items-center gap-3 cursor-pointer py-1">
@@ -3875,6 +4002,30 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           <p className="text-xs text-gray-500 pl-6">
             Average street time uses last X Boxholder days (with fallback to overall average if needed).
           </p>
+
+          {/* The 1838-C mark (build .117, checklist item 133):
+              management counted this morning's casing on a
+              random 1838-C. The mark labels the day, takes it
+              out of office learning and the Prediction Accuracy
+              average (a watched morning is not a normal one),
+              and reveals the Line 23 counting field up in the
+              Safety/Training line (item 134). The day still gets
+              its full morning estimate from its volumes, exactly
+              like any other day. */}
+          <label className="flex items-center gap-3 cursor-pointer py-1">
+            <input
+              type="checkbox"
+              checked={countMarked}
+              onChange={(e) => handleCountMarkToggle(e.target.checked)}
+              className="w-5 h-5 shrink-0 text-blue-600"
+            />
+            <span className="text-sm text-gray-700">{COUNT_MARK_LABEL}</span>
+          </label>
+          {countMarked && (
+            <p className="text-xs text-gray-500 pl-8">
+              Management counted your casing this morning. The day is marked: it stays out of your office averages, and the counting minutes go in the red field by Safety/Training.
+            </p>
+          )}
 
           {/* Cased boxholder row: always shown (Dana, Dec 26, 2026;
               team review Top 5 item 4). Setup promises a cased

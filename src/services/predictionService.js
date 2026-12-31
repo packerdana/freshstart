@@ -424,6 +424,26 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
     leaveOfficeTime = addMinutes(leaveOfficeTime, casingShiftMinutes);
   }
 
+  // Counting mail on an 1838-C day (build .117, checklist item
+  // 134): the minutes the carrier typed for Line 23 (counting
+  // the mail and filling out the worksheet) are not casing and
+  // are not in the office formula, but they push the whole day
+  // later by exactly their length, the same pass-through
+  // treatment as casing above. The caller passes the day's
+  // typed figure as options.countingMinutes (zero on an
+  // unmarked day); shifting leaveOfficeTime here moves depart
+  // and clock-out with it, exactly once. The morning estimate
+  // itself is never suppressed or degraded by the day's mark
+  // (item 133's guardrail): a marked day gets its full estimate
+  // from its volumes, counting shift included. Grading takes
+  // the minutes back out of the day's own grade
+  // (utils/endOfDayInsights), and the stored office time is
+  // carved, so the count can neither help nor hurt the record.
+  const countingShiftMinutes = Math.max(0, Math.round(Number(options?.countingMinutes) || 0));
+  if (countingShiftMinutes > 0) {
+    leaveOfficeTime = addMinutes(leaveOfficeTime, countingShiftMinutes);
+  }
+
   // Safe morning number (TEST BUILD, Dec 16, 2026): when the per-route
   // model supplied a safe (late-biased) street time, the headline
   // clock-out — the number the carrier gives the supervisor — is built
@@ -645,6 +665,9 @@ export async function calculateFullDayPrediction(todayMail, routeConfig, history
     // Recorded casing-another-route minutes already inside
     // leaveOfficeTime / clockOutTime above (build .111).
     casingMinutes: casingShiftMinutes,
+    // Typed Line 23 counting minutes already inside
+    // leaveOfficeTime / clockOutTime above (build .117).
+    countingMinutes: countingShiftMinutes,
     estimatedLoadMinutes: breakStatus?.estimatedLoadMinutes || null,
     estimatedLoadPool: breakStatus?.estimatedLoadPool || null,
     leaveOfficeTime,
