@@ -379,7 +379,7 @@ const MAIL = { dps: 2000, parcels: 100, sprs: 50, hasBoxholder: false };
   assert.ok(pred.includes('calculatePerRouteModelPrediction(') && pred.includes('streetResetDate: routeConfig?.streetResetDate ?? null'),
     'the morning model receives the stamp from the route config');
   assert.ok(pred.includes('daysOnOrAfterRouteChange('), 'the cold-start mean stops at the stamp');
-  assert.ok(pred.includes('selectDecemberPool(historyToUse, toDateString())'),
+  assert.ok(pred.includes('selectDecemberPool(historyToUse, toDateString()'),
     'the cold-start pool is still selected on the fallback days, as pinned by test-cold-start');
   assert.ok(pred.includes('calculateSimplePrediction(decemberPool.daysUsed)'),
     'the cold-start mean still runs over the pool days');
@@ -392,7 +392,7 @@ const MAIL = { dps: 2000, parcels: 100, sprs: 50, hasBoxholder: false };
   assert.ok(sim.includes('cleanDaysForMatching(history, targetDateStr, streetResetDate = null)')
     || sim.includes('streetResetDate = null'), 'matching cleans with the stamp');
   assert.ok(sim.includes('isBeforeRouteChange(d.date, streetResetDate)'), 'matching drops pre-change days');
-  assert.ok(sim.includes('selectDecemberPool(clean, targetDateStr)'), 'the shared December selection is untouched');
+  assert.ok(sim.includes('selectDecemberPool(clean, targetDateStr'), 'the shared December selection is untouched');
 
   const wp = read('../src/services/waypointPredictionService.js');
   assert.ok(wp.includes('streetResetDate'), 'waypoint prediction passes the stamp into the ranking');

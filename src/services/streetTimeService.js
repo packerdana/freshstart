@@ -57,7 +57,7 @@ export const streetTimeService = {
     // Prevent noisy 0-minute sessions (often caused by accidental double-taps or quick start/stop).
     const rawMinutes = (endedAt - startedAt) / 1000 / 60;
     const durationMinutes = Math.max(1, Math.round(rawMinutes));
-    
+
     const { data, error } = await supabase
       .from('operation_codes')
       .update({
@@ -68,8 +68,71 @@ export const streetTimeService = {
       .eq('id', session.id)
       .select()
       .single();
-    
+
     if (error) throw error;
+    return data;
+  },
+
+  /**
+   * Hard-delete a street session by id (build .118, checklist
+   * item 132). The street-start void on a no-waypoints 3999 day:
+   * the carrier tapped Out to Street too soon, and the start has
+   * to come off COMPLETELY — Cancel Route's end-and-leave would
+   * bank the segment's minutes into the day through
+   * getTotalStreetTimeToday, so a mistaken start would quietly
+   * donate its minutes to the real start later. Delete, never
+   * close (the pmOfficeService.deleteSession precedent, item
+   * 97): a gone row is gone for every reader.
+   *
+   * Verified, fail loud (the .74 lesson): after the delete the
+   * row is read back, and a row still standing is an error the
+   * caller shows the carrier. A row already gone (deleted on a
+   * second device) reads back absent and is a success.
+   */
+  async deleteSession(sessionId) {
+    const { error } = await supabase
+      .from('operation_codes')
+      .delete()
+      .eq('id', sessionId);
+
+    if (error) throw error;
+
+    const stillThere = await this.getSessionById(sessionId);
+    if (stillThere) {
+      throw new Error('The street session is still on the server');
+    }
+  },
+
+  /**
+   * Un-end a street session (build .118, checklist item 132):
+   * the return mistake door on a no-waypoints 3999 day. The
+   * carrier tapped Back from Route too soon, which ended the
+   * 721 and started a 744; voiding the tap clears the end off
+   * the SAME row, so the same street clock resumes from its
+   * original start_time with its elapsed intact — explicitly
+   * NOT a fresh session and NOT a restart from zero (Dana
+   * confirmed the behavior: "as if the tap never happened").
+   * The caller deletes the just-started 744 first.
+   *
+   * Verified, fail loud: the row is read back and must stand
+   * open (no end_time) or the caller hears about it.
+   */
+  async resumeSession(sessionId) {
+    const { data, error } = await supabase
+      .from('operation_codes')
+      .update({
+        end_time: null,
+        duration_minutes: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', sessionId)
+      .select()
+      .single();
+
+    if (error) throw error;
+    if (data?.end_time) {
+      throw new Error('The street session is still ended on the server');
+    }
     return data;
   },
   

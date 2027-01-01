@@ -6,6 +6,7 @@ import useBreakStore from '../../stores/breakStore';
 import useRouteStore from '../../stores/routeStore';
 import { addMinutes, formatTimeAMPM, parseLocalDate, getLocalDateString } from '../../utils/time';
 import { computeEndOfTourTimes } from '../../utils/endOfTour';
+import { declaredPausesFromAnswers } from '../../utils/examinationDay';
 import { useDisplayPref } from '../../utils/displayPrefs';
 
 /**
@@ -40,6 +41,19 @@ export default function EndOfTourPredictionCard({ prediction, routeStartTime, ro
   // Today's stops, for the usual-pause picture: an anchored break or
   // lunch counts as taken once its stop is completed (build .72).
   const waypoints = useRouteStore((state) => state.waypoints);
+  // The day's declared pauses (build .118, item 132): on a
+  // no-waypoints 3999 day the End of Day answers ride the day's
+  // stamp, and the card credits from them instead of anchors.
+  // During the day there are no answers yet, so this is null and
+  // the card is exactly as before. The stamp's two primitives
+  // are selected (not the built object) so the store subscription
+  // stays referentially stable.
+  const examBreaksTaken = useRouteStore((state) => state.todayInputs?.dailyLog?.examinationDay?.breaksTaken ?? null);
+  const examLunchTaken = useRouteStore((state) => state.todayInputs?.dailyLog?.examinationDay?.lunchTaken ?? null);
+  const declaredPauses = useMemo(
+    () => declaredPausesFromAnswers(examBreaksTaken, examLunchTaken),
+    [examBreaksTaken, examLunchTaken]
+  );
   const completeLunch = useBreakStore((state) => state.completeLunch);
   const completeBreak = useBreakStore((state) => state.completeBreak);
   
@@ -61,8 +75,9 @@ export default function EndOfTourPredictionCard({ prediction, routeStartTime, ro
       computeEndOfTourTimes(prediction, routeStartTime, breakEvents, {
         usualPauses: routeConfig?.usualPauses ?? null,
         waypoints,
+        declaredPauses,
       }),
-    [prediction, routeStartTime, breakEvents, routeConfig, waypoints]
+    [prediction, routeStartTime, breakEvents, routeConfig, waypoints, declaredPauses]
   );
 
   // Update time every 10 seconds for real-time updates

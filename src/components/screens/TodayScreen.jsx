@@ -49,6 +49,13 @@ import { casingService } from '../../services/casingService';
 import { casingByDate, casingHelpMinutes, carveOfficeMinutes, casingRouteDisplay, casingRouteOf } from '../../utils/casing';
 import { volumeCountOf, volumeCountPatch, volumeCountPiecesPatch, isHandCounted } from '../../utils/volumeCount';
 import { countMarkOf, countMarkPatch, countingMinutesOf, carveCountingMinutes, COUNT_MARK_LABEL, COUNTING_FIELD_LABEL, COUNTING_HELP_TEXT } from '../../utils/countMark';
+import {
+  examinationOf, examinationPatch, isExaminationDay, isExaminationNoWaypoints, declaredPausesOf,
+  EXAMINATION_DAY_LABEL, EXAMINATION_DAY_EXPLAINER, EXAMINATION_WAYPOINTS_PROMPT,
+  EXAMINATION_NO_WAYPOINTS_REMINDER, EXAMINATION_HAND_COUNT_PROMPT,
+  EXAMINATION_VOID_START_LABEL, EXAMINATION_VOID_START_CONFIRM,
+  EXAMINATION_RETURN_MISTAKE_LABEL, EXAMINATION_RETURN_MISTAKE_CONFIRM,
+} from '../../utils/examinationDay';
 import { grossDayMinutes, clockAnchoredTotal, lunchDeduction, isNoLunch, PAID_DAY_MINUTES } from '../../utils/dayMarks';
 import { casedBoxholderUsesFootage } from '../../utils/casedBoxholder';
 import { effectiveBoxholderCount } from '../../utils/boxholderCounts';
@@ -314,6 +321,35 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
   const [streetTime, setStreetTime] = useState(0);
   const [completedStreetTimeMinutes, setCompletedStreetTimeMinutes] = useState(null);
   const [streetStartTime, setStreetStartTime] = useState(null);
+  // The 3999 day (build .118, checklist item 132): the waypoints
+  // prompt stands open between the checkbox tap and the answer
+  // (the stamp is written only when the carrier answers), and
+  // the return mistake door's record — the 721 a Start 744 just
+  // ended and the 744 it started, on a no-waypoints day. The
+  // record rides sessionStorage (the backToOffice744 pattern)
+  // so the door survives a tab switch; it is keyed by route and
+  // date and cleared the moment the return is voided, accepted
+  // (744 stopped, Back Out, End Tour), or the day is cancelled.
+  const [examPromptOpen, setExamPromptOpen] = useState(false);
+  const [examReturn, setExamReturn] = useState(null);
+  const examReturnKey = currentRouteId
+    ? `rw-exam-return-${currentRouteId}-${getLocalDateString()}`
+    : null;
+  const rememberExamReturn = (record) => {
+    setExamReturn(record);
+    try {
+      if (record && examReturnKey) sessionStorage.setItem(examReturnKey, JSON.stringify(record));
+      else if (examReturnKey) sessionStorage.removeItem(examReturnKey);
+    } catch { /* the state still carries it for this mount */ }
+  };
+  useEffect(() => {
+    if (!examReturnKey) return;
+    try {
+      const raw = sessionStorage.getItem(examReturnKey);
+      if (raw) setExamReturn(JSON.parse(raw));
+    } catch { /* no record: no door */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [examReturnKey]);
   const [weekTotal, setWeekTotal] = useState(0);
   const [showNotes, setShowNotes] = useState(false);
   const [notes, setNotes] = useState('');
@@ -1427,6 +1463,104 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     scheduleVolumesAutosave({ ...todayInputs, ...patch });
   };
 
+  // The 3999 day (build .118, checklist item 132): one checkbox
+  // among the day's marks, a stamp on the day's log. Checking it
+  // asks the waypoints question first (Dana's ruling: "Do you
+  // want to use your waypoints today? Yes or no"); the stamp is
+  // written with the answer, so the day is never marked without
+  // its choice. Unchecking removes the stamp whole. A no answer
+  // runs the two-tap day (the Street screen's Leave / Return
+  // buttons, the safeguard doors below, and the End of Day
+  // breaks/lunch questions); a yes runs the day normally.
+  const examination = examinationOf(todayInputs.dailyLog);
+  const examMarked = !!examination;
+  const examNoWaypoints = isExaminationNoWaypoints(todayInputs.dailyLog);
+
+  const handleExaminationToggle = (checked) => {
+    if (checked) {
+      setExamPromptOpen(true);
+      return;
+    }
+    setExamPromptOpen(false);
+    const patch = examinationPatch(todayInputs, { marked: false });
+    updateTodayInputs(patch);
+    scheduleVolumesAutosave({ ...todayInputs, ...patch });
+  };
+
+  const handleExaminationWaypointsAnswer = (useWaypoints) => {
+    setExamPromptOpen(false);
+    const patch = examinationPatch(todayInputs, { marked: true, waypoints: useWaypoints });
+    updateTodayInputs(patch);
+    scheduleVolumesAutosave({ ...todayInputs, ...patch });
+  };
+
+  // The street-start void (build .118, item 132; no-waypoints
+  // 3999 days only): the carrier tapped Out to Street too soon.
+  // The 721 row is DELETED outright (streetTimeService
+  // .deleteSession), never ended — an ended row's minutes bank
+  // into the day through getTotalStreetTimeToday and would
+  // quietly ride the real start later. The local clearing
+  // mirrors Cancel Route's street half; the morning capture is
+  // cleared with it, so the real Start Route recaptures the
+  // office time as if the tap never happened.
+  const handleVoidStreetStart = async () => {
+    if (!streetTimeSession || streetTimeSession.end_time) return;
+    if (!confirm(EXAMINATION_VOID_START_CONFIRM)) return;
+    try {
+      await streetTimeService.deleteSession(streetTimeSession.id);
+    } catch (e) {
+      console.error('Could not void the street start:', e);
+      alert('That start is still on the server. Check your connection and try again; nothing was taken off.');
+      return;
+    }
+    setStreetTimeSession(null);
+    setRouteStarted(false);
+    setStreetTime(0);
+    setAccumulatedStreetSeconds(0);
+    setStreetPreloadSeconds(0);
+    setCompletedStreetTimeMinutes(null);
+    setStreetStartTime(null);
+    updateTodayInputs({
+      streetTimerStartTime: null,
+      leaveOfficeTime: '',
+      actualOfficeTime: 0,
+    });
+  };
+
+  // The return mistake door (build .118, item 132; no-waypoints
+  // 3999 days only): the carrier tapped Back from Route too
+  // soon, which ended the 721 and started the 744. Voiding the
+  // tap deletes the just-started 744 and un-ends the SAME 721
+  // row (streetTimeService.resumeSession), so the street clock
+  // picks up from its original start with its elapsed intact —
+  // not a restart from zero (Dana confirmed the behavior). The
+  // day then runs NORMALLY (his ruling: voiding restores the
+  // full street screen and every function), so the stamp's
+  // waypoints answer flips to yes in the same breath; the mark
+  // itself, and everything it does to learning and grading,
+  // stays exactly as it was.
+  const handleVoidStreetReturn = async () => {
+    if (!examReturn || !pmOfficeSession || examReturn.pmSessionId !== pmOfficeSession.id) return;
+    if (!confirm(EXAMINATION_RETURN_MISTAKE_CONFIRM)) return;
+    try {
+      await pmOfficeService.deleteSession(examReturn.pmSessionId);
+      await streetTimeService.resumeSession(examReturn.streetSessionId);
+    } catch (e) {
+      console.error('Could not void the return tap:', e);
+      alert('That tap is still on the server. Check your connection and try again; nothing was changed.');
+      return;
+    }
+    rememberExamReturn(null);
+    setPmOfficeSession(null);
+    setPmOfficeTime(0);
+    setBackToOffice744Flag(false);
+    const patch = examinationPatch(todayInputs, { waypoints: true });
+    updateTodayInputs(patch);
+    scheduleVolumesAutosave({ ...todayInputs, ...patch });
+    await loadStreetTimeSession();
+    await loadActiveSession();
+  };
+
   // Double cased (build .111, item 129): start a casing block.
   // The route is named by the picked route chip when one is
   // picked, else by the typed number; both ride the row's
@@ -1915,6 +2049,8 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     setAccumulatedStreetSeconds(0);
     setCompletedStreetTimeMinutes(null);
     setStreetStartTime(null);
+    // A cancelled day leaves no return record behind (build .118).
+    rememberExamReturn(null);
 
     // Clear today-only captured clock times so the next start is clean.
     updateTodayInputs({
@@ -1944,6 +2080,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     try {
       let streetTimeEnded = false;
       let durationMinutes = 0;
+      const endedStreetSession = streetTimeSession;
 
       if (streetTimeSession && !streetTimeSession.end_time) {
         const endedSession = await streetTimeService.endSession(streetTimeSession.id);
@@ -1960,6 +2097,18 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
 
       const session = await pmOfficeService.startSession(notes || null);
       setPmOfficeSession(session);
+      // The return record (build .118, item 132): on a
+      // no-waypoints 3999 day this tap IS the Back from Route
+      // tap, so the pair (the 721 it just ended, the 744 it
+      // just started) is remembered for the mistake door on
+      // the PM card. Any other day, and any 744 that did not
+      // end a street segment, leaves no record.
+      if (streetTimeEnded && endedStreetSession && examNoWaypoints) {
+        rememberExamReturn({
+          streetSessionId: endedStreetSession.id,
+          pmSessionId: session.id,
+        });
+      }
       // Land on the 744 timer just started (build .86, checklist
       // item 83): every Start 744 path runs through here — the PM
       // card's button, the finish fork's Start 744, and Back to
@@ -2113,6 +2262,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
    */
   const handleBackOutToStreet = async () => {
     try {
+      // Heading back out accepts the return that started this
+      // 744 (build .118): the mistake door closes — its void
+      // would un-end a segment this new street run builds on.
+      rememberExamReturn(null);
       if (amOfficeSession) {
         await amOfficeService.endSession(amOfficeSession.id);
         setAmOfficeSession(null);
@@ -2170,6 +2323,9 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       setNotes('');
       setShowNotes(false);
       setBackToOffice744Flag(false);
+      // Stopping the 744 accepts the return (build .118): the
+      // mistake door's window closes with it.
+      rememberExamReturn(null);
     } catch (error) {
       console.error('Error ending PM Office:', error);
       alert(error.message || 'Failed to end PM Office timer');
@@ -2683,8 +2839,25 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       // applyMorningCapture returns it untouched and this changes
       // nothing. A day with no usable prediction builds no
       // capture; there is no number to freeze and none is invented.
+      // The 3999 End of Day answers (build .118, item 132): on
+      // a no-waypoints examination day the completion dialog
+      // asked how many breaks and whether lunch, out on the
+      // route. The answers land on the day's stamp in THIS
+      // save's log, so the saved day carries them and every
+      // reader (the notes summary below, the report, the
+      // declared-pause crediting) reads the same answers. The
+      // state copy is stamped too, so the report built from
+      // this screen's inputs agrees.
+      const examAnswers = completionData.examinationPauses || null;
+      const logWithExamAnswers = examAnswers
+        ? examinationPatch(todayInputs, { pauses: examAnswers }).dailyLog
+        : (todayInputs.dailyLog || null);
+      if (examAnswers) {
+        updateTodayInputs({ dailyLog: logWithExamAnswers });
+      }
+
       const dailyLogForSave = (() => {
-        const baseLog = todayInputs.dailyLog || null;
+        const baseLog = logWithExamAnswers;
         try {
           const routeConfig = getCurrentRouteConfig();
           const capture = buildMorningCapture({
@@ -2752,6 +2925,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           },
           usualPauses: getCurrentRouteConfig()?.usualPauses ?? null,
           waypoints,
+          // The 3999 answers (build .118, item 132): on a
+          // no-waypoints day the notes' break/lunch lines come
+          // from what the carrier declared, not anchors.
+          declaredPauses: examAnswers,
           comfortStops: bs.comfortStops || [],
           loadSessions: bs.loadSessions || [],
           loadDay: bs.loadDay || null,
@@ -2999,6 +3176,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
         // Conditions, off the stamp in the day's saved log.
         countMarked: countMarkOf(historyData.dailyLog) !== null,
         countingMinutes: countingMinutesOf(historyData.dailyLog),
+        // The 3999 mark (build .118, item 132): the report names
+        // the examination day in Special Conditions, off the
+        // stamp in the day's saved log.
+        examinationDay: isExaminationDay(historyData.dailyLog),
         autoEndedOffRoute,
         auxiliaryAssistance: historyData.auxiliaryAssistance || false,
         assistanceMinutes: historyData.assistanceMinutes || 0,
@@ -3087,6 +3268,8 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
       setShowCompletionDialog(false);
       setBackToOffice744Flag(false);
       setRouteStarted(false);
+      // The day is saved (build .118): no return record survives it.
+      rememberExamReturn(null);
       // Finish fork (build .84): the day is saved, so the fork
       // never appears again today.
       setDaySaved(true);
@@ -3154,6 +3337,10 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
     },
     usualPauses: getCurrentRouteConfig()?.usualPauses ?? null,
     waypoints,
+    // Declared answers (build .118, item 132) when the day
+    // already carries them (a re-saved day): they replace the
+    // anchor reading here exactly as on the card.
+    declaredPauses: declaredPausesOf(todayInputs.dailyLog),
   });
   const endOfDayReview = {
     parcels: todayInputs.parcels || 0,
@@ -4027,6 +4214,61 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
             </p>
           )}
 
+          {/* The 3999 mark (build .118, checklist item 132):
+              the route examination day, checked here beside the
+              day's other marks (Dana's placement). Checking asks
+              the waypoints question before the stamp is written;
+              the answer rides the stamp. A no-waypoints day runs
+              the two-tap presentation on the Street screen, its
+              street time stays out of street learning, the
+              Accuracy card skips it, and Stats keeps a pull-out
+              of it. The morning estimate runs off the volumes
+              exactly like any other day (the guardrail). */}
+          <label className="flex items-center gap-3 cursor-pointer py-1">
+            <input
+              type="checkbox"
+              checked={examMarked || examPromptOpen}
+              onChange={(e) => handleExaminationToggle(e.target.checked)}
+              className="w-5 h-5 shrink-0 text-blue-600"
+            />
+            <span className="text-sm text-gray-700">{EXAMINATION_DAY_LABEL}</span>
+          </label>
+          {examPromptOpen && (
+            <div className="ml-8 p-3 border border-blue-200 rounded-lg bg-blue-50">
+              <p className="text-sm font-semibold text-gray-900">{EXAMINATION_WAYPOINTS_PROMPT}</p>
+              <div className="grid grid-cols-2 gap-2 mt-2">
+                <Button type="button" onClick={() => handleExaminationWaypointsAnswer(true)} className="w-full">
+                  Yes
+                </Button>
+                <Button type="button" variant="secondary" onClick={() => handleExaminationWaypointsAnswer(false)} className="w-full">
+                  No
+                </Button>
+              </div>
+            </div>
+          )}
+          {examMarked && (
+            <p className="text-xs text-gray-500 pl-8">
+              {EXAMINATION_DAY_EXPLAINER}
+            </p>
+          )}
+          {examNoWaypoints && (
+            <p className="text-xs font-semibold text-blue-800 pl-8">
+              {EXAMINATION_NO_WAYPOINTS_REMINDER}
+            </p>
+          )}
+          {examMarked && !handCounted && (
+            <div className="ml-8 flex items-center gap-2 py-1">
+              <span className="text-xs text-gray-600">{EXAMINATION_HAND_COUNT_PROMPT}</span>
+              <button
+                type="button"
+                onClick={() => handleVolumeCountMode('pieces')}
+                className="text-xs font-semibold text-blue-700 underline"
+              >
+                Yes, counted by hand
+              </button>
+            </div>
+          )}
+
           {/* Cased boxholder row: always shown (Dana, Dec 26, 2026;
               team review Top 5 item 4). Setup promises a cased
               boxholder gets office credit either way, but this row
@@ -4321,6 +4563,25 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           <p className="text-xs text-gray-500 text-center mt-2">
             Going back in mid-route, then out again? Pause here and the app keeps both street runs.
           </p>
+
+          {/* The street-start void (build .118, item 132):
+              no-waypoints 3999 days only. A too-soon Out to
+              Street tap comes off completely (the row is
+              deleted, not ended), so none of its minutes bank
+              into the real start later. */}
+          {examNoWaypoints && (
+            <>
+              <button
+                onClick={handleVoidStreetStart}
+                className="w-full py-2 mt-2 text-gray-600 hover:text-gray-800 text-sm font-medium"
+              >
+                {EXAMINATION_VOID_START_LABEL}
+              </button>
+              <p className="text-xs text-gray-500 text-center">
+                Tapped Out to Street too soon? Voiding takes the start off completely, as if it never happened.
+              </p>
+            </>
+          )}
         </Card>
         </div>
       )}
@@ -4473,6 +4734,27 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           <Button onClick={handleStopPmOffice} className="w-full">
             Stop PM Office Timer
           </Button>
+
+          {/* The return mistake door (build .118, item 132):
+              no-waypoints 3999 days only, and only while the
+              744 this return started is the one running. A
+              too-soon Back from Route tap is voided: the 744
+              is deleted and the same street clock resumes
+              where it was, and the day runs normally from
+              there (Dana's rulings). */}
+          {examNoWaypoints && examReturn && examReturn.pmSessionId === pmOfficeSession.id && (
+            <>
+              <button
+                onClick={handleVoidStreetReturn}
+                className="w-full py-2 mt-2 text-gray-600 hover:text-gray-800 text-sm font-medium"
+              >
+                {EXAMINATION_RETURN_MISTAKE_LABEL}
+              </button>
+              <p className="text-xs text-gray-500 text-center">
+                Tapped Back from Route too soon? This puts your street clock back where it was, as if the tap never happened.
+              </p>
+            </>
+          )}
 
           {/* Work Off Route from the 744 (build .86, checklist
               item 82): sent back out after coming in, the carrier
@@ -5134,6 +5416,13 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           initialAuxiliaryAssistance={!!assistancePrefillRef.current?.auxiliaryAssistance}
           initialAssistanceMinutes={Number(assistancePrefillRef.current?.assistanceMinutes || 0) || 0}
           review={endOfDayReview}
+          examinationQuestions={examNoWaypoints ? {
+            // Seeded with whatever the recorded state already
+            // says (a break timed on the Breaks tab still
+            // counts); the carrier corrects it on the spot.
+            breaksTaken: (break1Taken ? 1 : 0) + (break2Taken ? 1 : 0),
+            lunchTaken: !!lunchTaken,
+          } : null}
           onComplete={handleCompleteRoute}
           onCancel={() => setShowCompletionDialog(false)}
         />

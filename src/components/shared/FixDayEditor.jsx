@@ -17,6 +17,7 @@ import { parseLocalDate } from '../../utils/time';
 import { preserveDayNotesSummary } from '../../utils/dayNotesSummary';
 import { feetFromPieces } from '../../utils/volumeCount';
 import { countMarkOf, COUNT_MARK_LABEL, COUNTING_FIELD_LABEL, COUNTING_HELP_TEXT } from '../../utils/countMark';
+import { examinationOf, EXAMINATION_DAY_LABEL } from '../../utils/examinationDay';
 
 // The Fix This Day editor (checklist item 56, Dec 27, 2026).
 //
@@ -314,6 +315,40 @@ export default function FixDayEditor() {
               </div>
             </label>
 
+            {/* The 3999 mark (build .118, checklist item 132):
+                editable here like the day's other marks, with
+                the waypoints choice the morning prompt asked.
+                A marked day's street time stays out of street
+                learning and the Accuracy average; its office
+                time still counts. The End of Day breaks/lunch
+                answers ride the stamp through untouched. */}
+            <label className="flex items-center gap-3 p-3 border border-gray-200 rounded-lg">
+              <input
+                type="checkbox"
+                checked={!!fixDayForm.examMarked}
+                onChange={(e) => setFixDayForm((s) => ({ ...s, examMarked: e.target.checked }))}
+                className="w-5 h-5"
+              />
+              <div>
+                <p className="font-semibold text-gray-900">{EXAMINATION_DAY_LABEL}</p>
+                <p className="text-sm text-gray-600">Route examination day: an examiner was with you all day. The day's street time stays out of your street averages.</p>
+              </div>
+            </label>
+            {!!fixDayForm.examMarked && (
+              <div className="p-3 border border-gray-200 rounded-lg flex items-center gap-2">
+                <label className="text-sm text-gray-700" htmlFor="fix-exam-waypoints">Waypoints that day?</label>
+                <select
+                  id="fix-exam-waypoints"
+                  className="px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                  value={fixDayForm.examWaypoints || 'yes'}
+                  onChange={(e) => setFixDayForm((s) => ({ ...s, examWaypoints: e.target.value }))}
+                >
+                  <option value="yes">Used waypoints</option>
+                  <option value="no">No waypoints (two taps)</option>
+                </select>
+              </div>
+            )}
+
             {/* Counted by hand (build .115, item 131): a
                 hand-counted day edits in the pieces it was
                 counted in, never the feet it converts to. The
@@ -543,6 +578,30 @@ export default function FixDayEditor() {
                     nextLog = { ...(nextLog || baseLog) };
                     if (newMarked) nextLog.countMark = { countingMinutes: newCounting };
                     else delete nextLog.countMark;
+                  }
+                  // The 3999 mark settlement (build .118, item
+                  // 132): no office-time delta to settle (the
+                  // mark never carved anything out of the day's
+                  // stored figures; it only steers learning and
+                  // grading, which read the stamp). The stamp
+                  // is set or removed when the mark or the
+                  // waypoints choice changed, and the day's End
+                  // of Day answers ride through on it.
+                  const oldExam = examinationOf(fixDayRecord);
+                  const newExamWaypoints = fixDayForm.examWaypoints !== 'no';
+                  const examChanged = !!fixDayForm.examMarked !== !!oldExam
+                    || (!!oldExam && !!fixDayForm.examMarked && oldExam.waypoints !== newExamWaypoints);
+                  if (examChanged) {
+                    nextLog = { ...(nextLog || baseLog) };
+                    if (fixDayForm.examMarked) {
+                      nextLog.examinationDay = {
+                        waypoints: newExamWaypoints,
+                        breaksTaken: oldExam?.breaksTaken ?? null,
+                        lunchTaken: oldExam?.lunchTaken ?? null,
+                      };
+                    } else {
+                      delete nextLog.examinationDay;
+                    }
                   }
                   const updates = {
                     dps: Number(fixDayForm.dps || 0) || 0,

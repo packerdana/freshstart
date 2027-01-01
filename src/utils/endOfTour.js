@@ -94,6 +94,26 @@ export function anchoredPassedSlots(usualPauses, waypoints) {
   return passed;
 }
 
+/**
+ * The slots a carrier DECLARED at End of Day (build .118,
+ * checklist item 132): on a no-waypoints 3999 day there are no
+ * anchor completions to read, so the End of Day flow asks how
+ * many breaks were taken out on the route and whether lunch
+ * was, and those answers are the day's pause accounting. The
+ * declared shape is { breaksTaken: 0|1|2, lunchTaken: bool }
+ * off the day's examination stamp (utils/examinationDay).
+ * One break declares break1; two declare both.
+ */
+export function declaredPauseSlots(declaredPauses) {
+  if (!declaredPauses || typeof declaredPauses !== 'object') return [];
+  const breaks = Math.min(2, Math.max(0, Math.round(Number(declaredPauses.breaksTaken) || 0)));
+  const slots = [];
+  if (breaks >= 1) slots.push('break1');
+  if (breaks >= 2) slots.push('break2');
+  if (declaredPauses.lunchTaken) slots.push('lunch');
+  return slots;
+}
+
 export function computeEndOfTourTimes(prediction, routeStartTime, breakEvents = [], anchorPicture = null) {
   if (!prediction || !routeStartTime) {
     return {
@@ -103,6 +123,7 @@ export function computeEndOfTourTimes(prediction, routeStartTime, breakEvents = 
       remainingBreakLunchMinutes: 0,
       completedBreakMinutes: 0,
       anchoredBreakMinutes: 0,
+      declaredBreakMinutes: 0,
       creditedSlots: [],
     };
   }
@@ -146,18 +167,37 @@ export function computeEndOfTourTimes(prediction, routeStartTime, breakEvents = 
   // the recorded path above and is never credited twice; a slot that
   // is only anchored is credited at its standard minutes once its
   // position is behind the last completed stop.
+  //
+  // Declared credit (build .118, item 132): when the anchor picture
+  // carries declaredPauses (the End of Day answers from a
+  // no-waypoints 3999 day), the declared slots credit at their
+  // standard minutes INSTEAD of the anchored ones — there are no
+  // anchor completions on a two-tap day, and the answers are the
+  // day's accounting. Recorded pauses still win their slots.
   const creditedSlots = new Set(recordedPauseSlots(breakEvents || []));
   let anchoredBreakMinutes = 0;
+  let declaredBreakMinutes = 0;
   if (anchorPicture) {
-    for (const slot of anchoredPassedSlots(anchorPicture.usualPauses, anchorPicture.waypoints)) {
-      if (creditedSlots.has(slot)) continue;
-      anchoredBreakMinutes += USUAL_PAUSE_STANDARD_MINUTES[slot];
-      creditedSlots.add(slot);
+    const declared = anchorPicture.declaredPauses
+      ? declaredPauseSlots(anchorPicture.declaredPauses)
+      : null;
+    if (declared) {
+      for (const slot of declared) {
+        if (creditedSlots.has(slot)) continue;
+        declaredBreakMinutes += USUAL_PAUSE_STANDARD_MINUTES[slot];
+        creditedSlots.add(slot);
+      }
+    } else {
+      for (const slot of anchoredPassedSlots(anchorPicture.usualPauses, anchorPicture.waypoints)) {
+        if (creditedSlots.has(slot)) continue;
+        anchoredBreakMinutes += USUAL_PAUSE_STANDARD_MINUTES[slot];
+        creditedSlots.add(slot);
+      }
     }
   }
 
   const remainingBreakLunchMinutes =
-    (lunchMinutesTotal + breakMinutesTotal) - completedBreakMinutes - anchoredBreakMinutes;
+    (lunchMinutesTotal + breakMinutesTotal) - completedBreakMinutes - anchoredBreakMinutes - declaredBreakMinutes;
 
   const earliestClock = new Date(baseClock);
   const latestClock = new Date(baseClock.getTime() + Math.max(0, remainingBreakLunchMinutes) * 60 * 1000);
@@ -169,6 +209,7 @@ export function computeEndOfTourTimes(prediction, routeStartTime, breakEvents = 
     remainingBreakLunchMinutes: Math.max(0, remainingBreakLunchMinutes),
     completedBreakMinutes,
     anchoredBreakMinutes,
+    declaredBreakMinutes,
     creditedSlots: [...creditedSlots],
   };
 }
@@ -233,8 +274,15 @@ export function eodReviewPauseSlots({
   spans = {},
   usualPauses = null,
   waypoints = [],
+  declaredPauses = null,
 } = {}) {
   const anchoredPassed = new Set(anchoredPassedSlots(usualPauses, waypoints));
+  // Declared answers (build .118, item 132) replace the anchor
+  // reading when they exist: recorded first, then the carrier's
+  // declared slots at standard minutes, then anchors — the same
+  // precedence computeEndOfTourTimes applies, so the review and
+  // the card never disagree about a day.
+  const declared = declaredPauses ? new Set(declaredPauseSlots(declaredPauses)) : null;
   const resolve = (slot) => {
     const recordedMinutes = reviewRecordedMinutes(
       breakEvents,
@@ -242,6 +290,13 @@ export function eodReviewPauseSlots({
       slot,
       slot === 'lunch' ? (ev) => ev?.kind === 'lunch' : reviewSlotEventMatches(slot)
     );
+    if (declared) {
+      const declaredTaken = declared.has(slot);
+      return {
+        taken: !!taken[slot] || declaredTaken,
+        minutes: recordedMinutes ?? (declaredTaken ? USUAL_PAUSE_STANDARD_MINUTES[slot] : null),
+      };
+    }
     const anchored = anchoredPassed.has(slot);
     return {
       taken: !!taken[slot] || anchored,

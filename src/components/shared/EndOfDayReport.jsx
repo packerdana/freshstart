@@ -1,5 +1,6 @@
 import { CheckCircle, Package, Clock, Calendar, AlertCircle, FileText, TrendingUp, Target } from 'lucide-react';
 import { formatMinutesAsTime } from '../../utils/time';
+import { EXAMINATION_EOD_LINE } from '../../utils/examinationDay';
 import { helpingSuffix } from '../../utils/offRoute';
 import { calculatePercentToStandard } from '../../utils/percentToStandard';
 import { sprsForOffice } from '../../utils/sprSplit';
@@ -37,6 +38,7 @@ export default function EndOfDayReport({ reportData, onClose }) {
     handCountedVolumes,
     countMarked,
     countingMinutes,
+    examinationDay,
     auxiliaryAssistance,
     mailNotDelivered,
     notes,
@@ -501,7 +503,7 @@ export default function EndOfDayReport({ reportData, onClose }) {
               </Card>
             )}
 
-            {(auxiliaryAssistance || mailNotDelivered || workOffRouteTime > 0 || (casingBlocks && casingBlocks.length > 0) || handCountedVolumes || countMarked) && (
+            {(auxiliaryAssistance || mailNotDelivered || workOffRouteTime > 0 || (casingBlocks && casingBlocks.length > 0) || handCountedVolumes || countMarked || examinationDay) && (
               <Card className="border-amber-200 bg-amber-50">
                 <div className="flex items-center gap-2 mb-3">
                   <AlertCircle className="w-5 h-5 text-amber-700" />
@@ -578,6 +580,17 @@ export default function EndOfDayReport({ reportData, onClose }) {
                       <span>1838-C count day</span>
                     </div>
                   ))}
+                  {/* The 3999 mark (build .118, item 132): the
+                      day ran under an examiner, and the report
+                      says so on its face. The day's street time
+                      is out of the street averages, and Stats
+                      keeps a pull-out of the day. */}
+                  {examinationDay && (
+                    <div className="flex items-center gap-2 text-sm text-amber-800">
+                      <div className="w-2 h-2 bg-amber-600 rounded-full"></div>
+                      <span>{EXAMINATION_EOD_LINE}</span>
+                    </div>
+                  )}
                   {mailNotDelivered && (
                     <div className="flex items-center gap-2 text-sm text-amber-800">
                       <div className="w-2 h-2 bg-amber-600 rounded-full"></div>

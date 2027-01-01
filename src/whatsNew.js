@@ -10,6 +10,17 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.118',
+    date: 'December 31, 2026',
+    title: 'Examination day: mark the 3999',
+    bullets: [
+      'Route examination coming? Check the new "3999 today" box in Morning Inputs. The app asks if you want your waypoints today. Either way the day is marked: its street time stays out of your street averages and your Prediction Accuracy average, because a watched day is not a normal one. Your morning estimate still runs off your volumes exactly like any other day.',
+      'Said no to waypoints? The Street screen shows just the two taps, Leave for route and Return to office. And if a tap lands too soon, both street taps have a way back: void a Start Route that fired early, or undo a Return tap and your street clock picks up right where it was, with the whole day back to normal from there.',
+      'At End Tour on a no-waypoints day, the app asks how many breaks you took while you were out on the route and whether you took your lunch, so the day still gets credit for them. Anything after you got back to the office does not count.',
+      'Stats keeps a pull-out of every examination day: how long the route took, how far over its own morning number it ran, the office and street split, packages and volumes, and your typical day at that much mail laid beside it. Marked the wrong day? Fix This Day sets or clears the mark and the waypoints choice.',
+    ],
+  },
+  {
     id: '2026.12.117',
     date: 'December 31, 2026',
     title: 'Count days: mark the 1838-C, and counting time comes out of your office time',

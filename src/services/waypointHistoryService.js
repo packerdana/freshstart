@@ -8,6 +8,7 @@ import { isNoEstimateForgot } from '../utils/forgotLearning';
 import { isTossedSegment, segmentSampleExcluded } from '../utils/segmentToss';
 import { isSidewaysDay } from '../utils/sideways';
 import { isSplitDay } from '../utils/splitDay';
+import { isExaminationDay } from '../utils/examinationDay';
 
 export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = null) {
   try {
@@ -26,6 +27,9 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
     // times either; the marker rides the daily_log JSON. Split days
     // (utils/splitDay.js) are out for the same reason: the segment
     // chain has an office-sized hole in the middle of it.
+    // Examination days (build .118, item 132) are out as well: a
+    // 3999 day's segments were run under an examiner, and a
+    // no-waypoints one recorded none at all.
     let excludedDates = new Set();
     try {
       const runFlagsQuery = (cols) => {
@@ -48,7 +52,7 @@ export async function fetchWaypointHistory(routeId, daysBack = 30, dateFilter = 
 
       if (!historyError && excludedRows && excludedRows.length > 0) {
         excludedDates = new Set(excludedRows
-          .filter(r => r.exclude_from_averages || r.auxiliary_assistance || Number(r.assistance_minutes) > 0 || isSidewaysDay(r) || isSplitDay(r))
+          .filter(r => r.exclude_from_averages || r.auxiliary_assistance || Number(r.assistance_minutes) > 0 || isSidewaysDay(r) || isSplitDay(r) || isExaminationDay(r))
           .map(r => r.date));
       }
     } catch (e) {

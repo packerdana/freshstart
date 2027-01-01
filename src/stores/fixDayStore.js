@@ -5,6 +5,7 @@ import { effectiveBoxholderCount } from '../utils/boxholderCounts';
 import { manualDayOf } from '../utils/manualDay';
 import { volumeCountOf } from '../utils/volumeCount';
 import { countMarkOf } from '../utils/countMark';
+import { examinationOf } from '../utils/examinationDay';
 
 // Fix Day editor state (checklist item 56, Dec 27, 2026).
 //
@@ -32,6 +33,12 @@ export function formFromRecord(record) {
   // as a checkbox and the minutes as an editable string, the
   // same shape the volumeCount stamp uses above.
   const countMark = countMarkOf(record);
+  // The 3999 mark and its waypoints choice (build .118, item
+  // 132): the stamp rides the form whole, with the mark as a
+  // checkbox and the choice as a yes/no the editor renders;
+  // the End of Day answers ride the stamp untouched (this
+  // editor has never had fields for them).
+  const examination = examinationOf(record);
   return {
     volumeCount,
     lettersPieces: volumeCount ? String(volumeCount.letters) : '',
@@ -39,6 +46,9 @@ export function formFromRecord(record) {
     countMark,
     countMarked: !!countMark,
     countingMinutes: countMark ? String(countMark.countingMinutes || '') : '',
+    examination,
+    examMarked: !!examination,
+    examWaypoints: examination && !examination.waypoints ? 'no' : 'yes',
     // A day added by hand (checklist item 60) opens in the
     // editor's hand panel instead of the volume grid: its kind
     // and entered hours ride the form, and the stamp itself is

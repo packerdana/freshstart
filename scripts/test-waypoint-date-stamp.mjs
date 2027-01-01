@@ -97,7 +97,7 @@ assert.ok(recovery.includes('date: today,'), 'the recovery path still stamps its
 
 /* ---- What's New ---- */
 
-assert.equal(RELEASES[0].id, '2026.12.117', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.118', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.87');
 assert.ok(own, 'the 2026.12.87 release entry is still in the list');
 const text = own.bullets.join(' ');

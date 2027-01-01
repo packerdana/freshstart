@@ -41,6 +41,7 @@
 
 import { isSidewaysDay } from './sideways.js';
 import { isSplitDay } from './splitDay.js';
+import { isExaminationDay } from './examinationDay.js';
 
 export const ASSISTANCE_FACTOR = 1.15;
 
@@ -116,7 +117,7 @@ export function helpAdjustedStreetMinutes(days, opts = {}) {
   const list = days || [];
 
   const reference = list
-    .filter((d) => d && !isExcludedDay(d) && !isAssistanceDay(d) && !isSidewaysDay(d) && !isSplitDay(d))
+    .filter((d) => d && !isExcludedDay(d) && !isAssistanceDay(d) && !isSidewaysDay(d) && !isSplitDay(d) && !isExaminationDay(d))
     .map((d) => getRaw(d))
     .filter((st) => st >= MIN_STREET_MINUTES && st <= MAX_ADJUSTED_STREET_MINUTES);
   const med = reference.length >= MIN_REFERENCE_DAYS ? median(reference) : null;
@@ -134,6 +135,14 @@ export function helpAdjustedStreetMinutes(days, opts = {}) {
     // way; the day still counts for pay, history, and office
     // learning, which never read this.
     if (isSplitDay(day)) return null;
+    // Examination days (build .118, item 132): a 3999 day ran
+    // under an examiner, so its street time is the watched day,
+    // not the route's normal day — and the flag comes maybe once
+    // a year, far under the fit's MIN_FLAG_DAYS, so the model
+    // could never learn its cost back out. Out of street
+    // learning entirely; the day still counts for pay, history,
+    // office learning, and its own grade, which never read this.
+    if (isExaminationDay(day)) return null;
     const raw = getRaw(day);
 
     if (!isAssistanceDay(day)) {

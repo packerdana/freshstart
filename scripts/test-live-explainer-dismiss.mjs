@@ -40,7 +40,7 @@ assert.ok(
 
 /* The card's render condition honors the flag. */
 assert.ok(
-  screen.includes("viewMode === 'today' && !sidewaysOn && showLiveHelp && !firstDeliveryDone"),
+  screen.includes("viewMode === 'today' && !sidewaysOn && !examNoWaypoints && showLiveHelp && !firstDeliveryDone"),
   'the explainer card no longer renders once the first delivery is done'
 );
 

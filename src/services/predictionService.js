@@ -9,6 +9,7 @@ import { typicalPmOfficeMinutes } from '../utils/paidCrossings';
 import { withHelpAdjustedStreet } from '../utils/assistance';
 import { isSidewaysDay } from '../utils/sideways';
 import { isSplitDay } from '../utils/splitDay';
+import { isExaminationDay, countDecemberExaminationDays } from '../utils/examinationDay';
 import { casedBoxholderPieces } from '../utils/casedBoxholder';
 import { effectiveBoxholderCount } from '../utils/boxholderCounts';
 import { daysOnOrAfterRouteChange } from '../utils/routeChange';
@@ -63,6 +64,16 @@ function filterValidHistory(history) {
     // the day; that pool lives in departPrediction and does not read
     // this filter.
     if (isSplitDay(day)) return false;
+
+    // Reject examination days (build .118, item 132): a 3999 day
+    // ran under an examiner, so its street time teaches the street
+    // model nothing either. Office learning still counts the day
+    // (departPrediction, which does not read this filter), and the
+    // December gate still counts it (selectDecemberPool's
+    // extraDecemberDays, fed from the raw history at the call
+    // sites below, because this filter has already removed the
+    // day from the pool's own input).
+    if (isExaminationDay(day)) return false;
 
     // Reject street time outliers (with exception for day-after-holiday / peak season)
     if (st < MIN_VALID_STREET_MINUTES) return false;
@@ -166,7 +177,15 @@ export function calculateSmartPrediction(todayMail, history, routeConfig, weathe
     filterValidHistory(withHelpAdjustedStreet(history)),
     routeConfig?.streetResetDate ?? null
   );
-  const decemberPool = selectDecemberPool(historyToUse, toDateString());
+  // Examination days (build .118, item 132): their street time is
+  // out of this pool (filterValidHistory), but a December 3999
+  // day still counts toward the December gate — the count comes
+  // off the raw history, scoped to the same route-change stamp.
+  const decemberPool = selectDecemberPool(historyToUse, toDateString(), {
+    extraDecemberDays: countDecemberExaminationDays(history, {
+      streetResetDate: routeConfig?.streetResetDate ?? null,
+    }),
+  });
   const mean = calculateSimplePrediction(decemberPool.daysUsed);
   if (!mean) {
     return { streetTime: 0, method: 'estimate', matchesUsed: 0, poolInfo: decemberPool.poolInfo };

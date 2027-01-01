@@ -1,6 +1,7 @@
 import { getDayType } from '../utils/holidays.js';
 import { timeDifference } from '../utils/time.js';
 import { isBeforeRouteChange } from '../utils/routeChange.js';
+import { countDecemberExaminationDays } from '../utils/examinationDay.js';
 import {
   cleanHistoryForModel,
   fitRouteModel,
@@ -219,7 +220,12 @@ export function rankSimilarDays({
   // The pool is the shared selection (selectDecemberPool, the one
   // place the December rule lives): December days once this route
   // has MIN_DECEMBER_DAYS of its own, previous months otherwise.
-  const selection = selectDecemberPool(clean, targetDateStr);
+  // Examination days (build .118, item 132) are out of the clean
+  // set (their segments are not the route's), but a December one
+  // still counts toward the gate, counted off the raw history.
+  const selection = selectDecemberPool(clean, targetDateStr, {
+    extraDecemberDays: countDecemberExaminationDays(history, { streetResetDate }),
+  });
   const pool = selection.daysUsed;
   const usingDecember = selection.usingDecember;
 

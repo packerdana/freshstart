@@ -3,6 +3,7 @@ import { helpAdjustedStreetMinutes, isAssistanceDay } from '../utils/assistance.
 import { daysOnOrAfterRouteChange } from '../utils/routeChange.js';
 import { effectiveBoxholderCount } from '../utils/boxholderCounts.js';
 import { isManualDay } from '../utils/manualDay.js';
+import { countDecemberExaminationDays } from '../utils/examinationDay.js';
 
 /**
  * How many street boxholders a day carried, from either spelling
@@ -392,13 +393,24 @@ export function cleanHistoryForModel(history, opts = {}) {
  * Before that minimum a December target falls back to previous months.
  * A rest-of-year target always uses non-December days.
  */
-export function selectDecemberPool(days, targetDateStr) {
+export function selectDecemberPool(days, targetDateStr, opts = {}) {
   const list = days || [];
   const isDec = (d) => (d.isDecember != null ? !!d.isDecember : isDecemberDate(d.date));
   const decemberDays = list.filter(isDec);
   const previousMonthsDays = list.filter((d) => !isDec(d));
   const targetIsDecember = isDecemberDate(targetDateStr);
-  const usingDecember = targetIsDecember && decemberDays.length >= MIN_DECEMBER_DAYS;
+  // Examination days (build .118, checklist item 132): a 3999
+  // day's street time is out of every fit, so the day itself
+  // never reaches this list — but the route really has that
+  // December day, and the ruled treatment counts it toward the
+  // gate. Callers that hold the raw history pass the count in
+  // (utils/examinationDay.countDecemberExaminationDays); the
+  // gate test is the only place it lands. daysUsed stays the
+  // fit days alone, and poolInfo.decemberDays stays the fit
+  // count; decemberGateDays is the count the gate used.
+  const extraDecemberDays = Math.max(0, Math.round(Number(opts.extraDecemberDays) || 0));
+  const gateDecemberDays = decemberDays.length + extraDecemberDays;
+  const usingDecember = targetIsDecember && gateDecemberDays >= MIN_DECEMBER_DAYS;
   const daysUsed = usingDecember ? decemberDays : previousMonthsDays;
   return {
     decemberDays,
@@ -409,6 +421,7 @@ export function selectDecemberPool(days, targetDateStr) {
     poolInfo: {
       poolName: usingDecember ? 'December' : 'previous-months',
       decemberDays: decemberDays.length,
+      decemberGateDays: gateDecemberDays,
       minDecemberDays: MIN_DECEMBER_DAYS,
       daysUsed: daysUsed.length,
       usingDecember,
@@ -432,14 +445,20 @@ export function selectDecemberPool(days, targetDateStr) {
 export function decemberNumbersLine(poolInfo, targetDateStr, method = null) {
   if (!poolInfo || !isDecemberDate(targetDateStr)) return null;
   const n = Number(poolInfo.decemberDays) || 0;
+  // The gate count (build .118): a December examination day
+  // counts toward the minimum even though its street time is
+  // out of the fit, so the progress lines count it; the
+  // using-December line below keeps the fit count, because
+  // that is how many days' street time is actually in use.
+  const gateN = Number(poolInfo.decemberGateDays ?? poolInfo.decemberDays) || 0;
   const min = Number(poolInfo.minDecemberDays) || MIN_DECEMBER_DAYS;
   if (['evaluation', 'manual', 'estimate'].includes(method)) {
-    return `December numbers: ${n} of ${min} December days on this route — the street estimate is not using history yet.`;
+    return `December numbers: ${gateN} of ${min} December days on this route — the street estimate is not using history yet.`;
   }
   if (poolInfo.usingDecember) {
     return `December numbers: street time is using your December days only (${n} day${n === 1 ? '' : 's'}).`;
   }
-  return `December numbers: street time is using normal days until you have ${min} December days (${n} of ${min}).`;
+  return `December numbers: street time is using normal days until you have ${min} December days (${gateN} of ${min}).`;
 }
 
 // ── Small OLS solver (normal equations + Gaussian elimination) ─────────────
@@ -1145,12 +1164,21 @@ export function calculatePerRouteModelPrediction(todayMail, history, targetDateS
   // a December target falls back to this route's previous-months
   // (non-December) days. A rest-of-year target always uses non-December
   // days only, so December days never leak into the rest of the year.
+  // Examination days (build .118, item 132): out of the clean
+  // set entirely (their street time teaches nothing), but a
+  // December one still counts toward the December gate — the
+  // count comes off the raw history handed in, and the gate is
+  // the only place it lands: the December fit below still runs
+  // on the fit days alone.
+  const extraDecemberDays = countDecemberExaminationDays(history, {
+    streetResetDate: opts.streetResetDate ?? null,
+  });
   const { decemberDays, previousMonthsDays, daysUsed, usingDecember, poolInfo } =
-    selectDecemberPool(clean, targetDateStr);
+    selectDecemberPool(clean, targetDateStr, { extraDecemberDays });
 
   const flagDefs = Array.isArray(todayMail.flagDefs) ? todayMail.flagDefs : [];
   const decemberFit =
-    decemberDays.length >= MIN_DECEMBER_DAYS ? fitRouteModel(decemberDays, flagDefs, targetDateStr) : null;
+    decemberDays.length + extraDecemberDays >= MIN_DECEMBER_DAYS ? fitRouteModel(decemberDays, flagDefs, targetDateStr) : null;
   const previousMonthsFit = previousMonthsDays.length
     ? fitRouteModel(previousMonthsDays, flagDefs, targetDateStr)
     : null;

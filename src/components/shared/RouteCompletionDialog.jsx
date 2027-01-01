@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import { formatMinutesAsTime, getLocalDateString } from '../../utils/time';
 import { canExceedStreetTimeLimit } from '../../utils/holidays';
+import {
+  EXAMINATION_PAUSES_HEADING,
+  EXAMINATION_PAUSES_SCOPE_NOTE,
+  EXAMINATION_BREAKS_QUESTION,
+  EXAMINATION_LUNCH_QUESTION,
+} from '../../utils/examinationDay';
 import Card from './Card';
 import Input from './Input';
 import Button from './Button';
@@ -12,6 +18,7 @@ export default function RouteCompletionDialog({
   initialAuxiliaryAssistance = false,
   initialAssistanceMinutes = 0,
   review = null,
+  examinationQuestions = null,
   onComplete,
   onCancel
 }) {
@@ -42,6 +49,21 @@ export default function RouteCompletionDialog({
   // submit is the existing save; "Fix something" is onCancel, which
   // closes the dialog without saving anything.
   const [step, setStep] = useState(review ? 'review' : 'details');
+  // The 3999 breaks/lunch questions (build .118, checklist item
+  // 132): on a no-waypoints examination day there are no recorded
+  // pauses and no anchor completions to read, so between the
+  // review and the End Tour form the flow asks the carrier what
+  // he actually took out on the route — counts only, no times,
+  // scoped to the examination window. TodayScreen passes
+  // examinationQuestions only for such a day, seeded with
+  // whatever the recorded state already says; the answers ride
+  // onComplete and become the day's pause accounting.
+  const [examBreaks, setExamBreaks] = useState(
+    examinationQuestions ? (examinationQuestions.breaksTaken ?? 0) : 0
+  );
+  const [examLunch, setExamLunch] = useState(
+    examinationQuestions ? !!examinationQuestions.lunchTaken : false
+  );
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -112,6 +134,13 @@ export default function RouteCompletionDialog({
         assistanceMinutes: auxiliaryAssistance ? (parseInt(assistanceMinutes) || 0) : 0,
         mailNotDelivered,
         notes: notes.trim() || null,
+        // The 3999 answers (build .118, item 132), present only
+        // when the questions were asked: TodayScreen writes them
+        // onto the day's examination stamp in the same save, and
+        // they drive the day's break/lunch crediting.
+        ...(examinationQuestions
+          ? { examinationPauses: { breaksTaken: examBreaks, lunchTaken: examLunch } }
+          : {}),
       });
     } catch (error) {
       console.error('Error completing route:', error);
@@ -178,7 +207,7 @@ export default function RouteCompletionDialog({
           <div className="flex flex-col gap-3 px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-gray-200 bg-white shrink-0">
             <Button
               type="button"
-              onClick={() => setStep('details')}
+              onClick={() => setStep(examinationQuestions ? 'pauses' : 'details')}
               className="w-full text-lg py-4"
             >
               Day looks right
@@ -190,6 +219,87 @@ export default function RouteCompletionDialog({
               className="w-full"
             >
               Fix something
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (step === 'pauses' && examinationQuestions) {
+    const breakOptions = [
+      { value: 0, label: 'None' },
+      { value: 1, label: 'One' },
+      { value: 2, label: 'Two' },
+    ];
+    return (
+      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-[60]">
+        <div className="bg-white rounded-lg max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden">
+          <div className="p-6 pb-0 shrink-0">
+            <h2 className="text-2xl font-bold text-gray-900 mb-2">{EXAMINATION_PAUSES_HEADING}</h2>
+            <p className="text-sm text-gray-600">{EXAMINATION_PAUSES_SCOPE_NOTE}</p>
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-y-auto px-6 py-6 space-y-6">
+            <div>
+              <p className="text-lg font-semibold text-gray-700 mb-3">{EXAMINATION_BREAKS_QUESTION}</p>
+              <div className="grid grid-cols-3 gap-2">
+                {breakOptions.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setExamBreaks(opt.value)}
+                    className={`py-3 rounded-lg border-2 text-base font-bold ${
+                      examBreaks === opt.value
+                        ? 'border-blue-600 bg-blue-50 text-blue-900'
+                        : 'border-gray-300 bg-white text-gray-700'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="text-lg font-semibold text-gray-700 mb-3">{EXAMINATION_LUNCH_QUESTION}</p>
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { value: true, label: 'Yes' },
+                  { value: false, label: 'No' },
+                ].map((opt) => (
+                  <button
+                    key={opt.label}
+                    type="button"
+                    onClick={() => setExamLunch(opt.value)}
+                    className={`py-3 rounded-lg border-2 text-base font-bold ${
+                      examLunch === opt.value
+                        ? 'border-blue-600 bg-blue-50 text-blue-900'
+                        : 'border-gray-300 bg-white text-gray-700'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3 px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-gray-200 bg-white shrink-0">
+            <Button
+              type="button"
+              onClick={() => setStep('details')}
+              className="w-full text-lg py-4"
+            >
+              Continue
+            </Button>
+            <Button
+              type="button"
+              onClick={() => setStep(review ? 'review' : 'details')}
+              variant="secondary"
+              className="w-full"
+            >
+              Back
             </Button>
           </div>
         </div>

@@ -133,7 +133,7 @@ const december = daysOf(
   assert.ok(!svc.includes('flagWildSegments(today, priors)'), 'flagging must not judge against the raw 30-day pool');
 
   const sim = read('../src/services/similarWaypointService.js');
-  assert.ok(sim.includes('selectDecemberPool(clean, targetDateStr)'), 'similar-days ranking uses the same shared selection');
+  assert.ok(sim.includes('selectDecemberPool(clean, targetDateStr'), 'similar-days ranking uses the same shared selection');
   assert.ok(!sim.includes('decemberDays.length >= MIN_DECEMBER_DAYS'), 'the December rule is not inlined a second time in the ranking');
 }
 

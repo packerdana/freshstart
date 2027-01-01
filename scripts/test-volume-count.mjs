@@ -194,7 +194,7 @@ assert.ok(today.includes('handCountedVolumes: isHandCounted(historyData.dailyLog
 
 const report = read('src/components/shared/EndOfDayReport.jsx');
 assert.ok(report.includes('Volumes hand counted today'), 'the report names the hand-counted day');
-assert.ok(report.includes('|| handCountedVolumes || countMarked)'), 'the flag alone opens the Special Conditions card');
+assert.ok(report.includes('|| handCountedVolumes || countMarked || examinationDay)'), 'the flag alone opens the Special Conditions card');
 
 const fixStore = read('src/stores/fixDayStore.js');
 assert.ok(fixStore.includes('volumeCountOf(record)'), "the editor's form reads the day's stamp");
@@ -208,7 +208,7 @@ assert.ok(fixEditor.includes('curtailedLetters: fixDayForm.volumeCount.curtailed
 
 /* ---- What's New --------------------------------------------------- */
 
-assert.equal(RELEASES[0].id, '2026.12.117', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.118', "What's New entry for the current build is on top");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.115').bullets.some((b) => b.includes('Counted by hand')), "What's New lost the counted-by-hand bullet");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.115').bullets.some((b) => b.includes('Volumes hand counted today')), "What's New lost the End of Day Report bullet");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.115').bullets.some((b) => b.includes('Daily Log link is gone')), "What's New lost the Daily Log removal bullet");

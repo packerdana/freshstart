@@ -37,6 +37,7 @@
 import {
   eodReviewPauseSlots,
   anchoredPassedSlots,
+  declaredPauseSlots,
   USUAL_PAUSE_STANDARD_MINUTES,
 } from './endOfTour.js';
 import { helpingSegmentLabel } from './offRoute.js';
@@ -127,6 +128,7 @@ export function buildDayNotesSummary({
   spans = {},
   usualPauses = null,
   waypoints = [],
+  declaredPauses = null,
   comfortStops = [],
   loadSessions = [],
   loadDay = null,
@@ -139,8 +141,13 @@ export function buildDayNotesSummary({
 
   // Breaks and lunch: recorded first, usual anchors second, never
   // both for one slot (the .72/.73 rule, via eodReviewPauseSlots).
-  const resolved = eodReviewPauseSlots({ breakEvents, taken, spans, usualPauses, waypoints });
+  // Declared answers (build .118, item 132) stand in for the
+  // anchors on a no-waypoints 3999 day: the carrier said at End
+  // of Day which breaks and lunch he took out on the route, and
+  // the note says where the answer came from.
+  const resolved = eodReviewPauseSlots({ breakEvents, taken, spans, usualPauses, waypoints, declaredPauses });
   const anchored = new Set(anchoredPassedSlots(usualPauses, waypoints));
+  const declared = new Set(declaredPauseSlots(declaredPauses));
   const pauseInput = { breakEvents, taken, spans };
   for (const slot of SLOT_ORDER) {
     const r = resolved[slot];
@@ -154,6 +161,9 @@ export function buildDayNotesSummary({
         ? `${range}, ${label}${minutes != null ? ` (${minutes} min)` : ''}`
         : `${label}${minutes != null ? ` (${minutes} min)` : ''}`;
       timed.push({ start: span ? span.start : Number.MAX_SAFE_INTEGER, line });
+    } else if (declared.has(slot)) {
+      const minutes = r.minutes ?? USUAL_PAUSE_STANDARD_MINUTES[slot];
+      untimed.push(`${label} (during the examination, ${minutes} min)`);
     } else if (anchored.has(slot)) {
       const minutes = r.minutes ?? USUAL_PAUSE_STANDARD_MINUTES[slot];
       untimed.push(`${label} (usual, ${minutes} min)`);

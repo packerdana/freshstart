@@ -42,6 +42,7 @@ import { loadSetupProfile, officeTimeBasisOf } from '../../utils/setupProfile';
 import { paidHourCrossings, describePaidCrossings, typicalPmOfficeMinutes } from '../../utils/paidCrossings';
 import { forgotTag, segmentHasPlannedEstimate } from '../../utils/forgotLearning';
 import { isSidewaysDay, isSidewaysActive, withSideways, isSidewaysAnchor, isOutOfOrderMark } from '../../utils/sideways';
+import { isExaminationNoWaypoints, declaredPausesOf, EXAMINATION_NO_WAYPOINTS_REMINDER } from '../../utils/examinationDay';
 import { hasSidewaysExplainerGotIt, markSidewaysExplainerGotIt, hasCompletedSidewaysDay, sidewaysExplainerStartsCollapsed } from '../../utils/sidewaysExplainer';
 import { hasShownPauseRelearnNotice, markPauseRelearnNoticeShown, isCompletedHistoryDay, hasRecordedPauseEvent, shouldShowPauseRelearnNotice, PAUSE_RELEARN_NOTICE_TEXT } from '../../utils/pauseRelearnNotice';
 import { upsertTodayVolumes } from '../../services/todayVolumesService';
@@ -235,6 +236,23 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   // rides todayInputs.dailyLog (utils/sideways.js), so Today, End
   // Tour, Day History and every learning pool read the same flag.
   const sidewaysOn = isSidewaysActive(todayInputs);
+  // The no-waypoints 3999 day (build .118, checklist item 132):
+  // the carrier answered No to the waypoints prompt on the
+  // Office screen, so this screen presents the two taps the day
+  // still needs — Leave for route and Return to office, the two
+  // office anchors — instead of the stop list, and marking is
+  // gated to those anchors exactly as sideways gates it. The
+  // mark rides the same daily_log stamp; when the return
+  // mistake door on the Office screen flips the answer back to
+  // yes, this presentation lifts and the day runs normally.
+  const examNoWaypoints = viewMode === 'today' && isExaminationNoWaypoints(todayInputs?.dailyLog);
+  const examLeaveAnchor = examNoWaypoints
+    ? (waypoints || []).find((w) => Number(w.sequence_number) === 0) || null
+    : null;
+  const examReturnAnchor = examNoWaypoints ? finalStopOf(waypoints) : null;
+  // The stop list and its furniture stand down on a no-waypoints
+  // day; the two-button card below is the whole street screen.
+  const showStopList = !examNoWaypoints;
   const [sidewaysOfferShown, setSidewaysOfferShown] = useState(false);
   const sidewaysOfferKey = currentRouteId
     ? `rw-sideways-offer-dismissed:${currentRouteId}:${selectedDate}`
@@ -552,9 +570,12 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         breakEvents,
         // Usual-pause credit (.72): same anchor picture the End of
         // Tour card uses, so the two numbers never disagree.
+        // Declared pauses (build .118, item 132) ride along for a
+        // no-waypoints 3999 day whose answers are on the stamp.
         {
           usualPauses: routeConfig?.usualPauses ?? null,
           waypoints,
+          declaredPauses: declaredPausesOf(todayInputs?.dailyLog),
         }
       ),
     [endOfTourPrediction, departureTimeStr, routeConfig, breakEvents, waypoints]
@@ -994,6 +1015,8 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
     if (!waypoint || waypoint.status !== 'pending') return;
     // Sideways: intermediate marking is suspended, anchors only.
     if (sidewaysOn && !isSidewaysAnchor(waypoint)) return;
+    // No-waypoints 3999 day (build .118): the same suspension.
+    if (examNoWaypoints && !isSidewaysAnchor(waypoint)) return;
     setForgotWaypoint(waypoint);
     setForgotPrediction(prediction || null);
     setForgotManualTime('');
@@ -1209,6 +1232,13 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
       const target = (waypoints || []).find((w) => w.id === waypointId);
       if (target && target.status === 'pending' && !isSidewaysAnchor(target)) return;
     }
+    // No-waypoints 3999 suspension (build .118, item 132): the
+    // same gate — the day's only marks are the Leave and Return
+    // anchors, tapped from the two-button card above.
+    if (examNoWaypoints) {
+      const target = (waypoints || []).find((w) => w.id === waypointId);
+      if (target && target.status === 'pending' && !isSidewaysAnchor(target)) return;
+    }
     // Out-of-order offer: remember whether THIS mark broke the route
     // order (checked against the pre-mark list); the offer is shown
     // after the mark lands, never instead of it.
@@ -1386,6 +1416,8 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
     // suspended); the anchors still toggle, and a stop marked before
     // the mode went on can still be undone.
     if (sidewaysOn && waypoint.status !== 'completed' && !isSidewaysAnchor(waypoint)) return;
+    // No-waypoints 3999 day (build .118): the same suspension.
+    if (examNoWaypoints && waypoint.status !== 'completed' && !isSidewaysAnchor(waypoint)) return;
     if (waypoint.status === 'completed') {
       const undoIt = () => {
         const when = waypoint.delivery_time ? format(new Date(waypoint.delivery_time), 'h:mm a') : null;
@@ -1540,7 +1572,12 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
 
   // One-thumb street bar (today's working view only): extra bottom
   // padding while it is visible so it never covers the stop list.
-  const streetBarVisible = viewMode === 'today';
+  // The street bar hides on a no-waypoints 3999 day (build .118):
+  // its break/lunch/pickup starts are exactly the phone use the
+  // carrier told the app he would not do under the examiner,
+  // and the day's breaks are accounted by the End of Day
+  // questions instead.
+  const streetBarVisible = viewMode === 'today' && !examNoWaypoints;
 
   // Bathroom Break on the street bar (board meeting Dec 23, 2026): a
   // plain start/end toggle on the existing comfort-stop machinery
@@ -1643,6 +1680,69 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         </div>
       )}
 
+      {/* The two-tap street screen (build .118, checklist item
+          132): on a no-waypoints 3999 day this card replaces the
+          stop list. The carrier said no to waypoints under the
+          examiner, so the screen is the two taps the day still
+          needs — Leave for route (which freezes the morning
+          number, like any day's Leave tap) and Return to office
+          (the final stop, whose tap hands off to the Office
+          screen like any day's). Everything else on this screen
+          stands down while the mode is on; if the return tap on
+          the Office screen is voided as a mistake, the day flips
+          back to waypoints and this card lifts. */}
+      {examNoWaypoints && (
+        <Card className="mb-4 border-2 border-violet-300 bg-violet-50">
+          <p className="text-base font-bold text-gray-900">Examination day: no waypoints</p>
+          <p className="text-sm text-gray-700 mt-1">{EXAMINATION_NO_WAYPOINTS_REMINDER}</p>
+          {examLeaveAnchor || examReturnAnchor ? (
+            <div className="space-y-3 mt-4">
+              {examLeaveAnchor && (
+                examLeaveAnchor.status === 'completed' ? (
+                  <p className="w-full py-4 rounded-xl bg-green-100 border border-green-300 text-green-900 text-xl font-bold text-center">
+                    Left at {examLeaveAnchor.delivery_time ? format(new Date(examLeaveAnchor.delivery_time), 'h:mm a') : ''}
+                  </p>
+                ) : (
+                  <button
+                    onClick={() => handleMarkCompleted(examLeaveAnchor.id)}
+                    className="w-full py-4 rounded-xl bg-blue-600 text-white text-2xl font-bold text-center active:bg-blue-700"
+                  >
+                    Leave for route
+                  </button>
+                )
+              )}
+              {examReturnAnchor && (
+                examReturnAnchor.status === 'completed' ? (
+                  <p className="w-full py-4 rounded-xl bg-green-100 border border-green-300 text-green-900 text-xl font-bold text-center">
+                    Back at {examReturnAnchor.delivery_time ? format(new Date(examReturnAnchor.delivery_time), 'h:mm a') : ''}
+                  </p>
+                ) : (
+                  <button
+                    onClick={() => handleMarkCompleted(examReturnAnchor.id)}
+                    disabled={!!examLeaveAnchor && examLeaveAnchor.status !== 'completed'}
+                    className="w-full py-4 rounded-xl bg-green-600 text-white text-2xl font-bold text-center active:bg-green-700 disabled:opacity-40"
+                  >
+                    Return to office
+                  </button>
+                )
+              )}
+            </div>
+          ) : (
+            <div className="mt-4">
+              <p className="text-sm text-gray-700">
+                This route has no Leave / Return stops set up, so there is nothing to tap here.
+                Your two taps today are Start Route and Start 744 on the Office screen.
+              </p>
+              {onOpenToday && (
+                <Button className="w-full mt-3" onClick={onOpenToday}>
+                  Open the Office screen
+                </Button>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
+
       {/* Sideways mode control (Dana, Dec 23, 2026): the toggle lives
           on this screen because this is where the carrier is when a
           day goes sideways mid-route. The explainer sits right at the
@@ -1650,7 +1750,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
           text collapses behind its header bar once the carrier has
           read it or lived a sideways day (utils/sidewaysExplainer.js);
           the toggle itself always stays visible. */}
-      {viewMode === 'today' && currentRouteId && (
+      {viewMode === 'today' && currentRouteId && !examNoWaypoints && (
         <Card className={sidewaysOn ? 'mb-4 border-2 border-amber-400 bg-amber-50' : 'mb-4 border-2 border-gray-300'}>
           <button
             type="button"
@@ -1714,7 +1814,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
       {/* Out-of-order offer: shown once when a mark breaks the route
           order, never forced, and dismissing it silences it for the
           rest of the day. */}
-      {viewMode === 'today' && sidewaysOfferShown && !sidewaysOn && (
+      {viewMode === 'today' && sidewaysOfferShown && !sidewaysOn && !examNoWaypoints && (
         <Card className="mb-4 border-2 border-amber-400 bg-amber-50">
           <p className="text-base font-bold text-gray-900">This day is running out of order</p>
           <p className="text-sm text-gray-700 mt-1">
@@ -1739,7 +1839,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         </Card>
       )}
 
-      {viewMode === 'today' && currentRouteId && !waypointsLoading && !introDismissed && isAnchorsOnly(waypoints) && (
+      {viewMode === 'today' && currentRouteId && !waypointsLoading && !introDismissed && isAnchorsOnly(waypoints) && !examNoWaypoints && (
         <Card className="mb-4 border-2 border-blue-200 bg-blue-50">
           <p className="text-base font-bold text-gray-900 mb-2">What waypoints are</p>
           <p className="text-sm text-gray-700 mb-2">
@@ -1774,7 +1874,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         </Card>
       )}
 
-      {viewMode === 'today' && anyTimerRunning && (
+      {viewMode === 'today' && anyTimerRunning && !examNoWaypoints && (
         <Card className="mb-4 border-2 border-orange-300 bg-orange-50">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
@@ -1830,7 +1930,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
           card in the list below, so there is exactly one set of timer
           buttons for the stop (the dd6dd68 guards would prevent a
           double record either way, but one visible set is clearer). */}
-      {viewMode === 'today' && !sidewaysOn && nextPendingWaypoint && (
+      {viewMode === 'today' && !sidewaysOn && !examNoWaypoints && nextPendingWaypoint && (
         <Card className="mb-4 border-2 border-green-600 bg-green-50">
           <p className="text-xs font-bold uppercase tracking-wide text-green-700">Next stop</p>
           <h3 className="text-2xl font-bold text-gray-900 mt-1">
@@ -1876,7 +1976,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         </Card>
       )}
 
-      {viewMode === 'today' && !sidewaysOn && showLiveHelp && !firstDeliveryDone && (
+      {viewMode === 'today' && !sidewaysOn && !examNoWaypoints && showLiveHelp && !firstDeliveryDone && (
         <Card className="mb-4 border border-blue-200 bg-blue-50">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-2">
@@ -1898,7 +1998,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         </Card>
       )}
 
-      {viewMode === 'today' && !sidewaysOn && paceComparison && (
+      {viewMode === 'today' && !sidewaysOn && !examNoWaypoints && paceComparison && (
         <Card className="mb-4 bg-gradient-to-br from-emerald-50 to-green-50 border-2 border-emerald-200">
           <div className="flex items-center justify-between gap-3">
             <div className="flex-1">
@@ -1928,7 +2028,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         </Card>
       )}
 
-      {viewMode === 'today' && !sidewaysOn && (waypointInfo?.lines?.length > 0 || anchorNote || paidCrossingLines.length > 0) && (
+      {viewMode === 'today' && !sidewaysOn && !examNoWaypoints && (waypointInfo?.lines?.length > 0 || anchorNote || paidCrossingLines.length > 0) && (
         <Card className="mb-4">
           {paidCrossingLines.length > 0 && (
             <div className="mb-2">
@@ -1945,7 +2045,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         </Card>
       )}
 
-      {viewMode === 'today' && !sidewaysOn && endOfTourPrediction && (
+      {viewMode === 'today' && !sidewaysOn && !examNoWaypoints && endOfTourPrediction && (
         <EndOfTourPredictionCard
           prediction={endOfTourPrediction}
           routeStartTime={departureTimeStr || routeConfig?.startTime || '07:30'}
@@ -1996,6 +2096,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         )}
       </Card>
 
+      {showStopList && (
       <Card className="mb-4">
         {!currentRouteId && (
           <div className="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-lg">
@@ -2095,7 +2196,9 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         </div>
 
       </Card>
+      )}
 
+      {showStopList && (
       <div className="flex gap-2 mb-4 overflow-x-auto">
         {filters.map((filter) => (
           <button
@@ -2111,8 +2214,9 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
           </button>
         ))}
       </div>
+      )}
 
-      {viewMode === 'today' && waypoints.length > 0 && (!history || history.length === 0) && (
+      {viewMode === 'today' && showStopList && waypoints.length > 0 && (!history || history.length === 0) && (
         <Card className="mb-4 bg-blue-50 border-blue-200">
           <div className="flex items-start gap-2">
             <Clock className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
@@ -2127,7 +2231,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         </Card>
       )}
 
-      {viewMode === 'today' && expectedRolloverSummary.didAdjust && (
+      {viewMode === 'today' && showStopList && expectedRolloverSummary.didAdjust && (
         <Card className="mb-4 bg-amber-50 border-amber-200">
           <div className="flex items-start gap-2">
             <AlertCircle className="w-5 h-5 text-amber-700 flex-shrink-0 mt-0.5" />
@@ -2150,7 +2254,7 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
         </Card>
       )}
 
-      {isLoading ? (
+      {!showStopList ? null : isLoading ? (
         <Card>
           <div className="text-center py-8">
             <p className="text-gray-600">Loading waypoints...</p>

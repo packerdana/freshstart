@@ -113,7 +113,7 @@ function historyOf(n) {
     'the week-1 mean runs over the December pool days, so the December rule holds on this path'
   );
   assert.ok(
-    smart.includes('selectDecemberPool(historyToUse, toDateString())'),
+    smart.includes('selectDecemberPool(historyToUse, toDateString()'),
     'the pool is selected on the fallback path, as before'
   );
   assert.ok(

@@ -22,6 +22,7 @@ import { notesByDate } from '../../utils/dayNotes';
 import { getLocalDateString } from '../../utils/time';
 import { isBeforeRouteChange } from '../../utils/routeChange';
 import { countMarkOf, countingLineFor } from '../../utils/countMark';
+import { isExaminationDay, EXAMINATION_BADGE } from '../../utils/examinationDay';
 
 export default function StreetTimeHistoryScreen() {
   const [loading, setLoading] = useState(false);
@@ -711,6 +712,11 @@ export default function StreetTimeHistoryScreen() {
 {countMarkOf(item) && (
   <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded">
     {countMarkOf(item).countingMinutes > 0 ? countingLineFor(countMarkOf(item).countingMinutes) : '1838-C count day'}
+  </p>
+)}
+{isExaminationDay(item) && (
+  <p className="text-xs mt-1 ml-1 inline-flex items-center gap-1 text-violet-700 bg-violet-50 border border-violet-200 px-2 py-0.5 rounded">
+    {EXAMINATION_BADGE}
   </p>
 )}
 {item.short_day_reason && (

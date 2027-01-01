@@ -8,12 +8,14 @@ import { offRouteByDate } from '../../utils/offRoute';
 import { casingService } from '../../services/casingService';
 import { casingByDate, mergeCasingIntoOffRouteMap } from '../../utils/casing';
 import { computeRouteStatsSummary, computeAverageTimes, computeAverageOvertime, routeDayDonutSlices } from '../../utils/routePanelStats';
-import { formatMinutesAsTime, parseLocalDate } from '../../utils/time';
+import { formatMinutesAsTime, formatTimeAMPM, parseLocalDate } from '../../utils/time';
 import { MIN_DAYS_FOR_MODEL, getRouteImpactSummary } from '../../services/perRouteModelService';
 import { listDayFlags } from '../../services/dayFlagsService';
 import { activeDayFlags } from '../../utils/dayFlags';
 import { overEightByWeekday } from '../../utils/routeStats';
 import { predictionAccuracyFromCaptures } from '../../utils/predictionAccuracy';
+import { examinationDaysFromHistory, typicalDayForExamination, EXAMINATION_PULL_OUT_TITLE } from '../../utils/examinationDay';
+import { countingMinutesOf } from '../../utils/countMark';
 import { routeProtectionService } from '../../services/routeProtectionService';
 import { calculateRouteAverages } from '../../services/routeAveragesService';
 import { daysOnOrAfterRouteChange, formatRouteChangeDate } from '../../utils/routeChange';
@@ -171,6 +173,41 @@ export default function RouteStatsScreen({ route, onBack, todayInputs = null, is
   const predictionAccuracy = useMemo(
     () => (rows ? predictionAccuracyFromCaptures(rows || [], offRouteMap, { casingMap }) : null),
     [rows, offRouteMap, casingMap],
+  );
+
+  // The 3999 pull-out (build .118, checklist item 132): every
+  // examination day on this route, kept, opening on the most
+  // recent. The Accuracy card above skips these days in its
+  // average (the miss was the watched day, not the app), so
+  // this card is where the day gets its own reading: how long
+  // the route took, how far over its own frozen morning number
+  // it ran, the split, the packages, the volumes, and the same
+  // day laid against the carrier's typical day at similar
+  // mail. Adjustments mirror the Accuracy card's: off-route
+  // minutes out of the actual side, casing out of both sides,
+  // and a same-day 1838-C count graded on both sides.
+  const [examIndex, setExamIndex] = useState(0);
+  useEffect(() => { setExamIndex(0); }, [route?.id]);
+  const examDays = useMemo(() => {
+    if (!rows) return [];
+    const adjustmentsByDate = {};
+    for (const d of rows) {
+      if (!d?.date) continue;
+      adjustmentsByDate[d.date] = {
+        offRouteMinutes: offRouteMap?.[d.date]?.minutes || 0,
+        casingMinutes: casingMap?.[d.date]?.helpMinutes ?? casingMap?.[d.date]?.minutes ?? 0,
+        finalCountingMinutes: countingMinutesOf(d),
+        frozenCountingMinutes: d?.dailyLog?.morningPrediction?.inputs?.countingMinutes || 0,
+      };
+    }
+    return examinationDaysFromHistory(rows, adjustmentsByDate);
+  }, [rows, offRouteMap, casingMap]);
+  const examDay = examDays.length
+    ? examDays[Math.min(examIndex, examDays.length - 1)]
+    : null;
+  const examTypical = useMemo(
+    () => (examDay && rows ? typicalDayForExamination(rows, examDay) : null),
+    [examDay, rows],
   );
 
   // The dead second "Average Times" card's day-type figures (item
@@ -825,6 +862,120 @@ export default function RouteStatsScreen({ route, onBack, todayInputs = null, is
               </>
             )}
           </Card>
+
+          {examDay && (
+            <Card className="mt-4 bg-gradient-to-br from-violet-50 to-purple-50 border-2 border-violet-200">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <Target className="w-5 h-5 text-violet-700" />
+                  <h3 className="font-bold text-gray-900">{EXAMINATION_PULL_OUT_TITLE}</h3>
+                </div>
+                <span className="text-sm text-gray-700">
+                  {format(parseLocalDate(examDay.date), 'EEE, MMM d, yyyy')}
+                </span>
+              </div>
+
+              <p className="text-sm text-gray-700 mb-3">
+                This day ran under an examiner, so it stays out of your street averages and the
+                Prediction Accuracy average above. Here is the day on its own.
+              </p>
+
+              <div className="grid grid-cols-2 gap-3 mb-3">
+                <div className="bg-white/70 rounded-lg p-4">
+                  <p className="text-sm text-gray-600 mb-1">Route time</p>
+                  <p className="text-xl font-bold text-gray-900">{formatDurationMinutes(examDay.totalMinutes)}</p>
+                  <p className="text-sm text-gray-500 mt-1">
+                    Office {examDay.officeMinutes}m · Street {examDay.streetMinutes}m · PM office {examDay.pmOfficeMinutes}m
+                  </p>
+                </div>
+                <div className="bg-white/70 rounded-lg p-4">
+                  <p className="text-sm text-gray-600 mb-1">Against the morning number</p>
+                  {examDay.overMinutes != null ? (
+                    <>
+                      <p className={`text-xl font-bold ${examDay.overMinutes > 0 ? 'text-red-700' : 'text-green-700'}`}>
+                        {examDay.overMinutes > 0 ? `${examDay.overMinutes}m over` : examDay.overMinutes < 0 ? `${Math.abs(examDay.overMinutes)}m under` : 'Right on it'}
+                      </p>
+                      <p className="text-sm text-gray-500 mt-1">
+                        Morning number {formatTimeAMPM(new Date(2026, 0, 1, Math.floor(examDay.morningNumberMinutes / 60), examDay.morningNumberMinutes % 60))} ·
+                        back {formatTimeAMPM(new Date(2026, 0, 1, Math.floor(examDay.backByMinutes / 60), examDay.backByMinutes % 60))}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-sm text-gray-500 mt-1">No frozen morning number on this day to grade against.</p>
+                  )}
+                </div>
+                <div className="bg-white/70 rounded-lg p-4">
+                  <p className="text-sm text-gray-600 mb-1">Packages</p>
+                  <p className="text-xl font-bold text-gray-900">{examDay.packages}</p>
+                  <p className="text-sm text-gray-500 mt-1">{examDay.parcels} parcels · {examDay.sprs} SPRs</p>
+                </div>
+                <div className="bg-white/70 rounded-lg p-4">
+                  <p className="text-sm text-gray-600 mb-1">Mail</p>
+                  <p className="text-sm font-semibold text-gray-900 mt-1">
+                    DPS {examDay.dps} · Flats {examDay.flats} ft · Letters {examDay.letters} ft
+                  </p>
+                  {examDay.pieces && (
+                    <p className="text-sm text-gray-500 mt-1">
+                      Counted by hand: {examDay.pieces.letters} letters, {examDay.pieces.flats} flats
+                    </p>
+                  )}
+                  {examDay.helpMinutes > 0 && (
+                    <p className="text-sm text-gray-500 mt-1">Help received: {examDay.helpMinutes} min</p>
+                  )}
+                </div>
+              </div>
+
+              {examTypical && (
+                <div className="bg-white/70 rounded-lg p-4 mb-3">
+                  <p className="text-sm text-gray-600 mb-1">Your typical day at this much mail</p>
+                  <p className="text-sm font-semibold text-gray-900">
+                    Street {formatDurationMinutes(examTypical.streetMinutes)}
+                    {examTypical.clockOutMinutes != null
+                      ? ` · back by ${formatTimeAMPM(new Date(2026, 0, 1, Math.floor(examTypical.clockOutMinutes / 60), examTypical.clockOutMinutes % 60))}`
+                      : ''}
+                  </p>
+                  <p className="text-sm text-gray-500 mt-1">
+                    This day: street {formatDurationMinutes(examDay.streetMinutes)}
+                    {examDay.backByMinutes != null
+                      ? ` · back ${formatTimeAMPM(new Date(2026, 0, 1, Math.floor(examDay.backByMinutes / 60), examDay.backByMinutes % 60))}`
+                      : ''}
+                    {' '}· from your {examTypical.daysUsed} closest days
+                  </p>
+                </div>
+              )}
+
+              {(examDay.breaksTaken != null || examDay.lunchTaken != null) && (
+                <p className="text-sm text-gray-600 mb-3">
+                  Out on the route: {examDay.breaksTaken ?? 0} {examDay.breaksTaken === 1 ? 'break' : 'breaks'} taken ·
+                  lunch {examDay.lunchTaken ? 'taken' : 'not taken'}
+                </p>
+              )}
+
+              {examDays.length > 1 && (
+                <div className="flex items-center justify-between">
+                  <button
+                    type="button"
+                    disabled={examIndex >= examDays.length - 1}
+                    onClick={() => setExamIndex((i) => Math.min(i + 1, examDays.length - 1))}
+                    className="px-3 py-2 rounded-lg border border-violet-300 bg-white text-sm font-semibold text-violet-800 disabled:opacity-40"
+                  >
+                    ← Older
+                  </button>
+                  <span className="text-sm text-gray-600">
+                    {examIndex + 1} of {examDays.length} examination days
+                  </span>
+                  <button
+                    type="button"
+                    disabled={examIndex <= 0}
+                    onClick={() => setExamIndex((i) => Math.max(i - 1, 0))}
+                    className="px-3 py-2 rounded-lg border border-violet-300 bg-white text-sm font-semibold text-violet-800 disabled:opacity-40"
+                  >
+                    Newer →
+                  </button>
+                </div>
+              )}
+            </Card>
+          )}
 
           {protectionStatus?.needsAttention && (
             <Card className="mt-4 bg-gradient-to-br from-orange-50 to-red-50 border-2 border-orange-300">

@@ -48,6 +48,7 @@
  */
 
 import { isCountMarked } from './countMark.js';
+import { isExaminationDay } from './examinationDay.js';
 
 const toMins = (t) => {
   const s = String(t || '').trim();
@@ -87,6 +88,13 @@ export function predictionAccuracyFromCaptures(history = [], offRouteMap = {}, {
     // own End of Day grade still runs (with its Line 23 minutes
     // taken out of both sides, item 134).
     if (isCountMarked(d)) continue;
+    // 3999 examination days are skipped the same way (build
+    // .118, checklist item 132; the Addendum 3 ruling covered
+    // both marks): the day ran under an examiner, so its miss
+    // is the watched day, not the app's error. Scorekeeping
+    // only — the day still got its full morning estimate and
+    // its own End of Day grade.
+    if (isExaminationDay(d)) continue;
     const predictedRaw = toMins(captureClockOut(d));
     const actualRaw = toMins(d?.actualClockOut ?? d?.actual_clock_out);
     if (predictedRaw == null || actualRaw == null) continue;
