@@ -25,6 +25,7 @@ import { carveCountingMinutes, countingMinutesOf } from '../../utils/countMark';
 import { Clock, AlertTriangle, DollarSign } from 'lucide-react';
 import { estimatePaycheckTotals, formatMoney } from '../../utils/payEstimate';
 import { ARTICLE_8_QA_URL } from '../../utils/resourceShelf';
+import DocumentViewer from '../shared/DocumentViewer';
 import AddMissedDay from '../shared/AddMissedDay';
 
 function formatDurationMinutes(totalMinutes) {
@@ -51,6 +52,9 @@ export default function StatsScreen() {
   const { history, currentRoute, todayInputs, loading, error, getCurrentRouteConfig, currentRouteId, waypoints, routes, loadRouteHistory } = useRouteStore();
 
   const [currentTime, setCurrentTime] = useState(new Date());
+  // The Paycheck card's Article 8 document, open in the in-app
+  // viewer (build .123, checklist item 143).
+  const [showArticle8Doc, setShowArticle8Doc] = useState(false);
   // Recorded 732/736 by date: out of every clock-out accuracy number.
   const [offRouteMap, setOffRouteMap] = useState({});
   // Casing another route by date (build .111): kept OUT of the
@@ -519,22 +523,33 @@ export default function StatsScreen() {
           </p>
           {/* Carrier resources (build .112, checklist item 130): the
               one link off the pay figures, to NALC's Article 8
-              questions and answers (M-02011) on the MRS update page.
-              The pay view is where the overtime questions land, so
-              the backup sits here, one tap away. A plain link out;
-              the app keeps no copy. */}
+              questions and answers (M-02011; the document itself
+              since .116, not the MRS update page). The pay view is
+              where the overtime questions land, so the backup sits
+              here, one tap away. Build .123 (checklist item 143):
+              the tap opens the document in the app's own viewer,
+              under a header with an X that comes back here; it was
+              a target=_blank anchor, and in the standalone PWA
+              shell that view stranded the carrier outside the app.
+              The app keeps no copy. */}
           <p className="text-sm mt-3">
-            <a
-              href={ARTICLE_8_QA_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-semibold text-blue-700"
+            <button
+              type="button"
+              onClick={() => setShowArticle8Doc(true)}
+              className="font-semibold text-blue-700 text-left"
             >
               Overtime questions? NALC&apos;s Article 8 questions and answers
-            </a>{' '}
+            </button>{' '}
             <span className="text-xs text-gray-500">(M-02011, on NALC&apos;s MRS update page)</span>
           </p>
         </Card>
+      )}
+
+      {showArticle8Doc && (
+        <DocumentViewer
+          link={{ label: 'Article 8 questions and answers (M-02011)', detail: 'Opens the document (PDF)', url: ARTICLE_8_QA_URL }}
+          onClose={() => setShowArticle8Doc(false)}
+        />
       )}
 
       {showAddMissedDay && (

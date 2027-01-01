@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.123',
+    date: 'January 1, 2027',
+    title: 'Shelf documents: the right page, and a way back',
+    bullets: [
+      'New carrier resources: links now jump straight to the right page, and documents open with an X to close them and come back.',
+      'That viewer is on both shelves now, Carrier resources and New carrier resources, and on the Article 8 document at the foot of the Paycheck card too. Tap a document and it opens right here in the app; tap the X at the top and you are back on the shelf, right where you were. No more restarting the app to get back from a document.',
+      'The Letter Carrier Resource Guide links were checked against the guide itself, page by page: probation, pay, leave, holidays, and conversion each open at their chapter. NALC\u2019s two web pages for new carriers have no section markers to jump to, so those two still open at the top of the page.',
+    ],
+  },
+  {
     id: '2026.12.122',
     date: 'January 1, 2027',
     title: 'Morning Inputs tidy-up: the day marks sit together',

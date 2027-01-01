@@ -293,7 +293,7 @@ assert.equal(COUNTING_FIELD_LABEL, 'Counting mail / 1838-C (min)');
 }
 
 /* What's New carries the build on top. */
-assert.equal(RELEASES[0].id, '2026.12.122', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.123', "What's New entry for the current build is on top");
 const own117 = RELEASES.find((r) => r.id === '2026.12.117');
 assert.ok(own117 && own117.bullets.some((b) => b.includes('1838-C')), "What's New lost the 1838-C bullet");
 

@@ -47,6 +47,22 @@ import { RELEASES } from '../src/whatsNew.js';
  *     module; its current all-true behavior is pinned below, so
  *     the promotion flip changes that function and this pin
  *     together, and nothing else.
+ *  5. Build .123 (Jan 1, 2027, checklist item 143, from Dana's
+ *     phone check of this shelf): two fixes. (a) DEEP LINKS:
+ *     every Resource Guide anchor below was re-verified against
+ *     the document as served that day, page by page, and stands.
+ *     The two NALC pages were checked for in-page section
+ *     anchors (raw HTML: heading ids, named anchors, fragment
+ *     links) and have NONE: the only fragment target on either
+ *     page is #content, the skip-to-content target at the top of
+ *     the article. Their links stay plain, pinned plain below,
+ *     by the never-invent-an-anchor rule. (b) NO WAY BACK: the
+ *     rows no longer open target="_blank" (in the standalone PWA
+ *     shell that view has no close and no back, and Dana had to
+ *     restart the app); they open the app's own document viewer,
+ *     whose header X closes back to this shelf. The viewer pins
+ *     live in test-resource-shelf.mjs; the wiring pins below
+ *     hold this shelf's side of it.
  *
  * Pins: the data replayed against the verified set; the helper's
  * current behavior; the wiring by source read (shelf component,
@@ -114,7 +130,11 @@ const RG = RESOURCE_URLS.resourceGuide;
 // the worked overtime example); p58 the Leave chapter; p65
 // Holidays (Article 11.8: six holidays a year); p108 the
 // Conversion to Career chapter opens. Links not listed here
-// carry no anchor.
+// carry no anchor. Re-verified page by page against the served
+// document in build .123 (Jan 1, 2027): all six stand. The two
+// NALC web pages carry no section anchor to pin: neither page
+// has heading ids or named anchors (checked in the raw HTML,
+// .123), so those links stay plain on purpose.
 assert.deepEqual(
   hrefsOf(byId['first-90-days']),
   [`${RG}#page=28`, VERIFIED_NEW.newMembers],
@@ -222,12 +242,25 @@ assert.equal(shouldShowNewCarrierShelf({ payTable: 'table2' }), true, 'a Table 2
 
 /* ---- Wiring, by source read ------------------------------------ */
 
+// The two web-page links stay plain: no page anchor, no section
+// anchor field, the href is the bare verified address (.123).
+for (const c of NEW_CARRIER_CARDS) {
+  for (const l of c.links) {
+    if (l.url === VERIFIED_NEW.newMembers || l.url === VERIFIED_NEW.ccaContractualIssues) {
+      assert.equal(l.page, undefined, `no invented PDF page anchor on the web page link: ${l.label}`);
+      assert.equal(l.anchor, undefined, `no invented section anchor on the web page link: ${l.label}`);
+      assert.equal(resourceLinkHref(l), l.url, `the web page link opens the plain page: ${l.label}`);
+    }
+  }
+}
+
 const shelf = read('src/components/shared/NewCarrierShelf.jsx');
 assert.ok(shelf.includes("from '../../utils/resourceShelf'"), 'the new shelf renders the pinned data module');
 assert.ok(shelf.includes('NEW_CARRIER_CARDS'), 'the new shelf renders the pinned cards');
-assert.ok(shelf.includes('href={resourceLinkHref(link)}'), 'new shelf rows open through the pinned href helper (page anchors ride along)');
-assert.ok(shelf.includes('target="_blank"'), 'new shelf links open in the device browser');
-assert.ok(shelf.includes('rel="noopener noreferrer"'), 'new shelf links carry the safe rel');
+assert.ok(shelf.includes("import DocumentViewer from './DocumentViewer'"), 'new shelf documents open in the in-app viewer (.123)');
+assert.ok(shelf.includes('onOpen={setOpenLink}'), 'new shelf rows hand their link to the viewer (.123)');
+assert.ok(shelf.includes('<DocumentViewer link={openLink} onClose={() => setOpenLink(null)} />'), 'the viewer renders over the new shelf, and its X closes back to it (.123)');
+assert.equal(shelf.includes('target="_blank"'), false, 'no new shelf link hands navigation to the shell anymore (.123: the _blank view stranded the carrier)');
 assert.ok(shelf.includes('New carrier resources'), 'the new shelf names itself New carrier resources');
 assert.equal(shelf.includes('nalc.org'), false, 'no URL is hardcoded in the component; URLs live in the data module only');
 
@@ -262,7 +295,17 @@ assert.equal(allResourceUrls().length, 13, 'the Carrier resources link count is 
 
 /* ---- What's New -------------------------------------------------- */
 
-assert.equal(RELEASES[0].id, '2026.12.122', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.123', "What's New entry for the current build is on top");
+const own123 = RELEASES.find((r) => r.id === '2026.12.123');
+assert.ok(own123, "What's New lost the .123 entry");
+assert.ok(
+  own123.bullets.some((b) => b.includes('New carrier resources: links now jump straight to the right page')),
+  "What's New .123 names the deep-link fix"
+);
+assert.ok(
+  own123.bullets.some((b) => b.includes('X to close them and come back')),
+  "What's New .123 names the way back"
+);
 const own121 = RELEASES.find((r) => r.id === '2026.12.121');
 assert.ok(own121, "What's New lost the .121 entry");
 assert.ok(

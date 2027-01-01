@@ -40,9 +40,11 @@ import { RELEASES } from '../src/whatsNew.js';
  *  5. ONE link off the pay view: the Paycheck card carries the
  *     Article 8 Q&A link (M-02011; the MRS update page in
  *     .112–.115, the document itself from .116, ruling 12).
- *  6. Links open in the device browser: target="_blank" anchors
- *     with rel="noopener noreferrer" (the app is a web app and
- *     has no other external-link mechanism; see the build note).
+ *  6. Links opened in the device browser in .112–.122:
+ *     target="_blank" anchors with rel="noopener noreferrer".
+ *     Build .123 replaces that mechanism (ruling 13); the pins
+ *     below hold the viewer, and this line stays as the record
+ *     of what the anchors were.
  *  7. Build .113 (Dec 31, 2026, Dana's word after a click-test):
  *     the three inspection URLs the .112 survey supplied were
  *     never live (Access Denied from NALC's asset server). They
@@ -87,6 +89,22 @@ import { RELEASES } from '../src/whatsNew.js';
  *     which share ARTICLE_8_QA_URL). The MRS update address
  *     joins REMOVED, pinned absent for both spots, and the
  *     card's subtitle now says the link opens the document.
+ * 13. Build .123 (Jan 1, 2027, checklist item 143, Dana's phone
+ *     check of the new carrier shelf): the device-browser way
+ *     out STRANDED him. The app is a standalone PWA (manifest
+ *     display "standalone"; no native wrapper, no Capacitor in
+ *     the repo), and a target="_blank" tap there hands the
+ *     document to a chromeless view with no close and no back;
+ *     he had to restart the app to get back. Every shelf link —
+ *     both shelves and the Paycheck card's Article 8 link — now
+ *     opens in the app's own document viewer (shared/
+ *     DocumentViewer.jsx): a full-screen overlay the app renders,
+ *     the document framed underneath from NALC's or USPS's own
+ *     site (the app still keeps no copies), and a header whose X
+ *     is app chrome, present in every shell, closing back to the
+ *     shelf that never unmounted. Every destination was checked
+ *     for framing bans during the build: no X-Frame-Options and
+ *     no frame-blocking CSP on either NALC page or any PDF.
  *
  * Pins: the data replayed against the verified URL set; the
  * wiring by source read (shelf component, Texts inbox entry and
@@ -286,12 +304,23 @@ for (const d of RESOURCE_DOCUMENTS) {
 
 const shelf = read('src/components/shared/ResourceShelf.jsx');
 assert.ok(shelf.includes("from '../../utils/resourceShelf'"), 'the shelf renders the pinned data module');
-assert.ok(shelf.includes('href={resourceLinkHref(link)}'), 'shelf rows open through the pinned href helper (page anchors ride along)');
-assert.ok(shelf.includes('target="_blank"'), 'shelf links open in the device browser');
-assert.ok(shelf.includes('rel="noopener noreferrer"'), 'shelf links carry the safe rel');
+assert.ok(shelf.includes("import DocumentViewer from './DocumentViewer'"), 'the shelf opens documents in the in-app viewer (.123)');
+assert.ok(shelf.includes('onOpen={setOpenLink}'), 'shelf rows hand their link to the viewer (.123)');
+assert.ok(shelf.includes('<DocumentViewer link={openLink} onClose={() => setOpenLink(null)} />'), 'the viewer renders over the shelf, and its X closes back to it (.123)');
+assert.equal(shelf.includes('target="_blank"'), false, 'no shelf link hands navigation to the shell anymore (.123: the _blank view stranded the carrier)');
 assert.ok(shelf.includes('Carrier resources'), 'the shelf names itself Carrier resources');
 assert.ok(shelf.includes('The documents themselves'), 'the shelf carries the document shelf heading');
 assert.equal(shelf.includes('nalc.org'), false, 'no URL is hardcoded in the component; URLs live in the data module only');
+
+// The viewer itself (.123): the document framed under an app
+// header whose X always closes back. The href runs through the
+// pinned helper, so page anchors ride into the frame.
+const viewer = read('src/components/shared/DocumentViewer.jsx');
+assert.ok(viewer.includes('resourceLinkHref(link)'), 'the viewer opens the pinned href (page anchors ride along)');
+assert.ok(viewer.includes('<iframe'), 'the viewer frames the document from its own site');
+assert.ok(viewer.includes('aria-label="Close document"'), 'the viewer header carries the labeled X close control');
+assert.ok(viewer.includes('onClick={onClose}'), 'the X closes the viewer');
+assert.ok(viewer.includes('fixed inset-0'), 'the viewer covers the app, and the shelf stays mounted underneath it');
 
 const messages = read('src/components/screens/MessagesScreen.jsx');
 assert.ok(messages.includes("import ResourceShelf from '../shared/ResourceShelf'"), 'Texts imports the shelf');
@@ -304,11 +333,13 @@ assert.ok(pinned.indexOf('App Help') < pinned.indexOf('Carrier resources'), 'App
 
 const stats = read('src/components/screens/StatsScreen.jsx');
 assert.ok(stats.includes("import { ARTICLE_8_QA_URL } from '../../utils/resourceShelf'"), 'the pay view imports the one Article 8 URL');
+assert.ok(stats.includes("import DocumentViewer from '../shared/DocumentViewer'"), 'the pay view opens the document in the in-app viewer (.123)');
 const paycheckCard = span(stats, '>Paycheck<', '{showAddMissedDay');
-assert.ok(paycheckCard.includes('href={ARTICLE_8_QA_URL}'), 'the Paycheck card carries the Article 8 link');
 assert.ok(paycheckCard.includes('Article 8 questions and answers'), 'the Paycheck link names the Article 8 Q&A');
-assert.ok(paycheckCard.includes('target="_blank"'), 'the Paycheck link opens in the device browser');
-assert.equal(stats.split('ARTICLE_8_QA_URL').length - 1, 2, 'exactly one Article 8 link on the pay view (import + the one anchor)');
+assert.ok(paycheckCard.includes('setShowArticle8Doc(true)'), 'the Paycheck tap opens the in-app viewer (.123)');
+assert.ok(paycheckCard.includes('url: ARTICLE_8_QA_URL'), 'the Paycheck viewer opens the one Article 8 document');
+assert.equal(paycheckCard.includes('target="_blank"'), false, 'the Paycheck link no longer hands navigation to the shell (.123)');
+assert.equal(stats.split('ARTICLE_8_QA_URL').length - 1, 2, 'exactly one Article 8 link on the pay view (import + the viewer link)');
 assert.equal(stats.includes('mrs-update'), false, 'the MRS update page is gone from the pay view too (.116: the link opens the document itself)');
 
 /* ---- Links only: nothing is bundled --------------------------- */
@@ -330,7 +361,7 @@ assert.equal(stats.includes('mrs-update'), false, 'the MRS update page is gone f
 
 /* ---- What's New ----------------------------------------------- */
 
-assert.equal(RELEASES[0].id, '2026.12.122', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.123', "What's New entry for the current build is on top");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.116').bullets.some((b) => b.includes('Handbook M-39 and Handbook M-41 are back')), "What's New lost the .116 handbooks-restored bullet");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.116').bullets.some((b) => b.includes('now open the document itself')), "What's New lost the .116 Article 8 direct-document bullet");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.115').bullets.some((b) => b.includes('Counted by hand')), "What's New lost the counted-by-hand bullet");

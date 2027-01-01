@@ -187,7 +187,7 @@ export function allResourceUrls() {
 //    settlements and the temporary-assignment MOU).
 //  - The Resource Guide links reuse the address verified for the
 //    shelf above, and their page anchors were read off the
-//    document itself (PDF pagination, the 2023 guide, 182 pages):
+//    document itself (PDF pagination, the 2023 guide, 181 pages):
 //    p23 the CCA Rights and Benefits chapter opens; p28 Discipline
 //    and Weingarten Rights, where the probation passage lives (a
 //    CCA's probation is the first 90 workdays or 120 calendar
@@ -198,6 +198,23 @@ export function allResourceUrls() {
 //    p108 the Conversion to Career chapter opens.
 //  - The JCAM and the Article 8 Q&A reuse the shelf's verified
 //    addresses, unanchored, as they are used above.
+//
+// Build .123 (Jan 1, 2027, checklist item 143; Dana's phone check
+// of this shelf) re-verified every anchor above against the
+// document as served that day, page by page: p23 opens CCA
+// Rights and Benefits; p28 carries the 90-workday / 120-calendar-
+// day passage itself; p33 opens Pay and Overtime at Table Three;
+// p58 opens Leave; p65 prints Article 11.8 with the six holidays;
+// p108 opens Conversion to Career. All six stand as shipped. The
+// two NALC pages were checked for SECTION anchors the same day
+// (raw HTML, heading ids, named anchors, in-page fragment links):
+// neither page has any. The only fragment target on either page
+// is #content, the skip-to-content target at the top of the
+// article, which lands where the page already opens. So the two
+// page links stay PLAIN, by the .112 rule: never invent an
+// anchor. If NALC ever adds section ids to those pages, anchor
+// the probation card's page at its probation section and the
+// conversion card's page at its conversion settlements then.
 
 export const NEW_CARRIER_URLS = {
   newMembers: 'https://www.nalc.org/member-benefits/new-member-resources',
