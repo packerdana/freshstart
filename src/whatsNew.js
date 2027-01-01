@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.124',
+    date: 'January 1, 2027',
+    title: 'Shelf documents: the app reads the PDFs itself',
+    bullets: [
+      'Documents on the shelves now open in RouteWise\u2019s own built-in reader.',
+      'Before, the viewer handed each PDF to your browser\u2019s built-in PDF reader, and some browsers refuse to show a PDF inside a page at all: Edge on Android is one, and it has no setting anywhere on the phone to change it. The document area just showed an error and a download button. Now the app draws the pages itself, so the document opens the same way in every browser.',
+      'Links that jump to a chapter still land on that page, and the two NALC web pages for new carriers open the way they did. One exception: the Article 8 document (M-02011) still opens the old way, because the site that hosts it will not let the app load it directly.',
+    ],
+  },
+  {
     id: '2026.12.123',
     date: 'January 1, 2027',
     title: 'Shelf documents: the right page, and a way back',

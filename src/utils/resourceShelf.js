@@ -154,6 +154,72 @@ export function allResourceUrls() {
   return urls;
 }
 
+// ---- How the viewer renders a document (build .124, item 144) --
+//
+// The .123 viewer framed every document in an iframe and let the
+// browser's own PDF plugin draw the PDFs. Dana's phone check
+// (Jan 1, 2027) showed what that costs: Microsoft Edge on Android
+// refuses to show a PDF inside a frame at all — its "PDF reader
+// has been disabled" page, with a Download button where the
+// document should be — and Edge on Android has NO setting to
+// change that (Dana scrolled its full Site settings, Permissions
+// and Content lists, on camera: there is no PDF entry anywhere;
+// the toggle the error page names exists only on desktop Edge).
+// A shelf that depends on every carrier's browser PDF setting is
+// a shelf that fails on phones the team has never seen.
+//
+// So PDFs now render in the app's own reader (shared/PdfReader,
+// pdf.js): the app fetches the file from NALC's site and draws
+// the pages itself, inside the same viewer, under the same
+// header and X. The browser's PDF setting stops mattering. The
+// app still keeps no copies: the file is fetched live from the
+// document's own address on each open and held only in memory.
+//
+// WHICH documents route to the reader is decided HERE, in the
+// data module, so the pin script can hold the whole table:
+//  - 'pdf': the URL is a PDF AND its host lets the app fetch it.
+//    Every assets.cms.nalc.org PDF sends Access-Control-Allow-
+//    Origin: * (verified Jan 1, 2027: the National Agreement,
+//    the JCAM, M-39, M-41, the inspections guide, the PET guide),
+//    and the Resource Guide's nalc.org address redirects to that
+//    same host, so all of them fetch fine.
+//  - 'web': everything else keeps the .123 iframe. That is the
+//    two NALC web pages (they are pages, not PDFs), the
+//    handbooks hub, and ONE PDF: the Article 8 Q&A (M-02011).
+//    Its host, the MRS S3 bucket, sends NO CORS header in any of
+//    its address forms (s3.us-east-1.amazonaws.com,
+//    s3.amazonaws.com, mseries.nalc.org — all checked Jan 1,
+//    2027), and NALC's own MRS page and news release link that
+//    same S3 address, so no CORS-open copy of the genuine
+//    document exists to swap in. That one link keeps the frame;
+//    if the bucket ever sends the header, or NALC posts the
+//    document on its asset host, this exception comes out and
+//    the pin changes with it.
+// If a reader fetch or render fails anyway (a host changes its
+// headers, a file moves), the viewer falls back to the iframe
+// for that document, so the carrier is never left with a dead
+// screen — the fallback lives in DocumentViewer, this function
+// only names the first choice.
+export function documentRenderMode(link) {
+  if (!link || !link.url) return 'web';
+  if (link.url === ARTICLE_8_QA_URL) return 'web';
+  return /\.pdf($|[?#])/i.test(link.url) ? 'pdf' : 'web';
+}
+
+// The page a link opens on: the link's own page anchor (the
+// shelf data's `page`, 1-based PDF pagination), or a #page=N
+// fragment carried on the URL itself, else page 1.
+export function documentInitialPage(link) {
+  if (!link) return 1;
+  if (Number.isInteger(link.page) && link.page >= 1) return link.page;
+  const m = /#page=(\d+)/.exec(link.url || '');
+  if (m) {
+    const n = Number.parseInt(m[1], 10);
+    if (n >= 1) return n;
+  }
+  return 1;
+}
+
 // ---- New carrier resources (build .121, checklist item 141) ----
 //
 // A second shelf beside Carrier resources, written for a brand-new

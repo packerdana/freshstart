@@ -295,7 +295,7 @@ assert.equal(allResourceUrls().length, 13, 'the Carrier resources link count is 
 
 /* ---- What's New -------------------------------------------------- */
 
-assert.equal(RELEASES[0].id, '2026.12.123', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.124', "What's New entry for the current build is on top");
 const own123 = RELEASES.find((r) => r.id === '2026.12.123');
 assert.ok(own123, "What's New lost the .123 entry");
 assert.ok(
