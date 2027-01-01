@@ -245,7 +245,7 @@ console.log('break timer tiles: store replay ok');
 /* ---- What's New ---------------------------------------------- */
 
 const { RELEASES } = await import('../src/whatsNew.js');
-assert.equal(RELEASES[0].id, '2026.12.121', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.122', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.109');
 assert.ok(own.bullets.length >= 3 && own.bullets.length <= 5, 'the .109 entry carries 3-5 bullets');
 assert.ok(!JSON.stringify(own).includes('—'), 'the .109 entry has no em dashes');

@@ -4152,7 +4152,13 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               its full morning estimate from its volumes, exactly
               like any other day. Moved above the
               Boxholder/ECRWSS box in build .119 (checklist
-              item 133; Dana's placement word, Dec 31, 2026). */}
+              item 133; Dana's placement word, Dec 31, 2026).
+              In build .122 the 3999 mark moved up to sit
+              directly under this one, so the two day marks
+              are together at the top of the stack and the
+              two boxholder boxes are side by side below
+              (checklist item 142; Dana's placement word,
+              Jan 1, 2027). */}
           <label className="flex items-center gap-3 cursor-pointer py-1">
             <input
               type="checkbox"
@@ -4168,57 +4174,16 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
             </p>
           )}
 
-          <label className="flex items-center gap-3 cursor-pointer py-1">
-            <input
-              type="checkbox"
-              checked={todayInputs.hasBoxholder || false}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                // Checking the box asks how many (item 59): the
-                // count starts at what the day already carries,
-                // at least one. Unchecking zeroes it, so the saved
-                // count and the box can never disagree.
-                const patch = {
-                  hasBoxholder: checked,
-                  boxholderCount: checked
-                    ? effectiveBoxholderCount(todayInputs.boxholderCount, todayInputs.hasBoxholder)
-                    : 0,
-                };
-                const nextInputs = { ...todayInputs, ...patch };
-                updateTodayInputs(patch);
-                scheduleVolumesAutosave(nextInputs);
-              }}
-              className="w-5 h-5 shrink-0 text-blue-600"
-            />
-            <span className="text-sm text-gray-700">Boxholder/ECRWSS</span>
-          </label>
-          {todayInputs.hasBoxholder && (
-            <div className="pl-6 flex items-center gap-2 py-1">
-              <label className="text-sm text-gray-700" htmlFor="boxholder-count">How many?</label>
-              <select
-                id="boxholder-count"
-                className="px-3 py-2 border border-gray-300 rounded-lg text-sm"
-                value={effectiveBoxholderCount(todayInputs.boxholderCount, todayInputs.hasBoxholder)}
-                onChange={(e) => {
-                  const patch = { boxholderCount: Number(e.target.value) || 1 };
-                  const nextInputs = { ...todayInputs, ...patch };
-                  updateTodayInputs(patch);
-                  scheduleVolumesAutosave(nextInputs);
-                }}
-              >
-                <option value={1}>1</option>
-                <option value={2}>2</option>
-                <option value={3}>3</option>
-              </select>
-            </div>
-          )}
-          <p className="text-xs text-gray-500 pl-6">
-            Average street time uses last X Boxholder days (with fallback to overall average if needed).
-          </p>
-
           {/* The 3999 mark (build .118, checklist item 132):
-              the route examination day, checked here beside the
-              day's other marks (Dana's placement). Checking asks
+              the route examination day. It shipped below the
+              Boxholder/ECRWSS box, which split the two
+              boxholder boxes; in build .122 the whole block
+              moved up to sit directly under the 1838-C mark,
+              so the two day marks are together at the top of
+              the stack and Boxholder/ECRWSS and Cased
+              boxholder are side by side again (checklist
+              item 142; Dana's placement word, Jan 1, 2027).
+              Checking asks
               the waypoints question before the stamp is written;
               the answer rides the stamp. A no-waypoints day runs
               the two-tap presentation on the Street screen, its
@@ -4270,6 +4235,54 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               </button>
             </div>
           )}
+
+          <label className="flex items-center gap-3 cursor-pointer py-1">
+            <input
+              type="checkbox"
+              checked={todayInputs.hasBoxholder || false}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                // Checking the box asks how many (item 59): the
+                // count starts at what the day already carries,
+                // at least one. Unchecking zeroes it, so the saved
+                // count and the box can never disagree.
+                const patch = {
+                  hasBoxholder: checked,
+                  boxholderCount: checked
+                    ? effectiveBoxholderCount(todayInputs.boxholderCount, todayInputs.hasBoxholder)
+                    : 0,
+                };
+                const nextInputs = { ...todayInputs, ...patch };
+                updateTodayInputs(patch);
+                scheduleVolumesAutosave(nextInputs);
+              }}
+              className="w-5 h-5 shrink-0 text-blue-600"
+            />
+            <span className="text-sm text-gray-700">Boxholder/ECRWSS</span>
+          </label>
+          {todayInputs.hasBoxholder && (
+            <div className="pl-6 flex items-center gap-2 py-1">
+              <label className="text-sm text-gray-700" htmlFor="boxholder-count">How many?</label>
+              <select
+                id="boxholder-count"
+                className="px-3 py-2 border border-gray-300 rounded-lg text-sm"
+                value={effectiveBoxholderCount(todayInputs.boxholderCount, todayInputs.hasBoxholder)}
+                onChange={(e) => {
+                  const patch = { boxholderCount: Number(e.target.value) || 1 };
+                  const nextInputs = { ...todayInputs, ...patch };
+                  updateTodayInputs(patch);
+                  scheduleVolumesAutosave(nextInputs);
+                }}
+              >
+                <option value={1}>1</option>
+                <option value={2}>2</option>
+                <option value={3}>3</option>
+              </select>
+            </div>
+          )}
+          <p className="text-xs text-gray-500 pl-6">
+            Average street time uses last X Boxholder days (with fallback to overall average if needed).
+          </p>
 
           {/* Cased boxholder row: always shown (Dana, Dec 26, 2026;
               team review Top 5 item 4). Setup promises a cased

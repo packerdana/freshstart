@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.122',
+    date: 'January 1, 2027',
+    title: 'Morning Inputs tidy-up: the day marks sit together',
+    bullets: [
+      'Morning Inputs tidy-up: the 1838-C and 3999 day marks now sit together at the top, and the two boxholder boxes are side by side again.',
+      'The order now reads the way you would look for it: "1838-C today," then "3999 today," then Boxholder/ECRWSS, then Cased boxholder.',
+      'Nothing about how any of them work changed. Same boxes, same taps, just in a tidier order.',
+    ],
+  },
+  {
     id: '2026.12.121',
     date: 'January 1, 2027',
     title: 'New carrier resources: the CCA job in plain words',

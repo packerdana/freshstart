@@ -262,13 +262,15 @@ assert.equal(allResourceUrls().length, 13, 'the Carrier resources link count is 
 
 /* ---- What's New -------------------------------------------------- */
 
-assert.equal(RELEASES[0].id, '2026.12.121', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.122', "What's New entry for the current build is on top");
+const own121 = RELEASES.find((r) => r.id === '2026.12.121');
+assert.ok(own121, "What's New lost the .121 entry");
 assert.ok(
-  RELEASES[0].bullets.some((b) => b.includes('New carrier resources')),
+  own121.bullets.some((b) => b.includes('New carrier resources')),
   "What's New .121 names the new shelf"
 );
 assert.ok(
-  RELEASES[0].bullets.some((b) => b.includes('Carrier resources is unchanged')),
+  own121.bullets.some((b) => b.includes('Carrier resources is unchanged')),
   "What's New .121 says Carrier resources is unchanged"
 );
 

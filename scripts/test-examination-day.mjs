@@ -436,6 +436,17 @@ assert.equal(EXAMINATION_EOD_LINE, 'Route examination (3999) today');
   assert.ok(today.includes("handleVolumeCountMode('pieces')"), 'the counted-by-hand prompt flips nothing');
   assert.ok(today.includes('Yes, piece count'), 'the one-tap offer lost the Piece Count name (build .119)');
 
+  // Placement (build .122, checklist item 142): the whole 3999
+  // block moved up to sit directly under the 1838-C mark and
+  // above Boxholder/ECRWSS, so the two day marks are together
+  // at the top of the marks stack and the two boxholder boxes
+  // are side by side again (Dana's placement word, Jan 1, 2027).
+  assert.ok(
+    today.indexOf('{EXAMINATION_DAY_LABEL}') > today.indexOf('{COUNT_MARK_LABEL}')
+      && today.indexOf('{EXAMINATION_DAY_LABEL}') < today.indexOf('>Boxholder/ECRWSS</span>'),
+    'the 3999 box no longer sits between the 1838-C box and Boxholder/ECRWSS',
+  );
+
   // The street-start void: deletes the row, never ends it, and
   // clears the morning capture so the real start recaptures.
   const voidStart = today.slice(today.indexOf('handleVoidStreetStart'), today.indexOf('handleVoidStreetReturn'));
@@ -528,7 +539,9 @@ assert.equal(EXAMINATION_EOD_LINE, 'Route examination (3999) today');
 }
 
 /* What's New carries the build on top. */
-assert.equal(RELEASES[0].id, '2026.12.121', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.122', "What's New entry for the current build is on top");
+const own122 = RELEASES.find((r) => r.id === '2026.12.122');
+assert.ok(own122 && own122.bullets.some((b) => b.includes('side by side')), "What's New lost the .122 bullet");
 const own120 = RELEASES.find((r) => r.id === '2026.12.120');
 assert.ok(own120 && own120.bullets.some((b) => b.includes('Return to office')), "What's New lost the .120 bullet");
 const own118 = RELEASES.find((r) => r.id === '2026.12.118');

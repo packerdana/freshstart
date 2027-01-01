@@ -370,7 +370,7 @@ console.log('trap-audit batch: break store replay ok');
 /* ---- What's New ---------------------------------------------- */
 
 const { RELEASES } = await import('../src/whatsNew.js');
-assert.equal(RELEASES[0].id, '2026.12.121', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.122', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.110');
 assert.ok(own, 'the .110 entry is in the list');
 assert.ok(own.bullets.length >= 3 && own.bullets.length <= 5, 'the .110 entry carries 3-5 bullets');
