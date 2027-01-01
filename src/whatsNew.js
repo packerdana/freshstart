@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.119',
+    date: 'December 31, 2026',
+    title: 'Piece Count: a shorter name, and the 1838-C box moves up',
+    bullets: [
+      'The hand count has a shorter name. The switch at the top of Morning Inputs now reads Footage / Piece Count, and Fix This Day and the Stats examination pull-out call it Piece Count too. How it works did not change: your pieces still turn into footage behind the scenes, and your predictions and grades work the same.',
+      'The End of Day Report line for a piece-count day now reads "Volumes piece count today."',
+      'The "1838-C today" box in Morning Inputs moved up, above Boxholder/ECRWSS. Checking it works exactly as before, red counting field and all.',
+    ],
+  },
+  {
     id: '2026.12.118',
     date: 'December 31, 2026',
     title: 'Examination day: mark the 3999',

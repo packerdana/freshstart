@@ -357,7 +357,7 @@ export default function FixDayEditor() {
             {!!fixDayForm.volumeCount && (
               <div className="p-3 border border-blue-200 rounded-lg bg-blue-50">
                 <p className="text-sm text-blue-900">
-                  Counted by hand: this day's letters and flats were counted piece by piece
+                  Piece Count: this day's letters and flats were counted piece by piece
                   (inspection week). Edit the piece counts; the footage they convert to
                   updates with them.
                 </p>

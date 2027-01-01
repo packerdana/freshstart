@@ -235,6 +235,13 @@ assert.equal(COUNTING_FIELD_LABEL, 'Counting mail / 1838-C (min)');
   assert.ok(today.includes('bg-red-50'), 'the counting field lost its red styling');
   assert.ok(today.includes('COUNTING_HELP_TEXT'), 'the ? help text is not wired');
   assert.ok(today.includes('aria-label="What is Line 23?"'), 'the ? help icon is missing');
+  // Placement (build .119, item 133): the 1838-C box renders
+  // above the Boxholder/ECRWSS box in Morning Inputs.
+  assert.ok(
+    today.indexOf('{COUNT_MARK_LABEL}') > -1
+      && today.indexOf('{COUNT_MARK_LABEL}') < today.indexOf('>Boxholder/ECRWSS</span>'),
+    'the 1838-C box no longer sits above Boxholder/ECRWSS',
+  );
   // The field is its own: the Safety/Training input never reads
   // the stamp, and the stamp never writes safetyTalk.
   assert.ok(!today.includes('safetyTalk: countingMinutesOf'), 'counting minutes leaked into safetyTalk');
@@ -286,7 +293,7 @@ assert.equal(COUNTING_FIELD_LABEL, 'Counting mail / 1838-C (min)');
 }
 
 /* What's New carries the build on top. */
-assert.equal(RELEASES[0].id, '2026.12.118', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.119', "What's New entry for the current build is on top");
 const own117 = RELEASES.find((r) => r.id === '2026.12.117');
 assert.ok(own117 && own117.bullets.some((b) => b.includes('1838-C')), "What's New lost the 1838-C bullet");
 

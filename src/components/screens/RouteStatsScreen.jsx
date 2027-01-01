@@ -916,7 +916,7 @@ export default function RouteStatsScreen({ route, onBack, todayInputs = null, is
                   </p>
                   {examDay.pieces && (
                     <p className="text-sm text-gray-500 mt-1">
-                      Counted by hand: {examDay.pieces.letters} letters, {examDay.pieces.flats} flats
+                      Piece Count: {examDay.pieces.letters} letters, {examDay.pieces.flats} flats
                     </p>
                   )}
                   {examDay.helpMinutes > 0 && (

@@ -37,7 +37,8 @@ import { RELEASES } from '../src/whatsNew.js';
  *     curtailed pieces ride through (the editor has no
  *     curtailed fields).
  *  4. The End of Day Report names the day in Special
- *     Conditions: "Volumes hand counted today."
+ *     Conditions: "Volumes piece count today." (renamed from
+ *     "Volumes hand counted today" in build .119, item 131).
  *
  * Pins: the conversion and patch math replayed pure; the
  * downstream shape (the prediction's mail object reads the
@@ -185,7 +186,7 @@ assert.equal(volumeCountOf({ letters: 6.6, dailyLog: { lateMail: false } }), nul
 const today = read('src/components/screens/TodayScreen.jsx');
 assert.ok(today.includes("from '../../utils/volumeCount'"), 'the Office screen reads the count mode from the one util');
 assert.ok(today.includes('volumeCountOf(todayInputs.dailyLog)'), "the mode is the day's own stamp, not a global setting");
-assert.ok(today.includes('Counted by hand'), 'the switch names the hand count');
+assert.ok(today.includes('Piece Count'), 'the switch names the piece count');
 assert.ok(today.includes("handleVolumeCountMode('footage')") && today.includes("handleVolumeCountMode('pieces')"), 'the switch flips both ways');
 assert.ok(today.includes("'Flats (pieces)'") && today.includes("'Letters (pieces)'"), 'the fields say pieces while the day is hand counted');
 assert.ok(today.includes("handlePiecesChange('flats'") && today.includes("handlePiecesChange('letters'"), 'typing in pieces mode goes through the pieces handler');
@@ -193,7 +194,7 @@ assert.ok(today.includes("handlePiecesChange('curtailedFlats'") && today.include
 assert.ok(today.includes('handCountedVolumes: isHandCounted(historyData.dailyLog)'), "the End of Day Report data carries the day's flag off its saved log");
 
 const report = read('src/components/shared/EndOfDayReport.jsx');
-assert.ok(report.includes('Volumes hand counted today'), 'the report names the hand-counted day');
+assert.ok(report.includes('Volumes piece count today.'), 'the report names the piece-count day');
 assert.ok(report.includes('|| handCountedVolumes || countMarked || examinationDay)'), 'the flag alone opens the Special Conditions card');
 
 const fixStore = read('src/stores/fixDayStore.js');
@@ -202,13 +203,14 @@ assert.ok(fixStore.includes('lettersPieces') && fixStore.includes('flatsPieces')
 
 const fixEditor = read('src/components/shared/FixDayEditor.jsx');
 assert.ok(fixEditor.includes('Flats (pieces)') && fixEditor.includes('Letters (pieces)'), 'the editor shows piece fields for a hand-counted day');
+assert.ok(fixEditor.includes('Piece Count: this day'), 'the editor note lost the Piece Count name (build .119)');
 assert.ok(fixEditor.includes("feetFromPieces('flats'") && fixEditor.includes("feetFromPieces('letters'"), 'editing a piece count updates the footage it converts to');
 assert.ok(fixEditor.includes('daily_log:') && fixEditor.includes('volumeCount:'), "the editor's save writes the stamp back into the day's log");
 assert.ok(fixEditor.includes('curtailedLetters: fixDayForm.volumeCount.curtailedLetters'), 'the curtailed pieces ride the save untouched');
 
 /* ---- What's New --------------------------------------------------- */
 
-assert.equal(RELEASES[0].id, '2026.12.118', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.119', "What's New entry for the current build is on top");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.115').bullets.some((b) => b.includes('Counted by hand')), "What's New lost the counted-by-hand bullet");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.115').bullets.some((b) => b.includes('Volumes hand counted today')), "What's New lost the End of Day Report bullet");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.115').bullets.some((b) => b.includes('Daily Log link is gone')), "What's New lost the Daily Log removal bullet");

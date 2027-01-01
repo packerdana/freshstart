@@ -559,7 +559,7 @@ export default function EndOfDayReport({ reportData, onClose }) {
                   {handCountedVolumes && (
                     <div className="flex items-center gap-2 text-sm text-amber-800">
                       <div className="w-2 h-2 bg-amber-600 rounded-full"></div>
-                      <span>Volumes hand counted today</span>
+                      <span>Volumes piece count today.</span>
                     </div>
                   )}
                   {/* The 1838-C mark (build .117, item 133): the

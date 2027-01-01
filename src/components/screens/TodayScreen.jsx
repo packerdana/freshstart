@@ -3884,13 +3884,13 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
               className={`${handCounted ? 'btn-primary' : 'btn-secondary'} flex-1`}
               onClick={() => handleVolumeCountMode('pieces')}
             >
-              Counted by hand
+              Piece Count
             </button>
           </div>
           <p className="text-xs text-gray-500 mt-2">
             {handCounted
               ? 'Enter the exact piece counts for letters and flats. The app turns them into footage for your predictions, and your End of Day Report notes the day was hand counted.'
-              : 'The everyday count: letters and flats in feet. During an inspection, when every piece is counted by hand, flip to Counted by hand.'}
+              : 'The everyday count: letters and flats in feet. During an inspection, when every piece is counted by hand, flip to Piece Count.'}
           </p>
         </div>
 
@@ -4142,6 +4142,32 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           )}
         </div>
         <div className="mt-4 space-y-2">
+          {/* The 1838-C mark (build .117, checklist item 133):
+              management counted this morning's casing on a
+              random 1838-C. The mark labels the day, takes it
+              out of office learning and the Prediction Accuracy
+              average (a watched morning is not a normal one),
+              and reveals the Line 23 counting field up in the
+              Safety/Training line (item 134). The day still gets
+              its full morning estimate from its volumes, exactly
+              like any other day. Moved above the
+              Boxholder/ECRWSS box in build .119 (checklist
+              item 133; Dana's placement word, Dec 31, 2026). */}
+          <label className="flex items-center gap-3 cursor-pointer py-1">
+            <input
+              type="checkbox"
+              checked={countMarked}
+              onChange={(e) => handleCountMarkToggle(e.target.checked)}
+              className="w-5 h-5 shrink-0 text-blue-600"
+            />
+            <span className="text-sm text-gray-700">{COUNT_MARK_LABEL}</span>
+          </label>
+          {countMarked && (
+            <p className="text-xs text-gray-500 pl-8">
+              Management counted your casing this morning. The day is marked: it stays out of your office averages, and the counting minutes go in the red field by Safety/Training.
+            </p>
+          )}
+
           <label className="flex items-center gap-3 cursor-pointer py-1">
             <input
               type="checkbox"
@@ -4189,30 +4215,6 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
           <p className="text-xs text-gray-500 pl-6">
             Average street time uses last X Boxholder days (with fallback to overall average if needed).
           </p>
-
-          {/* The 1838-C mark (build .117, checklist item 133):
-              management counted this morning's casing on a
-              random 1838-C. The mark labels the day, takes it
-              out of office learning and the Prediction Accuracy
-              average (a watched morning is not a normal one),
-              and reveals the Line 23 counting field up in the
-              Safety/Training line (item 134). The day still gets
-              its full morning estimate from its volumes, exactly
-              like any other day. */}
-          <label className="flex items-center gap-3 cursor-pointer py-1">
-            <input
-              type="checkbox"
-              checked={countMarked}
-              onChange={(e) => handleCountMarkToggle(e.target.checked)}
-              className="w-5 h-5 shrink-0 text-blue-600"
-            />
-            <span className="text-sm text-gray-700">{COUNT_MARK_LABEL}</span>
-          </label>
-          {countMarked && (
-            <p className="text-xs text-gray-500 pl-8">
-              Management counted your casing this morning. The day is marked: it stays out of your office averages, and the counting minutes go in the red field by Safety/Training.
-            </p>
-          )}
 
           {/* The 3999 mark (build .118, checklist item 132):
               the route examination day, checked here beside the
@@ -4264,7 +4266,7 @@ export default function TodayScreen({ onOpenWaypoints } = {}) {
                 onClick={() => handleVolumeCountMode('pieces')}
                 className="text-xs font-semibold text-blue-700 underline"
               >
-                Yes, counted by hand
+                Yes, piece count
               </button>
             </div>
           )}

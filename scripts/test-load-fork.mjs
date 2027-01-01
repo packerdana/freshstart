@@ -156,7 +156,7 @@ assert.ok(!today.includes('backdate') && !breaks.includes('backdate'), 'no scree
 
 /* ---- What's New ---- */
 
-assert.equal(RELEASES[0].id, '2026.12.118', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.119', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.88');
 const text = own.bullets.join(' ');
 assert.ok(text.includes('back to casing') && text.includes('out to the street'), 'the release names the fork');

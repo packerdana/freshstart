@@ -421,6 +421,7 @@ assert.equal(EXAMINATION_EOD_LINE, 'Route examination (3999) today');
   assert.ok(today.includes('EXAMINATION_NO_WAYPOINTS_REMINDER'), 'the two-tap reminder is not shown at the answer');
   assert.ok(today.includes('EXAMINATION_HAND_COUNT_PROMPT'), 'the counted-by-hand prompt is missing');
   assert.ok(today.includes("handleVolumeCountMode('pieces')"), 'the counted-by-hand prompt flips nothing');
+  assert.ok(today.includes('Yes, piece count'), 'the one-tap offer lost the Piece Count name (build .119)');
 
   // The street-start void: deletes the row, never ends it, and
   // clears the morning capture so the real start recaptures.
@@ -487,7 +488,8 @@ assert.equal(EXAMINATION_EOD_LINE, 'Route examination (3999) today');
 }
 
 /* What's New carries the build on top. */
-assert.equal(RELEASES[0].id, '2026.12.118', "What's New entry for the current build is on top");
-assert.ok(RELEASES[0].bullets.some((b) => b.includes('3999')), "What's New lost the 3999 bullet");
+assert.equal(RELEASES[0].id, '2026.12.119', "What's New entry for the current build is on top");
+const own118 = RELEASES.find((r) => r.id === '2026.12.118');
+assert.ok(own118 && own118.bullets.some((b) => b.includes('3999')), "What's New lost the 3999 bullet");
 
 console.log('examination day (3999): all pins ok');
