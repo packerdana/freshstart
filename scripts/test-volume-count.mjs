@@ -210,7 +210,7 @@ assert.ok(fixEditor.includes('curtailedLetters: fixDayForm.volumeCount.curtailed
 
 /* ---- What's New --------------------------------------------------- */
 
-assert.equal(RELEASES[0].id, '2026.12.119', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.120', "What's New entry for the current build is on top");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.115').bullets.some((b) => b.includes('Counted by hand')), "What's New lost the counted-by-hand bullet");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.115').bullets.some((b) => b.includes('Volumes hand counted today')), "What's New lost the End of Day Report bullet");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.115').bullets.some((b) => b.includes('Daily Log link is gone')), "What's New lost the Daily Log removal bullet");

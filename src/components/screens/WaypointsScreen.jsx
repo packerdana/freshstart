@@ -238,17 +238,20 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
   const sidewaysOn = isSidewaysActive(todayInputs);
   // The no-waypoints 3999 day (build .118, checklist item 132):
   // the carrier answered No to the waypoints prompt on the
-  // Office screen, so this screen presents the two taps the day
-  // still needs — Leave for route and Return to office, the two
-  // office anchors — instead of the stop list, and marking is
-  // gated to those anchors exactly as sideways gates it. The
-  // mark rides the same daily_log stamp; when the return
-  // mistake door on the Office screen flips the answer back to
-  // yes, this presentation lifts and the day runs normally.
+  // Office screen, so this screen presents the one tap the day
+  // still needs here — Return to office — instead of the stop
+  // list, and marking is gated to the anchors exactly as
+  // sideways gates it. The day itself starts with Start Route
+  // on the Office screen, the ordinary 721 start (build .120,
+  // Dana's correction: Start Route IS the leave tap, so this
+  // screen carries no Leave button duplicating it; with no
+  // Leave tap the morning number freezes at End Tour, the
+  // shipped fallback, and anything off is fixed in Fix This
+  // Day — Dana's ruling, Dec 31, 2026). The mark rides the
+  // same daily_log stamp; when the return mistake door on the
+  // Office screen flips the answer back to yes, this
+  // presentation lifts and the day runs normally.
   const examNoWaypoints = viewMode === 'today' && isExaminationNoWaypoints(todayInputs?.dailyLog);
-  const examLeaveAnchor = examNoWaypoints
-    ? (waypoints || []).find((w) => Number(w.sequence_number) === 0) || null
-    : null;
   const examReturnAnchor = examNoWaypoints ? finalStopOf(waypoints) : null;
   // The stop list and its furniture stand down on a no-waypoints
   // day; the two-button card below is the whole street screen.
@@ -1681,50 +1684,39 @@ export default function WaypointsScreen({ onOpenSettings, onOpenToday } = {}) {
       )}
 
       {/* The two-tap street screen (build .118, checklist item
-          132): on a no-waypoints 3999 day this card replaces the
-          stop list. The carrier said no to waypoints under the
-          examiner, so the screen is the two taps the day still
-          needs — Leave for route (which freezes the morning
-          number, like any day's Leave tap) and Return to office
-          (the final stop, whose tap hands off to the Office
-          screen like any day's). Everything else on this screen
-          stands down while the mode is on; if the return tap on
-          the Office screen is voided as a mistake, the day flips
+          132; the Leave button removed in build .120): on a
+          no-waypoints 3999 day this card replaces the stop
+          list. The carrier said no to waypoints under the
+          examiner, so the day's two taps are Start Route on the
+          Office screen (the ordinary 721 start; build .120,
+          Dana's correction — no Leave button here duplicating
+          that tap) and Return to office below (the final stop,
+          whose tap hands off to the Office screen like any
+          day's), standing alone and ungated. With no Leave tap
+          the morning number freezes at End Tour, the shipped
+          fallback for a day that never gets the tap, and
+          anything off is fixed in Fix This Day (Dana's ruling,
+          Dec 31, 2026). Everything else on this screen stands
+          down while the mode is on; if the return tap on the
+          Office screen is voided as a mistake, the day flips
           back to waypoints and this card lifts. */}
       {examNoWaypoints && (
         <Card className="mb-4 border-2 border-violet-300 bg-violet-50">
           <p className="text-base font-bold text-gray-900">Examination day: no waypoints</p>
           <p className="text-sm text-gray-700 mt-1">{EXAMINATION_NO_WAYPOINTS_REMINDER}</p>
-          {examLeaveAnchor || examReturnAnchor ? (
+          {examReturnAnchor ? (
             <div className="space-y-3 mt-4">
-              {examLeaveAnchor && (
-                examLeaveAnchor.status === 'completed' ? (
-                  <p className="w-full py-4 rounded-xl bg-green-100 border border-green-300 text-green-900 text-xl font-bold text-center">
-                    Left at {examLeaveAnchor.delivery_time ? format(new Date(examLeaveAnchor.delivery_time), 'h:mm a') : ''}
-                  </p>
-                ) : (
-                  <button
-                    onClick={() => handleMarkCompleted(examLeaveAnchor.id)}
-                    className="w-full py-4 rounded-xl bg-blue-600 text-white text-2xl font-bold text-center active:bg-blue-700"
-                  >
-                    Leave for route
-                  </button>
-                )
-              )}
-              {examReturnAnchor && (
-                examReturnAnchor.status === 'completed' ? (
-                  <p className="w-full py-4 rounded-xl bg-green-100 border border-green-300 text-green-900 text-xl font-bold text-center">
-                    Back at {examReturnAnchor.delivery_time ? format(new Date(examReturnAnchor.delivery_time), 'h:mm a') : ''}
-                  </p>
-                ) : (
-                  <button
-                    onClick={() => handleMarkCompleted(examReturnAnchor.id)}
-                    disabled={!!examLeaveAnchor && examLeaveAnchor.status !== 'completed'}
-                    className="w-full py-4 rounded-xl bg-green-600 text-white text-2xl font-bold text-center active:bg-green-700 disabled:opacity-40"
-                  >
-                    Return to office
-                  </button>
-                )
+              {examReturnAnchor.status === 'completed' ? (
+                <p className="w-full py-4 rounded-xl bg-green-100 border border-green-300 text-green-900 text-xl font-bold text-center">
+                  Back at {examReturnAnchor.delivery_time ? format(new Date(examReturnAnchor.delivery_time), 'h:mm a') : ''}
+                </p>
+              ) : (
+                <button
+                  onClick={() => handleMarkCompleted(examReturnAnchor.id)}
+                  className="w-full py-4 rounded-xl bg-green-600 text-white text-2xl font-bold text-center active:bg-green-700"
+                >
+                  Return to office
+                </button>
               )}
             </div>
           ) : (

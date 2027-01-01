@@ -52,12 +52,15 @@ import { volumeCountOf } from './volumeCount.js';
  *
  * The waypoints prompt (Dana's ruling): checking the box asks
  * "Do you want to use your waypoints today? Yes or no." A yes
- * runs the day normally. A no runs the two-tap day: the Street
- * screen presents the Leave / Return buttons instead of the
- * stop list, two safeguard doors guard the street taps (the
- * street-start void and the return mistake door, TodayScreen),
- * and the End of Day flow asks the breaks/lunch questions
- * below instead of reading anchors that never happened. The
+ * runs the day normally. A no runs the two-tap day: the day
+ * starts with Start Route on the Office screen and the Street
+ * screen presents the Return to office button alone instead
+ * of the stop list (build .120: Start Route IS the leave tap,
+ * so the card carries no Leave button duplicating it), two
+ * safeguard doors guard the street taps (the street-start
+ * void and the return mistake door, TodayScreen), and the End
+ * of Day flow asks the breaks/lunch questions below instead
+ * of reading anchors that never happened. The
  * choice is asked fresh on each 3999 day (team default where
  * Dana never ruled; it is never remembered per carrier).
  *
@@ -71,7 +74,7 @@ export const EXAMINATION_DAY_EXPLAINER =
   'Route examination today: an examiner rides or walks with you all day. The day is marked on its record, its street time stays out of your street averages, and Stats keeps a pull-out of the day.';
 export const EXAMINATION_WAYPOINTS_PROMPT = 'Do you want to use your waypoints today?';
 export const EXAMINATION_NO_WAYPOINTS_REMINDER =
-  'You still need two taps today: Leave for route when you head out, and Return to office when you get back, so your street time records.';
+  'You still need two taps today: Start Route when you head out, and Return to office when you get back, so your street time records.';
 export const EXAMINATION_HAND_COUNT_PROMPT = 'Counting the mail by hand today too?';
 export const EXAMINATION_EOD_LINE = 'Route examination (3999) today';
 export const EXAMINATION_BADGE = 'Route examination (3999)';

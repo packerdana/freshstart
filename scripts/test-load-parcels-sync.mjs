@@ -192,7 +192,7 @@ assert.ok(today.includes('disabled={!officeCountShown || parseInt(officeCountSho
 
 /* ---- What's New ---- */
 
-assert.equal(RELEASES[0].id, '2026.12.119', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.120', "What's New entry for the current build is on top");
 const own = RELEASES.find((r) => r.id === '2026.12.93');
 assert.ok(own, 'the 2026.12.93 release entry is in the list');
 assert.ok(own.bullets.some((b) => b.includes('Scanner Total')), 'the release notes name the Scanner Total fill-in');

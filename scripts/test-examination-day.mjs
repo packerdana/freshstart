@@ -16,6 +16,7 @@ import {
   typicalDayForExamination,
   EXAMINATION_DAY_LABEL,
   EXAMINATION_WAYPOINTS_PROMPT,
+  EXAMINATION_NO_WAYPOINTS_REMINDER,
   EXAMINATION_EOD_LINE,
 } from '../src/utils/examinationDay.js';
 import { helpAdjustedStreetMinutes } from '../src/utils/assistance.js';
@@ -53,10 +54,17 @@ import { RELEASES } from '../src/whatsNew.js';
  *     estimate from its volumes — nothing in the estimate path
  *     reads today's stamp, and a marked day sitting in history
  *     moves no other day's number.
- *  4. A No answer runs the two-tap day: the Street screen
- *     presents Leave for route / Return to office instead of
- *     the stop list, marking is gated to the anchors, and the
- *     street bar stands down.
+ *  4. A No answer runs the two-tap day: the day starts with
+ *     Start Route on the Office screen (the ordinary 721
+ *     start, landing on the Street screen like any start),
+ *     and the Street screen presents Return to office alone
+ *     instead of the stop list, marking gated to the anchors,
+ *     the street bar stood down. (Build .120 removed the
+ *     card's Leave button: Start Route IS the leave tap,
+ *     Dana's correction. With no Leave tap the morning number
+ *     freezes at End Tour, the shipped fallback, and anything
+ *     off is fixed in Fix This Day — Dana's ruling, Dec 31,
+ *     2026; no special freeze behavior was built.)
  *  5. The safeguard doors (no-waypoints days only): the
  *     street-start void DELETES the 721 row (no banked minutes
  *     for a later start), and the return mistake door deletes
@@ -395,6 +403,11 @@ const examLog = (extra = {}) => ({ examinationDay: { waypoints: true, breaksTake
 
 assert.equal(EXAMINATION_DAY_LABEL, '3999 today');
 assert.equal(EXAMINATION_WAYPOINTS_PROMPT, 'Do you want to use your waypoints today?');
+assert.equal(
+  EXAMINATION_NO_WAYPOINTS_REMINDER,
+  'You still need two taps today: Start Route when you head out, and Return to office when you get back, so your street time records.',
+  'the two-tap reminder names Start Route as the first tap (build .120)'
+);
 assert.equal(EXAMINATION_EOD_LINE, 'Route examination (3999) today');
 
 /* ---- Wiring, by source read --------------------------------------- */
@@ -469,13 +482,40 @@ assert.equal(EXAMINATION_EOD_LINE, 'Route examination (3999) today');
   assert.ok(statsPanel.includes('examinationDaysFromHistory'), 'the Stats pull-out is not wired');
   assert.ok(statsPanel.includes('typicalDayForExamination'), 'the pull-out lost the typical-day comparison');
 
-  // The two-tap street screen: the two buttons, the list stood
-  // down, the street bar stood down, marking gated to anchors.
+  // The two-tap street screen: the list stood down, the street
+  // bar stood down, marking gated to anchors — and (build .120)
+  // the card carries Return to office ALONE: the Leave button
+  // is gone, because Start Route on the Office screen is the
+  // leave tap, and the Return button no longer waits on it.
   assert.ok(waypoints.includes('isExaminationNoWaypoints(todayInputs?.dailyLog)'), 'the Street screen does not read the choice');
-  assert.ok(waypoints.includes('Leave for route'), 'the two-tap card lost its Leave button');
-  assert.ok(waypoints.includes('Return to office'), 'the two-tap card lost its Return button');
+  assert.ok(!waypoints.includes('examLeaveAnchor'), 'the two-tap card still carries its Leave anchor (build .120 removed it)');
+  const examCardAt = waypoints.indexOf('{examNoWaypoints && (');
+  assert.ok(examCardAt >= 0, 'the two-tap card is gone');
+  const examCard = waypoints.slice(examCardAt, waypoints.indexOf('Sideways mode control', examCardAt));
+  assert.ok(examCard.includes('Return to office'), 'the two-tap card lost its Return button');
+  assert.ok(!examCard.includes('Leave for route'), 'the two-tap card still renders a Leave button (build .120)');
+  assert.ok(!examCard.includes('disabled'), 'the Return button still waits on a Leave tap (build .120: it stands alone, ungated)');
   assert.ok(waypoints.includes('const showStopList = !examNoWaypoints;'), 'the stop list does not stand down');
   assert.ok(waypoints.includes("streetBarVisible = viewMode === 'today' && !examNoWaypoints"), 'the street bar does not stand down');
+
+  // The Start Route landing covers an examination day (build
+  // .120): the .91 landing is GENERIC — both Start Route paths
+  // land through landFromStartRoute, and nothing in the start
+  // path or the landing helper reads the examination stamp,
+  // so a no-waypoints day's start lands on the Street screen
+  // (and its Return-only card) exactly like any other day's.
+  // No no-waypoints path overrides it: the Street screen reads
+  // the stamp only to choose its presentation (pinned above).
+  const startBody = today.slice(today.indexOf('const handleStartRoute ='), today.indexOf('const handleStartRoutePopupOk'));
+  assert.ok(startBody.includes('landFromStartRoute();'), 'the restart branch lost the Street landing');
+  assert.ok(!/examination/i.test(startBody), 'the start path grew an examination branch: the landing is no longer generic');
+  const okAt = today.indexOf('const handleStartRoutePopupOk');
+  const okBody = today.slice(okAt, today.indexOf('};', okAt));
+  assert.ok(okBody.includes('landFromStartRoute();'), 'the pop-up OK lost the Street landing');
+  const landAt = today.indexOf('const landFromStartRoute');
+  const landingBody = today.slice(landAt, today.indexOf('};', landAt));
+  assert.ok(landingBody.includes('onOpenWaypoints()'), 'the landing no longer switches to the Street page');
+  assert.ok(!/examination/i.test(landingBody), 'the landing helper reads the examination stamp: an examination day could land elsewhere');
 
   // Fix This Day: the form carries the stamp, the editor shows
   // the box and the choice, and the save writes the stamp.
@@ -488,7 +528,9 @@ assert.equal(EXAMINATION_EOD_LINE, 'Route examination (3999) today');
 }
 
 /* What's New carries the build on top. */
-assert.equal(RELEASES[0].id, '2026.12.119', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.120', "What's New entry for the current build is on top");
+const own120 = RELEASES.find((r) => r.id === '2026.12.120');
+assert.ok(own120 && own120.bullets.some((b) => b.includes('Return to office')), "What's New lost the .120 bullet");
 const own118 = RELEASES.find((r) => r.id === '2026.12.118');
 assert.ok(own118 && own118.bullets.some((b) => b.includes('3999')), "What's New lost the 3999 bullet");
 

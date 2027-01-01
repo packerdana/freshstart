@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.120',
+    date: 'December 31, 2026',
+    title: 'Examination day: one less button',
+    bullets: [
+      'On a no-waypoints examination day, the Street screen no longer shows a Leave for route button. Start Route on the Office tab is the leave tap, like any day, and it lands you on the Street screen, where the one button waiting is Return to office.',
+      'The reminder says it the same way now: two taps today, Start Route when you head out and Return to office when you get back.',
+      'Nothing else about the examination day changed: the two taps still record your street time, the mistake doors still guard the taps, and the breaks and lunch questions still come at End Tour.',
+    ],
+  },
+  {
     id: '2026.12.119',
     date: 'December 31, 2026',
     title: 'Piece Count: a shorter name, and the 1838-C box moves up',

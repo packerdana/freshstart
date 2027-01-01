@@ -151,7 +151,7 @@ assert.ok(eod.includes('The timer was still running when you tapped Start Route'
 assert.ok(eod.includes('(casingBlocks && casingBlocks.length > 0)'), 'Special Conditions does not open for casing alone');
 
 /* What's New carries the build on top. */
-assert.equal(RELEASES[0].id, '2026.12.119', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.120', "What's New entry for the current build is on top");
 assert.ok(RELEASES.find((r) => r.id === '2026.12.111').bullets.some((b) => b.includes('Double cased')), "What's New lost the Double cased bullet");
 
 console.log('casing timer: source pins ok');
