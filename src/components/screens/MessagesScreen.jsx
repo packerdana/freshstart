@@ -2,6 +2,9 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { ArrowLeft, ArrowUp, BookOpen, LifeBuoy, LogOut, MessageCircle, ShieldAlert, Ban, Flag, Trash2, Users } from 'lucide-react';
 import Card from '../shared/Card';
 import ResourceShelf from '../shared/ResourceShelf';
+import NewCarrierShelf from '../shared/NewCarrierShelf';
+import { shouldShowNewCarrierShelf } from '../../utils/resourceShelf';
+import { loadSetupProfile } from '../../utils/setupProfile';
 import Button from '../shared/Button';
 import InitialsAvatar from '../shared/InitialsAvatar';
 import useAuthStore from '../../stores/authStore';
@@ -430,6 +433,13 @@ export default function MessagesScreen({ onOpenSettings }) {
   // A view of its own off the inbox, like a thread: the Pinned
   // section opens it, its back button returns here.
   const [showResources, setShowResources] = useState(false);
+  // New carrier resources (build .121, checklist item 141): the
+  // second shelf, written for CCAs. Its pinned row shows when
+  // shouldShowNewCarrierShelf says so: every carrier in test
+  // (.121, so Dana can review it on his regular account); the
+  // CCA-only gate (setup payTable === 'cca') lands at main
+  // promotion, at the one switch point in utils/resourceShelf.
+  const [showNewCarrierResources, setShowNewCarrierResources] = useState(false);
   const [groupMode, setGroupMode] = useState(false);
   const [groupSelected, setGroupSelected] = useState(() => new Set());
   const [groupName, setGroupName] = useState('');
@@ -549,6 +559,14 @@ export default function MessagesScreen({ onOpenSettings }) {
     );
   }
 
+  if (showNewCarrierResources) {
+    return (
+      <div className="p-4 pb-24 max-w-2xl mx-auto w-full">
+        <NewCarrierShelf onBack={() => setShowNewCarrierResources(false)} />
+      </div>
+    );
+  }
+
   const helpThread = threads.find((t) => t.kind === 'help');
   const chatThreads = threads.filter((t) => t.kind !== 'help');
   const eligible = profile && isDirectoryEligible(profile);
@@ -635,6 +653,22 @@ export default function MessagesScreen({ onOpenSettings }) {
             </p>
           </div>
         </button>
+        {shouldShowNewCarrierShelf(loadSetupProfile(user)) && (
+          <button
+            onClick={() => setShowNewCarrierResources(true)}
+            className="w-full flex items-center gap-[11px] text-left bg-white border border-[#e5ebf2] rounded-[18px] px-[13px] py-3 shadow-sm mt-2"
+          >
+            <InitialsAvatar name="New carrier resources" toneClass="bg-[#1e3a5f] text-white">
+              <BookOpen className="w-[18px] h-[18px]" />
+            </InitialsAvatar>
+            <div className="min-w-0 flex-1">
+              <p className="text-[14.5px] font-bold text-gray-900">New carrier resources</p>
+              <p className="text-[12.5px] text-gray-500 truncate">
+                The CCA job in plain words, with the documents underneath
+              </p>
+            </div>
+          </button>
+        )}
       </div>
 
       {chatThreads.length > 0 && (

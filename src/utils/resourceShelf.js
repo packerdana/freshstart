@@ -153,3 +153,156 @@ export function allResourceUrls() {
   for (const d of RESOURCE_DOCUMENTS) urls.push(d.url);
   return urls;
 }
+
+// ---- New carrier resources (build .121, checklist item 141) ----
+//
+// A second shelf beside Carrier resources, written for a brand-new
+// carrier (a CCA), from the team's r/USPS research (Jan 1, 2027:
+// the recurring post is a CCA three months in, working 6-7 days a
+// week, who did not know where she stood). Dana's build word the
+// same day. Where Carrier resources is LINKS ONLY by design, this
+// shelf puts plain words first and the document underneath (the
+// Dec 31, 2026 resource principle): each card carries a short
+// plain-words explanation of the thing nobody tells a new carrier,
+// then the NALC document it comes from. The words are orientation,
+// not contract advice; the documents behind them are NALC's.
+//
+// VISIBILITY, Dana's ruling in two stages: THIS build (test) shows
+// the shelf to every carrier, ungated, so Dana can review it in
+// the test app on his own regular account without standing up a
+// CCA account. When he gives the word to promote to main, the
+// shelf is gated there to carriers whose setup pay table is CCA
+// (profile payTable === 'cca', the field setup already captures in
+// utils/setupProfile; PTF, regular and T-6 carriers do not see
+// it). The gate lives at ONE switch point, shouldShowNewCarrierShelf
+// below, and the pin script holds its current behavior, so the
+// promotion flip is that one function plus its pin.
+//
+// LINKS, verified Jan 1, 2027 (the .112/.113 rule: every address
+// fetched and read before it shipped, no exceptions):
+//  - The two NALC pages are new to the app: Resources for new
+//    members (read in full: the conversion MOU, probation after
+//    conversion, the CCA pay-stub check, uniforms, injury rights)
+//    and CCA contractual issues (read in full: the same conversion
+//    settlements and the temporary-assignment MOU).
+//  - The Resource Guide links reuse the address verified for the
+//    shelf above, and their page anchors were read off the
+//    document itself (PDF pagination, the 2023 guide, 182 pages):
+//    p23 the CCA Rights and Benefits chapter opens; p28 Discipline
+//    and Weingarten Rights, where the probation passage lives (a
+//    CCA's probation is the first 90 workdays or 120 calendar
+//    days, whichever comes first); p33 Pay and Overtime, the CCA
+//    pay rates and the worked overtime example; p58 the Leave
+//    chapter; p65 Holidays, Article 11.8 as the guide prints it
+//    (six holidays a year, the pay hours scaled to office size);
+//    p108 the Conversion to Career chapter opens.
+//  - The JCAM and the Article 8 Q&A reuse the shelf's verified
+//    addresses, unanchored, as they are used above.
+
+export const NEW_CARRIER_URLS = {
+  newMembers: 'https://www.nalc.org/member-benefits/new-member-resources',
+  ccaContractualIssues: 'https://nalc.org/workplace-issues/city-delivery/cca-contractual-issues',
+};
+
+// THE switch point for the new shelf's visibility (item 141).
+// Test (.121): true for everyone, so Dana can review the shelf on
+// his regular account. At main promotion, on Dana's word, this
+// becomes the CCA check: return profile?.payTable === 'cca';
+// (the setup profile, utils/setupProfile). Nothing else in the
+// app decides this; the Texts inbox asks here and nowhere else.
+export function shouldShowNewCarrierShelf(profile) { // eslint-disable-line no-unused-vars
+  return true;
+}
+
+// The new carrier cards, in the order a new carrier meets the
+// questions. `body` is the plain words; `links` are the documents
+// underneath, labeled the way the shelf above labels them.
+export const NEW_CARRIER_CARDS = [
+  {
+    id: 'first-90-days',
+    label: 'Your first 90 days',
+    body: [
+      'As a new CCA you start on probation: your first 90 workdays, or 120 calendar days, whichever comes first.',
+      'In that stretch management can let you go for almost any reason, and a removal during probation cannot be taken through the grievance procedure. It is the hardest part of the job, and it is temporary.',
+      'Once you are past it, the contract\u2019s protections start to cover you, including the grievance procedure when you are disciplined. The pages below are NALC\u2019s own explanation of where a CCA stands.',
+    ],
+    links: [
+      { label: 'Letter Carrier Resource Guide', detail: 'Its pages on discipline and probation for CCAs', url: RESOURCE_URLS.resourceGuide, page: 28 },
+      { label: 'Resources for new members', detail: 'NALC\u2019s page for new carriers', url: NEW_CARRIER_URLS.newMembers },
+    ],
+  },
+  {
+    id: 'getting-converted',
+    label: 'Getting converted',
+    body: [
+      'Conversion is how a CCA becomes a career carrier, with career pay, benefits, and the contract\u2019s full protections.',
+      'It runs on relative standing: when a career opening comes up in your office, the CCA who has been there longest is converted first. There is no application to file; your standing does the work.',
+      'And if you complete a full 360-day appointment and convert during it, or right after your five-day break, you do not serve a second probation as a career carrier.',
+    ],
+    links: [
+      { label: 'Letter Carrier Resource Guide', detail: 'Its Conversion to Career chapter', url: RESOURCE_URLS.resourceGuide, page: 108 },
+      { label: 'CCA contractual issues', detail: 'NALC\u2019s page on the CCA contract settlements', url: NEW_CARRIER_URLS.ccaContractualIssues },
+    ],
+  },
+  {
+    id: 'paycheck-and-holiday-pay',
+    label: 'Your paycheck and holiday pay',
+    body: [
+      'CCA pay is hourly, from the CCA pay table in the contract. Hours past 8 in a day and 40 in a week pay at the overtime rate, and hours past 10 in a day pay penalty overtime; the guide below works a full example.',
+      'CCAs get six paid holidays a year: New Year\u2019s Day, Memorial Day, Independence Day, Labor Day, Thanksgiving Day, and Christmas Day. How many hours of holiday pay depends on the size of your office.',
+      'Check your pay stub, especially after your five-day break: NALC flags that some CCAs come back at the wrong hourly rate. If yours is wrong, tell your steward.',
+    ],
+    links: [
+      { label: 'Letter Carrier Resource Guide', detail: 'Its Pay and Overtime chapter for CCAs', url: RESOURCE_URLS.resourceGuide, page: 33 },
+      { label: 'Letter Carrier Resource Guide \u2014 the six holidays', detail: 'Its Holidays chapter', url: RESOURCE_URLS.resourceGuide, page: 65 },
+    ],
+  },
+  {
+    id: 'days-off-and-hours',
+    label: 'Days off and hours',
+    body: [
+      'A CCA is hired for a 360-day appointment. Then comes a five-day break in service, and a new appointment if you are brought back. That break is built into the job, not a layoff.',
+      'The contract does not promise a CCA a day off each week, and the hours can run long, especially in December. Nobody should have told you otherwise.',
+      'What you do earn is leave: annual leave builds up as you work, and it is yours under the leave rules in the chapter below.',
+    ],
+    links: [
+      { label: 'Letter Carrier Resource Guide', detail: 'Its Leave chapter', url: RESOURCE_URLS.resourceGuide, page: 58 },
+      { label: 'Letter Carrier Resource Guide', detail: 'Its CCA Rights and Benefits chapter', url: RESOURCE_URLS.resourceGuide, page: 23 },
+    ],
+  },
+  {
+    id: 'your-steward',
+    label: 'Your steward can help you',
+    body: [
+      'Your shop steward is a carrier in your office who represents carriers in yours. Stewards represent CCAs too: you do not have to be a career carrier, or past probation, to ask your steward a question.',
+      'A grievance is the union\u2019s formal way of saying the contract was broken and asking for it to be made right. If you are disciplined, tell your steward right away; a grievance has to be filed within 14 days.',
+      'During probation the grievance procedure cannot challenge a removal. Past probation it can, and your steward is where it starts.',
+    ],
+    links: [
+      { label: 'Letter Carrier Resource Guide', detail: 'Its pages on discipline and your Weingarten rights', url: RESOURCE_URLS.resourceGuide, page: 28 },
+      { label: '2025 JCAM', detail: 'The joint manual that explains the Agreement', url: RESOURCE_URLS.jcam },
+    ],
+  },
+  {
+    id: 'overtime-lists',
+    label: 'The overtime lists',
+    body: [
+      'The overtime desired list, the OTDL, is a list career full-time carriers sign each quarter to say they want overtime. CCAs are not on it: as a CCA you can be assigned overtime without signing anything, and the list\u2019s rules are written for career carriers.',
+      'Your own overtime is the pay kind: past 8 in a day and 40 in a week at the overtime rate, past 10 in a day at penalty, the way the guide\u2019s worked example shows.',
+      'When you convert to career, the lists start to matter to you. The Article 8 questions and answers below are the document stewards argue from.',
+    ],
+    links: [
+      { label: 'Letter Carrier Resource Guide', detail: 'Pay and Overtime: how CCA overtime is paid', url: RESOURCE_URLS.resourceGuide, page: 33 },
+      { label: 'Article 8 questions and answers (M-02011)', detail: 'Opens the document (PDF)', url: RESOURCE_URLS.article8Qa },
+    ],
+  },
+];
+
+// Every URL the new shelf can send a carrier to, flattened, the
+// same treatment as allResourceUrls above: the pin script checks
+// this list against the verified set.
+export function allNewCarrierUrls() {
+  const urls = [];
+  for (const c of NEW_CARRIER_CARDS) for (const l of c.links) urls.push(l.url);
+  return urls;
+}

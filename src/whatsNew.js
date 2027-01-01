@@ -10,6 +10,16 @@
 
 export const RELEASES = [
   {
+    id: '2026.12.121',
+    date: 'January 1, 2027',
+    title: 'New carrier resources: the CCA job in plain words',
+    bullets: [
+      'New to carrying mail? The Texts inbox now has a second shelf under Carrier resources: New carrier resources. It is written for CCAs and other brand-new carriers.',
+      'Six cards explain the parts nobody tells you at the start, in plain words: your first 90 days and what probation means, getting converted to career, your paycheck and the six paid CCA holidays, days off and the 360-day appointment, how your steward can help you, and the overtime lists.',
+      'Under the plain words on each card is the NALC document it comes from, opening on NALC\u2019s own site, most of them at the exact chapter. Carrier resources is unchanged.',
+    ],
+  },
+  {
     id: '2026.12.120',
     date: 'December 31, 2026',
     title: 'Examination day: one less button',

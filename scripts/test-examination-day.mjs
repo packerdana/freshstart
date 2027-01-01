@@ -528,7 +528,7 @@ assert.equal(EXAMINATION_EOD_LINE, 'Route examination (3999) today');
 }
 
 /* What's New carries the build on top. */
-assert.equal(RELEASES[0].id, '2026.12.120', "What's New entry for the current build is on top");
+assert.equal(RELEASES[0].id, '2026.12.121', "What's New entry for the current build is on top");
 const own120 = RELEASES.find((r) => r.id === '2026.12.120');
 assert.ok(own120 && own120.bullets.some((b) => b.includes('Return to office')), "What's New lost the .120 bullet");
 const own118 = RELEASES.find((r) => r.id === '2026.12.118');
